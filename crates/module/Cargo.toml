@@ -1,0 +1,7 @@
+[package]
+name = "module"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+events.workspace = true

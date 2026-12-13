@@ -1,0 +1,16 @@
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.dependencies]
+erased-serde = "0.4.11"
+serde = { version = "1.0.230", features = ["derive"] }
+num-traits = "0.2.19"
+derive_more = { version = "2.1.1", features = ["full"] }
+pastey = "0.2.3"
+
+events.path = "crates/events"
