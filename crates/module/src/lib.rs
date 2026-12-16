@@ -1,6 +1,6 @@
-use events::EventHandler;
+use events::EventListener;
 
-pub trait Module: EventHandler {
+pub trait Module: EventListener {
     fn is_enabled(&self) -> bool;
 
     fn on_enable(&mut self);
