@@ -4,11 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use configuration::{
-    ConfigErrors, ErrorKind, Errors, Field, Group, Kind, Node, NodeValue, Value, codec, group,
-    key_of,
+    Error, Field, Group, Identifier, InPlace, Node, NodeValue, Value, binary, group,
 };
 use events::{EventBus, EventListener, Handle, ListenerId, Registration, Subscriber};
 use parking_lot::Mutex;
+use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, Visitor};
+use serde::ser::{Error as _, SerializeMap};
+use serde::{Deserializer, Serialize, Serializer};
 
 use crate::{Bind, DynModule, Module, ModuleInfo, ModuleToggled};
 
@@ -20,13 +22,12 @@ struct ModuleCell<M> {
 
 impl<M: Module> EventListener for ModuleCell<M> {
     fn running(&self) -> bool {
-        (self.enabled || M::INFO.not_activatable)
-            && self.module.should_run()
-            && self.module.is_active()
+        (self.enabled || M::INFO.not_activatable) && self.module.should_run()
     }
 
+    /// The module is the only child; its own `running` (and its fields') gate the rest.
     fn subscribe(sub: &mut Subscriber<'_, Self>) {
-        sub.child(|cell| Some(&mut cell.module), |_| true, M::subscribe_hooks);
+        sub.child(|cell| Some(&mut cell.module), M::running, M::subscribe);
     }
 }
 
@@ -54,9 +55,17 @@ struct ModuleInner<M> {
     module_ref: Arc<ModuleRef>,
 }
 
-static BIND: Field = Field::new("bind", key_of("bind"));
-static HIDDEN: Field = Field::new("hidden", key_of("hidden"));
-const SETTINGS_KEY: u16 = key_of("settings");
+static BIND: Field = Field::new("bind", "bind", &());
+static HIDDEN: Field = Field::new("hidden", "hidden", &());
+
+/// The serialized form of a module.
+#[derive(Serialize)]
+struct ModuleData<'a> {
+    enabled: bool,
+    bind: Bind,
+    hidden: bool,
+    settings: &'a dyn erased_serde::Serialize,
+}
 
 impl<M: Module> ModuleInner<M> {
     /// Flips the state and runs the hook. Returns whether anything changed.
@@ -86,6 +95,72 @@ impl<M: Module> ModuleInner<M> {
             name: M::INFO.name,
             enabled,
         });
+    }
+}
+
+struct ModuleVisitor<'a, M>(&'a ModuleInner<M>);
+
+impl<'de, M: Module> Visitor<'de> for ModuleVisitor<'_, M> {
+    type Value = Option<bool>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the state and settings of {}", M::INFO.name)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Option<bool>, A::Error> {
+        let mut enabled = None;
+        while let Some(Identifier(key)) = map.next_key()? {
+            match key.as_str() {
+                "enabled" => enabled = Some(map.next_value()?),
+                "hidden" => self.0.state.lock().hidden = map.next_value()?,
+                "bind" => {
+                    let mut bind = self.0.state.lock().bind;
+                    map.next_value_seed(InPlace {
+                        value: &mut bind,
+                        field: &BIND,
+                    })?;
+                    self.0.state.lock().bind = bind;
+                }
+                key => {
+                    let result = self.0.reg.with(|cell, _| -> Result<bool, A::Error> {
+                        let module: &mut dyn Value = &mut cell.module;
+                        if key == "settings" {
+                            map.next_value_seed(InPlace {
+                                value: module,
+                                field: &Field::ROOT,
+                            })?;
+                            return Ok(true);
+                        }
+                        // Settings given inline (the shape of an exported node).
+                        let group = module.as_group_mut().expect("modules are groups");
+                        match group.field_mut(key) {
+                            Some(mut field) => {
+                                let meta = field.field();
+                                map.next_value_seed(InPlace {
+                                    value: field.value_mut(),
+                                    field: meta,
+                                })?;
+                                Ok(true)
+                            }
+                            None => Ok(false),
+                        }
+                    });
+                    match result {
+                        Some(Ok(true)) => {}
+                        Some(Ok(false)) => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                        Some(Err(e)) => return Err(e),
+                        None => {
+                            return Err(A::Error::custom(
+                                "the module is locked by one of its handlers",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(enabled)
     }
 }
 
@@ -143,20 +218,22 @@ impl<M: Module> DynModule for ModuleInner<M> {
     }
 
     fn export(&self) -> Node {
-        let state = self.state.lock();
+        let (bind, hidden) = {
+            let state = self.state.lock();
+            (state.bind, state.hidden)
+        };
         let mut fields = vec![
             Node {
                 name: BIND.name.into(),
                 description: None,
-                value: state.bind.export(&BIND),
+                value: bind.export(&BIND),
             },
             Node {
                 name: HIDDEN.name.into(),
                 description: None,
-                value: state.hidden.export(&HIDDEN),
+                value: hidden.export(&HIDDEN),
             },
         ];
-        drop(state);
         self.reg
             .with(|cell, _| fields.extend(group::export(&cell.module)));
         Node {
@@ -169,79 +246,45 @@ impl<M: Module> DynModule for ModuleInner<M> {
         }
     }
 
-    fn import(&self, node: &Node) -> Result<(), ConfigErrors> {
-        let mut errors = Errors::new();
-        errors.scope(M::INFO.name, |errors| {
-            let (enabled, fields) = match &node.value {
-                NodeValue::Toggle { enabled, fields } => (Some(*enabled), fields.as_slice()),
-                NodeValue::Group { fields } => (None, fields.as_slice()),
-                other => return errors.mismatch(Kind::Toggle, other),
-            };
-            let (state, settings): (Vec<_>, Vec<_>) = fields
-                .iter()
-                .cloned()
-                .partition(|n| n.name == BIND.name || n.name == HIDDEN.name);
-            {
-                let mut s = self.state.lock();
-                for node in &state {
-                    errors.scope(&node.name, |errors| {
-                        if node.name == BIND.name {
-                            s.bind.import(&node.value, &BIND, errors);
-                        } else {
-                            s.hidden.import(&node.value, &HIDDEN, errors);
-                        }
-                    });
-                }
-            }
-            if self
-                .reg
-                .with(|cell, _| group::import(&mut cell.module, &settings, errors))
-                .is_none()
-            {
-                errors.push(ErrorKind::Locked);
-            }
-            if let Some(enabled) = enabled {
-                self.set_enabled(enabled);
-            }
-        });
-        errors.into_result()
+    fn import(&self, node: &Node) -> Result<(), Error> {
+        let values = serde_json::to_value(node.values()).map_err(|e| Error {
+            path: String::new(),
+            message: e.to_string(),
+        })?;
+        configuration::track_path(values, |de| self.deserialize_in_place(de))
     }
 
-    fn encode(&self, out: &mut Vec<u8>) {
-        out.push(u8::from(self.is_enabled()));
-        let state = self.state.lock();
-        codec::write_record(out, BIND.key, |out| state.bind.encode(out));
-        codec::write_record(out, HIDDEN.key, |out| state.hidden.encode(out));
-        drop(state);
-        self.reg
-            .with(|cell, _| codec::write_record(out, SETTINGS_KEY, |out| cell.module.encode(out)));
-    }
-
-    fn decode(&self, bytes: &[u8], errors: &mut Errors) {
-        let Some((&enabled, rest)) = bytes.split_first() else {
-            return errors.push(ErrorKind::UnexpectedEof);
+    fn with_serialize(&self, f: &mut dyn FnMut(&dyn erased_serde::Serialize)) -> bool {
+        let (bind, hidden) = {
+            let state = self.state.lock();
+            (state.bind, state.hidden)
         };
-        for record in codec::records(rest) {
-            let (key, payload) = match record {
-                Ok(record) => record,
-                Err(kind) => return errors.push(kind),
-            };
-            if key == BIND.key {
-                errors.scope("bind", |e| self.state.lock().bind.decode(payload, &BIND, e));
-            } else if key == HIDDEN.key {
-                errors.scope("hidden", |e| {
-                    self.state.lock().hidden.decode(payload, &HIDDEN, e)
-                });
-            } else if key == SETTINGS_KEY {
-                let decoded = self
-                    .reg
-                    .with(|cell, _| cell.module.decode(payload, &Field::ROOT, errors));
-                if decoded.is_none() {
-                    errors.push(ErrorKind::Locked);
-                }
-            }
+        let enabled = self.is_enabled();
+        self.reg
+            .with(|cell, _| {
+                f(&ModuleData {
+                    enabled,
+                    bind,
+                    hidden,
+                    settings: &cell.module,
+                })
+            })
+            .is_some()
+    }
+
+    fn deserialize_in_place(
+        &self,
+        deserializer: &mut dyn erased_serde::Deserializer<'_>,
+    ) -> Result<(), erased_serde::Error> {
+        let enabled = deserializer.deserialize_struct(
+            "Module",
+            &["enabled", "bind", "hidden", "settings"],
+            ModuleVisitor(self),
+        )?;
+        if let Some(enabled) = enabled {
+            self.set_enabled(enabled);
         }
-        self.set_enabled(enabled == 1);
+        Ok(())
     }
 
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
@@ -298,7 +341,7 @@ impl<M: Module> fmt::Debug for ModuleHandle<M> {
     }
 }
 
-/// Collected by [`#[module]`](crate::module); see [`ModuleManager::with_registered`].
+/// Collected by [`#[module]`](macro@crate::module); see [`ModuleManager::with_registered`].
 #[derive(Debug)]
 pub struct Registrar {
     register: fn(&mut ModuleManager),
@@ -318,10 +361,81 @@ impl Registrar {
 
 inventory::collect!(Registrar);
 
+type Modules = Vec<Arc<dyn DynModule>>;
+
+/// Serializes modules as a map from name to state and settings.
+struct ModulesSer<'a>(&'a [Arc<dyn DynModule>]);
+
+impl Serialize for ModulesSer<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for module in self.0 {
+            let mut result = Ok(());
+            let unlocked = module
+                .with_serialize(&mut |data| result = map.serialize_entry(module.name(), data));
+            if !unlocked {
+                return Err(S::Error::custom(format!(
+                    "{} is locked by one of its handlers",
+                    module.name()
+                )));
+            }
+            result?;
+        }
+        map.end()
+    }
+}
+
+struct ModuleSeed<'a>(&'a dyn DynModule);
+
+impl<'de> DeserializeSeed<'de> for ModuleSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        let mut erased = <dyn erased_serde::Deserializer>::erase(deserializer);
+        self.0
+            .deserialize_in_place(&mut erased)
+            .map_err(D::Error::custom)
+    }
+}
+
+struct ModulesVisitor<'a>(&'a [Arc<dyn DynModule>]);
+
+impl<'de> Visitor<'de> for ModulesVisitor<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a map of modules")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(name) = map.next_key::<String>()? {
+            let module = self
+                .0
+                .iter()
+                .find(|m| m.name() == name)
+                .or_else(|| self.0.iter().find(|m| m.info().is_named(&name)));
+            match module {
+                Some(module) => map.next_value_seed(ModuleSeed(&**module))?,
+                None => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn deserialize_modules(
+    modules: &mut Modules,
+    deserializer: &mut dyn erased_serde::Deserializer<'_>,
+) -> Result<(), erased_serde::Error> {
+    deserializer.deserialize_map(ModulesVisitor(modules))
+}
+
 /// Owns the modules; LiquidBounce's `ModuleManager`.
 pub struct ModuleManager {
     bus: EventBus,
-    modules: Vec<Arc<dyn DynModule>>,
+    modules: Modules,
 }
 
 impl fmt::Debug for ModuleManager {
@@ -335,16 +449,6 @@ impl fmt::Debug for ModuleManager {
     }
 }
 
-/// Stable 4-byte key of a module in [`ModuleManager::save`].
-fn module_key(name: &str) -> u32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in name.bytes() {
-        hash ^= u32::from(byte.to_ascii_lowercase());
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    hash
-}
-
 impl ModuleManager {
     /// An empty manager.
     pub fn new(bus: EventBus) -> Self {
@@ -354,14 +458,14 @@ impl ModuleManager {
         }
     }
 
-    /// A manager with every [`#[module]`](crate::module) in the binary registered.
+    /// A manager with every [`#[module]`](macro@crate::module) in the binary registered.
     pub fn with_registered(bus: EventBus) -> Self {
         let mut manager = Self::new(bus);
         manager.register_all();
         manager
     }
 
-    /// Registers every [`#[module]`](crate::module) that is not registered yet.
+    /// Registers every [`#[module]`](macro@crate::module) that is not registered yet.
     pub fn register_all(&mut self) {
         for registrar in inventory::iter::<Registrar> {
             (registrar.register)(self);
@@ -390,9 +494,10 @@ impl ModuleManager {
             enabled: false,
             module,
         });
-        let module = reg
-            .handle()
-            .child(|cell: &mut ModuleCell<M>| Some(&mut cell.module), |_| true);
+        let module = reg.handle().child(
+            |cell: &mut ModuleCell<M>| Some(&mut cell.module),
+            M::running,
+        );
         let inner = Arc::new_cyclic(|this: &Weak<ModuleInner<M>>| {
             let as_dyn: Weak<dyn DynModule> = this.clone();
             ModuleInner {
@@ -417,9 +522,10 @@ impl ModuleManager {
             inner.set_enabled(true);
         }
 
+        let name = M::INFO.name.to_ascii_lowercase();
         let at = self
             .modules
-            .partition_point(|m| m.name().to_ascii_lowercase() < M::INFO.name.to_ascii_lowercase());
+            .partition_point(|m| m.name().to_ascii_lowercase() < name);
         self.modules.insert(at, inner.clone());
         ModuleHandle(inner)
     }
@@ -464,53 +570,29 @@ impl ModuleManager {
         }
     }
 
-    /// Every module's state and settings in the binary [`codec`] format: a header, then
-    /// `[module key: u32 LE][len: varint][module payload]` per module.
-    pub fn save(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&codec::MAGIC);
-        out.push(codec::VERSION);
-        for module in &self.modules {
-            out.extend_from_slice(&module_key(module.name()).to_le_bytes());
-            codec::write_framed(&mut out, |out| module.encode(out));
-        }
-        out
+    /// Every module's state and settings with [postbag](configuration::binary): a map
+    /// from module name to `{enabled, bind, hidden, settings}`.
+    pub fn save(&self) -> Result<Vec<u8>, Error> {
+        binary::to_bytes(&ModulesSer(&self.modules))
     }
 
-    /// Loads what [`save`](Self::save) wrote. Unknown modules are skipped, modules
-    /// missing from `bytes` are left alone.
-    pub fn load(&self, bytes: &[u8]) -> Result<(), ConfigErrors> {
-        let mut errors = Errors::new();
-        let mut input = match bytes.split_first_chunk::<4>() {
-            Some((magic, [version, rest @ ..]))
-                if *magic == codec::MAGIC && *version == codec::VERSION =>
-            {
-                rest
-            }
-            Some((magic, [version, ..])) if *magic == codec::MAGIC => {
-                errors.push(ErrorKind::UnsupportedVersion(*version));
-                return errors.into_result();
-            }
-            _ => {
-                errors.push(ErrorKind::BadHeader);
-                return errors.into_result();
-            }
-        };
-        while let Some((key, rest)) = input.split_first_chunk::<4>() {
-            let key = u32::from_le_bytes(*key);
-            input = rest;
-            let Some(payload) = codec::read_framed(&mut input) else {
-                errors.push(ErrorKind::UnexpectedEof);
-                break;
-            };
-            if let Some(module) = self.modules.iter().find(|m| module_key(m.name()) == key) {
-                errors.scope(module.name(), |errors| module.decode(payload, errors));
-            }
-        }
-        if !input.is_empty() {
-            errors.push(ErrorKind::UnexpectedEof);
-        }
-        errors.into_result()
+    /// Loads what [`save`](Self::save) wrote, in place. Unknown modules and fields are
+    /// skipped, missing ones are left alone.
+    pub fn load(&self, bytes: &[u8]) -> Result<(), Error> {
+        binary::load_with(bytes, self.modules.clone(), deserialize_modules).1
+    }
+
+    /// Serializes like [`save`](Self::save) into any serde format (e.g. JSON).
+    pub fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ModulesSer(&self.modules).serialize(serializer)
+    }
+
+    /// Applies a map of module name to values from any serde input (e.g. a partial
+    /// JSON document from an API); settings may be nested under `settings` or inline.
+    pub fn update<'de, D: Deserializer<'de>>(&self, deserializer: D) -> Result<(), Error> {
+        configuration::track_path(deserializer, |de| {
+            deserialize_modules(&mut self.modules.clone(), de)
+        })
     }
 
     /// The schema of every module, for an API.
@@ -518,26 +600,18 @@ impl ModuleManager {
         self.modules.iter().map(|m| m.export()).collect()
     }
 
-    /// Applies module nodes by name; nodes of unknown modules are errors.
-    pub fn import(&self, nodes: &[Node]) -> Result<(), ConfigErrors> {
-        let mut all = Vec::new();
+    /// Applies module nodes by name (or alias).
+    pub fn import(&self, nodes: &[Node]) -> Result<(), Error> {
         for node in nodes {
-            match self.find(&node.name) {
-                Some(module) => {
-                    if let Err(errors) = module.import(node) {
-                        all.extend(errors.0);
-                    }
-                }
-                None => all.push(configuration::ConfigError {
-                    path: String::new(),
-                    kind: ErrorKind::UnknownField(node.name.clone()),
-                }),
-            }
+            let module = self.find(&node.name).ok_or_else(|| Error {
+                path: node.name.clone(),
+                message: "unknown module".into(),
+            })?;
+            module.import(node).map_err(|e| Error {
+                path: format!("{}.{}", node.name, e.path),
+                ..e
+            })?;
         }
-        if all.is_empty() {
-            Ok(())
-        } else {
-            Err(ConfigErrors(all))
-        }
+        Ok(())
     }
 }

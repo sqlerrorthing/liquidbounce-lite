@@ -4,11 +4,11 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::punctuated::Punctuated;
 use syn::{
-    Attribute, Data, DataEnum, DataStruct, DeriveInput, Expr, Fields, Ident, LitStr, Path, Token,
-    Type, parenthesized,
+    Attribute, Data, DataEnum, DataStruct, DeriveInput, Expr, Fields, Ident, LitInt, LitStr, Path,
+    Token, Type, parenthesized,
 };
 
-use crate::attrs::{doc_string, key_of};
+use crate::attrs::doc_string;
 
 struct ContainerOpts {
     krate: Path,
@@ -34,8 +34,7 @@ impl ContainerOpts {
                 } else if meta.path.is_ident("listen") {
                     let content;
                     parenthesized!(content in meta.input);
-                    opts.listen
-                        .extend(Punctuated::<Type, Token![,]>::parse_terminated(&content)?);
+                    opts.listen.extend(Punctuated::<Type, Token![,]>::parse_terminated(&content)?);
                 } else if meta.path.is_ident("subscribe") {
                     opts.subscribe.push(meta.value()?.parse()?);
                 } else if meta.path.is_ident("running") {
@@ -54,18 +53,23 @@ impl ContainerOpts {
     }
 }
 
+/// Options of the value type: `ident = expr` or a bare `ident` flag.
+struct OptionSet {
+    ident: Ident,
+    value: Option<Expr>,
+}
+
 #[derive(Default)]
 struct FieldOpts {
     name: Option<String>,
     key: Option<String>,
+    id: Option<u8>,
     description: Option<String>,
-    range: Option<(Expr, Expr)>,
-    step: Option<Expr>,
-    suffix: Option<String>,
     default: Option<Expr>,
     skip: bool,
     listener: bool,
     is_default_variant: bool,
+    options: Vec<OptionSet>,
 }
 
 impl FieldOpts {
@@ -83,45 +87,56 @@ impl FieldOpts {
                     opts.name = Some(string(&meta)?);
                 } else if meta.path.is_ident("key") {
                     opts.key = Some(string(&meta)?);
+                } else if meta.path.is_ident("id") {
+                    let lit: LitInt = meta.value()?.parse()?;
+                    let id: u8 = lit.base10_parse()?;
+                    if id >= 60 {
+                        return Err(syn::Error::new_spanned(lit, "ids go from 0 to 59"));
+                    }
+                    opts.id = Some(id);
                 } else if variant && meta.path.is_ident("default") {
                     opts.is_default_variant = true;
                 } else if variant {
-                    return Err(meta.error("expected one of `name`, `key`, `default`"));
+                    return Err(meta.error("expected one of `name`, `key`, `id`, `default`"));
                 } else if meta.path.is_ident("description") {
                     opts.description = Some(string(&meta)?);
-                } else if meta.path.is_ident("suffix") {
-                    opts.suffix = Some(string(&meta)?);
-                } else if meta.path.is_ident("range") {
-                    let expr: Expr = meta.value()?.parse()?;
-                    let Expr::Range(range) = &expr else {
-                        return Err(syn::Error::new_spanned(expr, "expected `min..=max`"));
-                    };
-                    let (Some(start), Some(end)) = (&range.start, &range.end) else {
-                        return Err(syn::Error::new_spanned(range, "expected `min..=max`"));
-                    };
-                    opts.range = Some(((**start).clone(), (**end).clone()));
-                } else if meta.path.is_ident("step") {
-                    opts.step = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("default") {
                     opts.default = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("skip") {
                     opts.skip = true;
                 } else if meta.path.is_ident("listener") {
                     opts.listener = true;
+                } else if let Some(ident) = meta.path.get_ident() {
+                    let value = if meta.input.peek(Token![=]) {
+                        Some(meta.value()?.parse()?)
+                    } else {
+                        None
+                    };
+                    opts.options.push(OptionSet {
+                        ident: ident.clone(),
+                        value,
+                    });
                 } else {
-                    return Err(meta.error(
-                        "expected one of `name`, `key`, `description`, `range`, `step`, `suffix`, \
-                         `default`, `skip`, `listener`",
-                    ));
+                    return Err(meta.error("expected an option name"));
                 }
                 Ok(())
             })?;
         }
         Ok(opts)
     }
+
+    fn binary_key(&self) -> Option<String> {
+        self.id.map(|id| format!("_{id}"))
+    }
 }
 
 pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
+    if !input.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &input.generics,
+            "config types cannot be generic",
+        ));
+    }
     let opts = ContainerOpts::parse(&input.attrs)?;
     match &input.data {
         Data::Struct(data) => derive_struct(input, &opts, data),
@@ -130,40 +145,59 @@ pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
 }
 
-/// Checks that no two names map to the same storage key.
-struct Keys(HashMap<u16, String>);
+/// Checks that no two fields (or variants) share an identifier.
+#[derive(Default)]
+struct Idents(HashMap<String, String>);
 
-impl Keys {
-    fn add(&mut self, key_name: &str, span: Span) -> syn::Result<u16> {
-        let key = key_of(key_name);
-        if let Some(other) = self.0.insert(key, key_name.to_owned()) {
+impl Idents {
+    fn add(&mut self, ident: &str, owner: &str, span: Span) -> syn::Result<()> {
+        if let Some(other) = self.0.insert(ident.to_owned(), owner.to_owned()) {
             return Err(syn::Error::new(
                 span,
-                format!(
-                    "`{key_name}` and `{other}` hash to the same storage key {key:#06x}; \
-                     give one of them another `#[config(key = \"...\")]`"
-                ),
+                format!("`{owner}` and `{other}` both use the identifier `{ident}`"),
             ));
         }
-        Ok(key)
+        Ok(())
     }
 }
 
-fn field_meta(c: &Path, name: &str, key: u16, opts: &FieldOpts) -> TokenStream {
-    let mut meta = quote!(#c::Field::new(#name, #key));
-    if let Some(description) = &opts.description {
-        meta.extend(quote!(.with_description(#description)));
+fn common_impls(
+    c: &Path,
+    ident: &Ident,
+    opts: &ContainerOpts,
+    default_body: TokenStream,
+) -> TokenStream {
+    let serde = quote!(#c::__private::serde);
+    let default_impl = (!opts.no_default).then(|| {
+        quote! {
+            #[automatically_derived]
+            impl ::core::default::Default for #ident {
+                fn default() -> Self {
+                    #default_body
+                }
+            }
+        }
+    });
+    quote! {
+        #[automatically_derived]
+        impl #c::Setting for #ident {
+            type Options = ();
+            const OPTIONS: () = ();
+        }
+
+        #[automatically_derived]
+        impl<'de> #serde::Deserialize<'de> for #ident {
+            fn deserialize<D: #serde::Deserializer<'de>>(deserializer: D) -> ::core::result::Result<Self, D::Error> {
+                let mut value = <Self as ::core::default::Default>::default();
+                let mut erased = <dyn #c::__private::erased_serde::Deserializer>::erase(deserializer);
+                #c::Value::deserialize_in_place(&mut value, &#c::Field::ROOT, &mut erased)
+                    .map_err(<D::Error as #serde::de::Error>::custom)?;
+                ::core::result::Result::Ok(value)
+            }
+        }
+
+        #default_impl
     }
-    if let Some((min, max)) = &opts.range {
-        meta.extend(quote!(.with_range((#min) as f64, (#max) as f64)));
-    }
-    if let Some(step) = &opts.step {
-        meta.extend(quote!(.with_step((#step) as f64)));
-    }
-    if let Some(suffix) = &opts.suffix {
-        meta.extend(quote!(.with_suffix(#suffix)));
-    }
-    meta
 }
 
 fn derive_struct(
@@ -179,11 +213,12 @@ fn derive_struct(
     };
     let c = &opts.krate;
     let ev = quote!(#c::__private::events);
+    let serde = quote!(#c::__private::serde);
     let ident = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
-    let mut keys = Keys(HashMap::new());
+    let mut idents = Idents::default();
     let mut statics = Vec::new();
+    let mut keys = Vec::new();
     let mut refs = Vec::new();
     let mut muts = Vec::new();
     let mut children = Vec::new();
@@ -191,70 +226,85 @@ fn derive_struct(
 
     for (index, field) in fields.named.iter().enumerate() {
         let fopts = FieldOpts::parse(&field.attrs, false)?;
-        let name_ident = field.ident.as_ref().expect("named field");
+        let field_ident = field.ident.as_ref().expect("named field");
         let ty = &field.ty;
         let default = match &fopts.default {
             Some(expr) => quote!(#expr),
             None => quote!(::core::default::Default::default()),
         };
-        defaults.push(quote!(#name_ident: #default));
+        defaults.push(quote!(#field_ident: #default));
 
-        if fopts.listener {
-            children.push(quote! {
-                sub.child(
-                    |s: &mut Self| ::core::option::Option::Some(&mut s.#name_ident),
-                    <#ty as #ev::EventListener>::running,
-                    <#ty as #ev::EventListener>::subscribe,
-                );
-            });
+        if fopts.skip && !fopts.listener {
             continue;
         }
-        if fopts.skip {
-            continue;
-        }
-
-        let raw = name_ident.to_string();
-        let raw = raw.strip_prefix("r#").unwrap_or(&raw);
-        let name = fopts.name.clone().unwrap_or_else(|| raw.to_owned());
-        let key = keys.add(fopts.key.as_deref().unwrap_or(raw), name_ident.span())?;
-        let static_ident = format_ident!("__FIELD_{}", index);
-        let meta = field_meta(c, &name, key, &fopts);
-        statics.push(quote!(static #static_ident: #c::Field = #meta;));
-        refs.push(quote!(#c::FieldRef::new(&#static_ident, &self.#name_ident)));
-        muts.push(quote!(#c::FieldMut::new(&#static_ident, &mut self.#name_ident)));
         children.push(quote! {
             sub.child(
-                |s: &mut Self| ::core::option::Option::Some(&mut s.#name_ident),
-                <#ty as #c::Value>::is_active,
-                <#ty as #c::Value>::subscribe_hooks,
+                |s: &mut Self| ::core::option::Option::Some(&mut s.#field_ident),
+                <#ty as #ev::EventListener>::running,
+                <#ty as #ev::EventListener>::subscribe,
             );
         });
+        if fopts.listener {
+            continue;
+        }
+
+        let raw = field_ident.to_string();
+        let raw = raw.strip_prefix("r#").unwrap_or(&raw).to_owned();
+        let name = fopts.name.clone().unwrap_or_else(|| raw.clone());
+        let key = fopts.key.clone().unwrap_or(raw);
+        let binary_key = fopts.binary_key();
+        idents.add(&key, &field_ident.to_string(), field_ident.span())?;
+        if let Some(binary_key) = &binary_key {
+            idents.add(binary_key, &field_ident.to_string(), field_ident.span())?;
+        }
+
+        let options_ident = format_ident!("__OPTIONS_{}", index);
+        let field_static = format_ident!("__FIELD_{}", index);
+        let sets = fopts.options.iter().map(|set| {
+            let option = &set.ident;
+            match &set.value {
+                Some(value) => quote!(options.#option = ::core::option::Option::Some(#value);),
+                None => quote!(options.#option = true;),
+            }
+        });
+        statics.push(quote! {
+            static #options_ident: <#ty as #c::Setting>::Options = {
+                #[allow(unused_mut)]
+                let mut options = <#ty as #c::Setting>::OPTIONS;
+                #(#sets)*
+                options
+            };
+        });
+        let mut meta = quote!(#c::Field::new(#name, #key, &#options_ident));
+        if let Some(binary_key) = &binary_key {
+            meta.extend(quote!(.with_binary_key(#binary_key)));
+        }
+        if let Some(description) = &fopts.description {
+            meta.extend(quote!(.with_description(#description)));
+        }
+        statics.push(quote!(static #field_static: #c::Field = #meta;));
+        keys.push(binary_key.unwrap_or(key));
+        refs.push(quote!(#c::FieldRef::new(&#field_static, &self.#field_ident)));
+        muts.push(quote!(#c::FieldMut::new(&#field_static, &mut self.#field_ident)));
     }
 
+    let key_count = keys.len();
     let listen = &opts.listen;
     let custom = &opts.subscribe;
     let running = match &opts.running {
         Some(path) => quote!(#path(self)),
         None => quote!(true),
     };
-    let default_impl = (!opts.no_default).then(|| {
-        quote! {
-            #[automatically_derived]
-            impl #impl_generics ::core::default::Default for #ident #ty_generics #where_clause {
-                fn default() -> Self {
-                    Self { #(#defaults),* }
-                }
-            }
-        }
-    });
+    let common = common_impls(c, ident, opts, quote!(Self { #(#defaults),* }));
 
     Ok(quote! {
         #[allow(non_upper_case_globals, unused_variables, clippy::all)]
         const _: () = {
             #(#statics)*
+            static __KEYS: [&str; #key_count] = [#(#keys),*];
 
             #[automatically_derived]
-            impl #impl_generics #c::Group for #ident #ty_generics #where_clause {
+            impl #c::Group for #ident {
                 fn fields(&self) -> ::std::vec::Vec<#c::FieldRef<'_>> {
                     ::std::vec![#(#refs),*]
                 }
@@ -265,25 +315,28 @@ fn derive_struct(
             }
 
             #[automatically_derived]
-            impl #impl_generics #c::Value for #ident #ty_generics #where_clause {
+            impl #serde::Serialize for #ident {
+                fn serialize<S: #serde::Serializer>(&self, serializer: S) -> ::core::result::Result<S::Ok, S::Error> {
+                    #c::group::serialize(self, serializer)
+                }
+            }
+
+            #[automatically_derived]
+            impl #c::Value for #ident {
                 fn kind(&self) -> #c::Kind {
                     #c::Kind::Group
                 }
 
-                fn encode(&self, out: &mut ::std::vec::Vec<u8>) {
-                    #c::group::encode(self, out);
-                }
-
-                fn decode(&mut self, bytes: &[u8], _: &#c::Field, errors: &mut #c::Errors) {
-                    #c::group::decode(self, bytes, errors);
+                fn deserialize_in_place<'de>(
+                    &mut self,
+                    _: &#c::Field,
+                    deserializer: &mut dyn #c::__private::erased_serde::Deserializer<'de>,
+                ) -> ::core::result::Result<(), #c::__private::erased_serde::Error> {
+                    #c::group::deserialize_in_place(self, &__KEYS, deserializer)
                 }
 
                 fn export(&self, _: &#c::Field) -> #c::NodeValue {
                     #c::NodeValue::Group { fields: #c::group::export(self) }
-                }
-
-                fn import(&mut self, value: &#c::NodeValue, _: &#c::Field, errors: &mut #c::Errors) {
-                    #c::group::import_value(self, value, errors);
                 }
 
                 fn as_group(&self) -> ::core::option::Option<&dyn #c::Group> {
@@ -293,39 +346,24 @@ fn derive_struct(
                 fn as_group_mut(&mut self) -> ::core::option::Option<&mut dyn #c::Group> {
                     ::core::option::Option::Some(self)
                 }
+            }
 
-                fn is_active(&self) -> bool {
+            #[automatically_derived]
+            impl #ev::EventListener for #ident {
+                fn running(&self) -> bool {
                     #running
                 }
 
-                fn subscribe_hooks(sub: &mut #ev::Subscriber<'_, Self>) {
+                fn subscribe(sub: &mut #ev::Subscriber<'_, Self>) {
                     #( let _ = sub.handler::<#listen>(); )*
                     #( #custom(sub); )*
                     #(#children)*
                 }
             }
 
-            #[automatically_derived]
-            impl #impl_generics #ev::EventListener for #ident #ty_generics #where_clause {
-                fn running(&self) -> bool {
-                    <Self as #c::Value>::is_active(self)
-                }
-
-                fn subscribe(sub: &mut #ev::Subscriber<'_, Self>) {
-                    <Self as #c::Value>::subscribe_hooks(sub);
-                }
-            }
-
-            #default_impl
+            #common
         };
     })
-}
-
-struct Variant<'a> {
-    ident: &'a Ident,
-    name: String,
-    key: u16,
-    inner: Option<&'a Type>,
 }
 
 fn derive_enum(
@@ -335,8 +373,8 @@ fn derive_enum(
 ) -> syn::Result<TokenStream> {
     let c = &opts.krate;
     let ev = quote!(#c::__private::events);
+    let serde = quote!(#c::__private::serde);
     let ident = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
     if data.variants.is_empty() {
         return Err(syn::Error::new_spanned(
@@ -351,11 +389,16 @@ fn derive_enum(
         ));
     }
 
-    let mut keys = Keys(HashMap::new());
-    let mut variants = Vec::new();
+    let mut idents = Idents::default();
+    let mut variant_metas = Vec::new();
+    let mut variant_keys = Vec::new();
+    let mut construct = Vec::new();
+    let mut patterns = Vec::new();
+    let mut modes = Vec::new();
     let mut default_index = None;
     for (index, variant) in data.variants.iter().enumerate() {
         let vopts = FieldOpts::parse(&variant.attrs, true)?;
+        let vi = &variant.ident;
         let inner = match &variant.fields {
             Fields::Unit => None,
             Fields::Unnamed(f) if f.unnamed.len() == 1 => Some(&f.unnamed[0].ty),
@@ -375,114 +418,63 @@ fn derive_enum(
             }
             default_index = Some(index);
         }
-        let raw = variant.ident.to_string();
-        let key = keys.add(vopts.key.as_deref().unwrap_or(&raw), variant.ident.span())?;
-        variants.push(Variant {
-            ident: &variant.ident,
-            name: vopts.name.unwrap_or(raw),
-            key,
-            inner,
-        });
-    }
-    let is_mode = variants.iter().any(|v| v.inner.is_some());
-
-    let count = variants.len();
-    let names = variants.iter().map(|v| &v.name);
-    let construct: Vec<_> = variants
-        .iter()
-        .map(|v| {
-            let vi = v.ident;
-            match v.inner {
-                Some(_) => quote!(Self::#vi(::core::default::Default::default())),
-                None => quote!(Self::#vi),
+        let raw = vi.to_string();
+        let name = vopts.name.clone().unwrap_or_else(|| raw.clone());
+        let key = vopts.key.clone().unwrap_or(raw);
+        let binary_key = vopts.binary_key();
+        idents.add(&key, &vi.to_string(), vi.span())?;
+        if let Some(binary_key) = &binary_key {
+            idents.add(binary_key, &vi.to_string(), vi.span())?;
+        }
+        let mut meta = quote!(#c::Variant::new(#name, #key));
+        if let Some(binary_key) = &binary_key {
+            meta.extend(quote!(.with_binary_key(#binary_key)));
+        }
+        variant_metas.push(meta);
+        variant_keys.push(binary_key.unwrap_or(key));
+        match inner {
+            Some(ty) => {
+                construct.push(quote!(Self::#vi(::core::default::Default::default())));
+                patterns.push(quote!(Self::#vi(..)));
+                modes.push((vi, ty));
             }
-        })
-        .collect();
-    let patterns: Vec<_> = variants
-        .iter()
-        .map(|v| {
-            let vi = v.ident;
-            match v.inner {
-                Some(_) => quote!(Self::#vi(..)),
-                None => quote!(Self::#vi),
-            }
-        })
-        .collect();
-    let indices: Vec<_> = (0..count).collect();
-    let keys: Vec<_> = variants.iter().map(|v| v.key).collect();
-    let mode_variants: Vec<_> = variants.iter().filter(|v| v.inner.is_some()).collect();
-    let mode_idents: Vec<_> = mode_variants.iter().map(|v| v.ident).collect();
-    let mode_types: Vec<_> = mode_variants
-        .iter()
-        .map(|v| v.inner.expect("filtered"))
-        .collect();
-    let default_ctor = &construct[default_index.unwrap_or(0)];
-
-    let (kind, export, inner_ops) = if is_mode {
-        (
-            quote!(#c::Kind::Mode),
-            quote! {
-                #c::NodeValue::Mode {
-                    value: ::std::string::ToString::to_string(__CHOICES[index]),
-                    choices: #c::choice::names(&__CHOICES),
-                    fields: match self {
-                        #( Self::#mode_idents(inner) => #c::group::export_inner(inner, field), )*
-                        #[allow(unreachable_patterns)]
-                        _ => ::std::vec::Vec::new(),
-                    },
-                }
-            },
-            quote! {
-                fn as_group(&self) -> ::core::option::Option<&dyn #c::Group> {
-                    match self {
-                        #( Self::#mode_idents(inner) => #c::Value::as_group(inner), )*
-                        #[allow(unreachable_patterns)]
-                        _ => ::core::option::Option::None,
-                    }
-                }
-
-                fn as_group_mut(&mut self) -> ::core::option::Option<&mut dyn #c::Group> {
-                    match self {
-                        #( Self::#mode_idents(inner) => #c::Value::as_group_mut(inner), )*
-                        #[allow(unreachable_patterns)]
-                        _ => ::core::option::Option::None,
-                    }
-                }
-            },
-        )
-    } else {
-        (
-            quote!(#c::Kind::Choice),
-            quote! {
-                #c::NodeValue::Choice {
-                    value: ::std::string::ToString::to_string(__CHOICES[index]),
-                    choices: #c::choice::names(&__CHOICES),
-                }
-            },
-            quote!(),
-        )
-    };
-
-    let default_impl = (!opts.no_default).then(|| {
-        quote! {
-            #[automatically_derived]
-            impl #impl_generics ::core::default::Default for #ident #ty_generics #where_clause {
-                fn default() -> Self {
-                    #default_ctor
-                }
+            None => {
+                construct.push(quote!(Self::#vi));
+                patterns.push(quote!(Self::#vi));
             }
         }
-    });
+    }
+    let is_mode = !modes.is_empty();
+    let count = variant_metas.len();
+    let indices: Vec<_> = (0..count).collect();
+    let mode_idents: Vec<_> = modes.iter().map(|(vi, _)| *vi).collect();
+    let mode_types: Vec<_> = modes.iter().map(|(_, ty)| *ty).collect();
+    let kind = if is_mode {
+        quote!(#c::Kind::Mode)
+    } else {
+        quote!(#c::Kind::Choice)
+    };
+    let common = common_impls(
+        c,
+        ident,
+        opts,
+        construct[default_index.unwrap_or(0)].clone(),
+    );
 
     Ok(quote! {
-        #[allow(non_upper_case_globals, unused_variables, clippy::all)]
+        #[allow(non_upper_case_globals, unused_variables, unreachable_patterns, clippy::all)]
         const _: () = {
-            static __CHOICES: [&str; #count] = [#(#names),*];
+            static __VARIANTS: [#c::Variant; #count] = [#(#variant_metas),*];
+            static __KEYS: [&str; #count] = [#(#variant_keys),*];
 
             #[automatically_derived]
-            impl #impl_generics #c::Choice for #ident #ty_generics #where_clause {
-                fn choices(&self) -> &'static [&'static str] {
-                    &__CHOICES
+            impl #c::Choice for #ident {
+                fn variants(&self) -> &'static [#c::Variant] {
+                    &__VARIANTS
+                }
+
+                fn variant_keys(&self) -> &'static [&'static str] {
+                    &__KEYS
                 }
 
                 fn selected(&self) -> usize {
@@ -501,63 +493,45 @@ fn derive_enum(
                     };
                     true
                 }
+
+                fn active(&self) -> ::core::option::Option<&dyn #c::Value> {
+                    match self {
+                        #( Self::#mode_idents(inner) => ::core::option::Option::Some(inner), )*
+                        _ => ::core::option::Option::None,
+                    }
+                }
+
+                fn active_mut(&mut self) -> ::core::option::Option<&mut dyn #c::Value> {
+                    match self {
+                        #( Self::#mode_idents(inner) => ::core::option::Option::Some(inner), )*
+                        _ => ::core::option::Option::None,
+                    }
+                }
             }
 
             #[automatically_derived]
-            impl #impl_generics #c::Value for #ident #ty_generics #where_clause {
+            impl #serde::Serialize for #ident {
+                fn serialize<S: #serde::Serializer>(&self, serializer: S) -> ::core::result::Result<S::Ok, S::Error> {
+                    #c::choices::serialize(self, serializer)
+                }
+            }
+
+            #[automatically_derived]
+            impl #c::Value for #ident {
                 fn kind(&self) -> #c::Kind {
                     #kind
                 }
 
-                fn encode(&self, out: &mut ::std::vec::Vec<u8>) {
-                    let key: u16 = match self {
-                        #( #patterns => #keys, )*
-                    };
-                    out.extend_from_slice(&key.to_le_bytes());
-                    match self {
-                        #( Self::#mode_idents(inner) => #c::Value::encode(inner, out), )*
-                        #[allow(unreachable_patterns)]
-                        _ => {}
-                    }
+                fn deserialize_in_place<'de>(
+                    &mut self,
+                    _: &#c::Field,
+                    deserializer: &mut dyn #c::__private::erased_serde::Deserializer<'de>,
+                ) -> ::core::result::Result<(), #c::__private::erased_serde::Error> {
+                    #c::choices::deserialize_in_place(self, deserializer)
                 }
 
-                fn decode(&mut self, bytes: &[u8], field: &#c::Field, errors: &mut #c::Errors) {
-                    let ::core::option::Option::Some((key, rest)) = #c::codec::split_key(bytes) else {
-                        errors.push(#c::ErrorKind::UnexpectedEof);
-                        return;
-                    };
-                    let index = match key {
-                        #( #keys => #indices, )*
-                        _ => {
-                            errors.push(#c::ErrorKind::UnknownVariant(::std::format!("key {key:#06x}")));
-                            return;
-                        }
-                    };
-                    #c::Choice::select(self, index);
-                    match self {
-                        #( Self::#mode_idents(inner) => #c::Value::decode(inner, rest, field, errors), )*
-                        #[allow(unreachable_patterns)]
-                        _ => {}
-                    }
-                }
-
-                fn export(&self, field: &#c::Field) -> #c::NodeValue {
-                    let index = #c::Choice::selected(self);
-                    #export
-                }
-
-                fn import(&mut self, value: &#c::NodeValue, field: &#c::Field, errors: &mut #c::Errors) {
-                    let ::core::option::Option::Some(index) = #c::choice::find(&__CHOICES, value, errors) else {
-                        return;
-                    };
-                    #c::Choice::select(self, index);
-                    if let #c::NodeValue::Mode { fields, .. } = value {
-                        match self {
-                            #( Self::#mode_idents(inner) => #c::group::import_inner(inner, fields, errors), )*
-                            #[allow(unreachable_patterns)]
-                            _ => {}
-                        }
-                    }
+                fn export(&self, _: &#c::Field) -> #c::NodeValue {
+                    #c::choices::export(self, #is_mode)
                 }
 
                 fn as_choice(&self) -> ::core::option::Option<&dyn #c::Choice> {
@@ -568,25 +542,33 @@ fn derive_enum(
                     ::core::option::Option::Some(self)
                 }
 
-                #inner_ops
+                fn as_group(&self) -> ::core::option::Option<&dyn #c::Group> {
+                    #c::Choice::active(self).and_then(#c::Value::as_group)
+                }
 
-                fn subscribe_hooks(sub: &mut #ev::Subscriber<'_, Self>) {
+                fn as_group_mut(&mut self) -> ::core::option::Option<&mut dyn #c::Group> {
+                    #c::Choice::active_mut(self).and_then(#c::Value::as_group_mut)
+                }
+            }
+
+            /// Every mode is subscribed; its hooks run only while it is selected.
+            #[automatically_derived]
+            impl #ev::EventListener for #ident {
+                fn subscribe(sub: &mut #ev::Subscriber<'_, Self>) {
                     #(
                         sub.child_or_default(
                             |s: &mut Self| match s {
                                 Self::#mode_idents(inner) => ::core::option::Option::Some(inner),
-                                #[allow(unreachable_patterns)]
                                 _ => ::core::option::Option::None,
                             },
-                            <#mode_types as #c::Value>::is_active,
-                            <#mode_types as #c::Value>::subscribe_hooks,
+                            <#mode_types as #ev::EventListener>::running,
+                            <#mode_types as #ev::EventListener>::subscribe,
                         );
                     )*
-                    let _ = sub;
                 }
             }
 
-            #default_impl
+            #common
         };
     })
 }

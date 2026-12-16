@@ -1,15 +1,16 @@
 use std::ops::{Deref, DerefMut};
 
-use events::Subscriber;
+use events::{EventListener, Subscriber};
+use serde::de::Deserializer;
+use serde::{Deserialize, Serialize, Serializer};
 
-use crate::{
-    ErrorKind, Errors, Field, FieldMut, FieldRef, Group, Kind, NodeValue, Value, group, key_of,
-};
+use crate::{Field, FieldMut, FieldRef, Group, Kind, NodeValue, Setting, Value, group};
 
 /// A group that can be switched off; LiquidBounce's `ToggleableValueGroup`.
 ///
-/// Event hooks inside only run while it is enabled. As a [`Group`], its first field is
-/// `enabled`, followed by the fields of `T`.
+/// Its event hooks only run while it is enabled (and its parent runs). As a [`Group`],
+/// its first field is `enabled`, followed by the fields of `T`; it serializes the same
+/// way, as one struct.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Toggleable<T> {
     pub enabled: bool,
@@ -44,7 +45,7 @@ impl<T> DerefMut for Toggleable<T> {
     }
 }
 
-static ENABLED: Field = Field::new("enabled", key_of("enabled"));
+static ENABLED: Field = Field::new("enabled", "enabled", &());
 
 impl<T: Value> Group for Toggleable<T> {
     fn fields(&self) -> Vec<FieldRef<'_>> {
@@ -64,25 +65,46 @@ impl<T: Value> Group for Toggleable<T> {
     }
 }
 
+impl<T> Setting for Toggleable<T> {
+    type Options = ();
+    const OPTIONS: () = ();
+}
+
+impl<T: Value> Serialize for Toggleable<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        group::serialize(self, serializer)
+    }
+}
+
+impl<'de, T: Value + Default> Deserialize<'de> for Toggleable<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut value = Self::default();
+        group::deserialize_in_place(&mut value, &[], deserializer)?;
+        Ok(value)
+    }
+}
+
+impl<T: Value> EventListener for Toggleable<T> {
+    fn running(&self) -> bool {
+        self.enabled
+    }
+
+    fn subscribe(sub: &mut Subscriber<'_, Self>) {
+        sub.child(|t| Some(&mut t.inner), T::running, T::subscribe);
+    }
+}
+
 impl<T: Value> Value for Toggleable<T> {
     fn kind(&self) -> Kind {
         Kind::Toggle
     }
 
-    fn encode(&self, out: &mut Vec<u8>) {
-        out.push(u8::from(self.enabled));
-        self.inner.encode(out);
-    }
-
-    fn decode(&mut self, bytes: &[u8], field: &Field, errors: &mut Errors) {
-        let Some((&enabled, rest)) = bytes.split_first() else {
-            return errors.push(ErrorKind::UnexpectedEof);
-        };
-        match enabled {
-            0 | 1 => self.enabled = enabled == 1,
-            _ => errors.scope("enabled", |errors| errors.push(ErrorKind::OutOfRange)),
-        }
-        self.inner.decode(rest, field, errors);
+    fn deserialize_in_place<'de>(
+        &mut self,
+        _: &Field,
+        deserializer: &mut dyn erased_serde::Deserializer<'de>,
+    ) -> Result<(), erased_serde::Error> {
+        group::deserialize_in_place(self, &[], deserializer)
     }
 
     fn export(&self, field: &Field) -> NodeValue {
@@ -92,30 +114,11 @@ impl<T: Value> Value for Toggleable<T> {
         }
     }
 
-    fn import(&mut self, value: &NodeValue, _: &Field, errors: &mut Errors) {
-        match value {
-            NodeValue::Toggle { enabled, fields } => {
-                self.enabled = *enabled;
-                group::import_inner(&mut self.inner, fields, errors);
-            }
-            NodeValue::Bool { value } => self.enabled = *value,
-            other => errors.mismatch(Kind::Toggle, other),
-        }
-    }
-
     fn as_group(&self) -> Option<&dyn Group> {
         Some(self)
     }
 
     fn as_group_mut(&mut self) -> Option<&mut dyn Group> {
         Some(self)
-    }
-
-    fn is_active(&self) -> bool {
-        self.enabled
-    }
-
-    fn subscribe_hooks(sub: &mut Subscriber<'_, Self>) {
-        sub.child(|t| Some(&mut t.inner), T::is_active, T::subscribe_hooks);
     }
 }

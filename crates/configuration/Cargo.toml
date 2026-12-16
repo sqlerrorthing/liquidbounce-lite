@@ -8,10 +8,14 @@ rust-version.workspace = true
 [dependencies]
 events.workspace = true
 macros.workspace = true
+erased-serde.workspace = true
+postbag.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+erased-serde.workspace = true
 
 [lints]
 workspace = true

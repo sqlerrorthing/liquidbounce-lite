@@ -1,5 +1,10 @@
 use configuration::events::{Ctx, Event, EventBus, Handler, Subscriber};
-use configuration::{Config, ErrorKind, Field, Group, Kind, NodeValue, Toggleable, Value, key_of};
+use configuration::{
+    Choice, Config, Field, Group, Kind, NodeValue, NumberOptions, Setting, TextOptions, Toggleable,
+    Value,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 #[derive(Event)]
 struct Tick;
@@ -50,10 +55,9 @@ enum FlyMode {
     Off,
 }
 
-#[derive(Config, Debug, PartialEq, Default)]
-#[config(no_default)]
+#[derive(Config, Debug, PartialEq)]
 struct Kick {
-    #[config(range = 1..=40)]
+    #[config(range = 1..=40, default = 10)]
     interval: u8,
 }
 
@@ -63,7 +67,7 @@ struct Fly {
     rotations: Rotations,
     #[config(range = -5..=20, default = 4)]
     offset: i32,
-    #[config(name = "Message")]
+    #[config(name = "Message", max_chars = 8)]
     text: String,
     anti_kick: Toggleable<Kick>,
     #[config(range = 0.0..=1.0)]
@@ -71,7 +75,7 @@ struct Fly {
 }
 
 #[test]
-fn defaults_and_metadata() {
+fn defaults_and_options() {
     let fly = Fly::default();
     assert!(matches!(
         fly.mode,
@@ -92,12 +96,25 @@ fn defaults_and_metadata() {
             "chances"
         ]
     );
+
+    // Options are defined by the value type: numbers get a range, text a length limit,
+    // a bool nothing at all.
     let motion = Motion::default();
     let speed = motion.field("speed").unwrap();
     assert_eq!(speed.field().description, Some("Horizontal speed."));
-    assert_eq!(speed.field().range, Some((0.1, 10.0)));
-    assert_eq!(speed.field().key, key_of("speed"));
-    assert_eq!(speed.kind(), Kind::Float);
+    let options = speed.options::<NumberOptions<f32>>().unwrap();
+    assert_eq!(options.range, Some(0.1..=10.0));
+    assert_eq!(options.step, Some(0.1));
+    let text = fly.field("Message").unwrap();
+    assert_eq!(text.options::<TextOptions>().unwrap().max_chars, Some(8));
+    assert!(
+        Vanilla::default()
+            .field("glide")
+            .unwrap()
+            .options::<()>()
+            .is_some()
+    );
+    let _: <bool as Setting>::Options = ();
 }
 
 #[test]
@@ -113,16 +130,16 @@ fn gui_iteration_downcast_and_set() {
             }
             Kind::Choice => {
                 let choice = field.as_choice_mut().unwrap();
-                assert_eq!(choice.choices(), ["Legit", "Blatant", "None"]);
+                assert_eq!(choice.names(), ["Legit", "Blatant", "None"]);
                 assert!(choice.select_name("none"));
             }
-            Kind::Text => assert!(field.update::<String>(|s| s.push_str("hi"))),
+            Kind::Text => assert!(field.update::<String>(|s| s.push_str("привет, мир"))),
             _ => {}
         }
     }
     assert_eq!(fly.offset, 20, "clamped to the range");
     assert_eq!(fly.rotations, Rotations::Off);
-    assert_eq!(fly.text, "hi");
+    assert_eq!(fly.text, "привет, ", "cut to max_chars");
 
     let mode = configuration::find_mut(&mut fly, "mode")
         .unwrap()
@@ -148,6 +165,13 @@ fn gui_iteration_downcast_and_set() {
         .set(0u8)
         .unwrap();
     assert_eq!(fly.anti_kick, Toggleable::enabled(Kick { interval: 1 }));
+
+    // A single value from an API.
+    configuration::find_mut(&mut fly, "offset")
+        .unwrap()
+        .deserialize(json!(-100))
+        .unwrap();
+    assert_eq!(fly.offset, -5);
 
     let mut paths = Vec::new();
     configuration::visit(&fly, &mut |path, _| paths.push(path.to_owned()));
@@ -182,90 +206,166 @@ fn sample() -> Fly {
 }
 
 #[test]
-fn binary_roundtrip_is_compact() {
+fn binary_roundtrip_in_place() {
     let fly = sample();
-    let bytes = fly.to_bytes();
-    let mut loaded = Fly::default();
+    let bytes = fly.to_bytes().unwrap();
+    let mut loaded = Fly {
+        mode: FlyMode::Motion(Motion {
+            speed: 0.5,
+            ticks: 3,
+        }),
+        ..Fly::default()
+    };
     loaded.load_bytes(&bytes).unwrap();
-    // `ticks` is skipped, so it keeps its default.
-    assert!(matches!(
+    // In place: `ticks` is not persisted and keeps its runtime value.
+    assert_eq!(
         loaded.mode,
         FlyMode::Motion(Motion {
             speed: 2.5,
-            ticks: 0
+            ticks: 3
         })
-    ));
+    );
     assert_eq!(loaded.rotations, Rotations::Legit);
     assert_eq!(loaded.offset, -3);
     assert_eq!(loaded.text, "привет");
     assert_eq!(loaded.anti_kick, fly.anti_kick);
     assert_eq!(loaded.chances, fly.chances);
-    // No names or types are stored, only 2-byte keys and lengths:
-    // header 5, mode 3+2+7, rotations 3+2, offset 3+1, text 3+12, anti_kick 3+1+4,
-    // chances 3+2*(1+8).
-    assert_eq!(bytes.len(), 70);
+    assert_eq!(loaded.to_bytes().unwrap(), bytes);
 }
 
 #[test]
-fn binary_tolerates_schema_changes() {
-    // An "old" version of the config: fewer fields, one renamed via `key`, one unknown.
+fn binary_schema_evolution() {
+    // An "old" version of a config, and a "new" one with fields added, removed,
+    // reordered and renamed.
     #[derive(Config)]
     struct Old {
         offset: i32,
         removed_field: String,
-        #[config(range = 0..=100)]
         legacy_name: u8,
+        mode: Rotations,
     }
     #[derive(Config)]
     struct New {
         added: bool,
-        offset: i32,
+        mode: Rotations,
         #[config(key = "legacy_name", name = "Renamed")]
         renamed: u8,
+        offset: i32,
     }
     let old = Old {
         offset: 11,
         removed_field: "gone".into(),
         legacy_name: 77,
+        mode: Rotations::Off,
     };
     let mut new = New {
         added: true,
         ..New::default()
     };
-    new.load_bytes(&old.to_bytes()).unwrap();
+    new.load_bytes(&old.to_bytes().unwrap()).unwrap();
     assert!(new.added);
     assert_eq!(new.offset, 11);
     assert_eq!(new.renamed, 77);
+    assert_eq!(new.mode, Rotations::Off);
 }
 
 #[test]
-fn binary_errors_are_reported_per_field() {
-    let mut fly = Fly::default();
-    assert_eq!(
-        fly.load_bytes(b"nope").unwrap_err()[0].kind,
-        ErrorKind::BadHeader
+fn numbered_ids_are_smaller() {
+    #[derive(Config)]
+    struct Named {
+        a_rather_long_field_name: u8,
+        another_long_field_name: u8,
+    }
+    #[derive(Config)]
+    struct Numbered {
+        #[config(id = 0)]
+        a_rather_long_field_name: u8,
+        #[config(id = 1)]
+        another_long_field_name: u8,
+    }
+    let named = Named::default().to_bytes().unwrap();
+    let numbered = Numbered::default().to_bytes().unwrap();
+    assert!(
+        numbered.len() + 40 < named.len(),
+        "{} vs {}",
+        numbered.len(),
+        named.len()
     );
+    // JSON keeps the names.
+    assert_eq!(
+        serde_json::to_value(Numbered::default()).unwrap(),
+        json!({
+            "a_rather_long_field_name": 0, "another_long_field_name": 0
+        })
+    );
+}
 
-    // A config where `offset` was a string: the bad field is reported, the rest loads.
+#[test]
+fn errors_carry_the_path() {
+    let mut fly = Fly::default();
+    assert!(fly.load_bytes(b"nope").is_err());
+
+    let error = fly
+        .update(json!({ "mode": { "Motion": { "speed": "fast" } } }))
+        .unwrap_err();
+    assert_eq!(error.path, "mode.Motion.speed");
+    let error = fly.update(json!({ "rotations": "Sideways" })).unwrap_err();
+    assert_eq!(error.path, "rotations");
+
+    // A binary config where `rotations` was a string. (postbag is not self-describing,
+    // so not every type change is detectable; this one is.)
     #[derive(Config)]
     struct Wrong {
-        offset: String,
-        #[config(name = "Message")]
-        text: String,
+        rotations: String,
     }
-    let wrong = Wrong {
-        offset: "x".repeat(12),
-        text: "ok".into(),
-    };
-    let errors = fly.load_bytes(&wrong.to_bytes()).unwrap_err();
-    assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].path, "offset");
-    assert_eq!(fly.offset, 4);
-    assert_eq!(fly.text, "ok");
+    let bytes = Wrong {
+        rotations: "Sideways".into(),
+    }
+    .to_bytes()
+    .unwrap();
+    let error = fly.load_bytes(&bytes).unwrap_err();
+    assert_eq!(error.path, "rotations", "{error}");
 }
 
 #[test]
-fn schema_export_import_json() {
+fn json_values_and_partial_updates() {
+    let fly = sample();
+    assert_eq!(
+        serde_json::to_value(&fly).unwrap(),
+        json!({
+            "mode": { "Motion": { "speed": 2.5 } },
+            "rotations": "Legit",
+            "offset": -3,
+            "text": "привет",
+            "anti_kick": { "enabled": true, "interval": 12 },
+            "chances": [0.25, 0.5],
+        })
+    );
+
+    let mut copy: Fly = serde_json::from_value(serde_json::to_value(&fly).unwrap()).unwrap();
+    assert_eq!(copy.to_bytes().unwrap(), fly.to_bytes().unwrap());
+
+    // Only what changed; display names work too; options apply.
+    copy.update(json!({
+        "rotations": "none",
+        "mode": { "Vanilla": { "glide": true } },
+        "offset": 999,
+        "Message": "a very long message",
+        "unknown": 1,
+    }))
+    .unwrap();
+    assert_eq!(copy.rotations, Rotations::Off);
+    assert!(matches!(
+        copy.mode,
+        FlyMode::Vanilla(Vanilla { glide: true, .. })
+    ));
+    assert_eq!(copy.offset, 20);
+    assert_eq!(copy.text, "a very l");
+    assert_eq!(copy.chances, fly.chances);
+}
+
+#[test]
+fn schema_export_import() {
     let fly = sample();
     let schema = fly.export_schema("Fly");
     let json = serde_json::to_value(&schema).unwrap();
@@ -274,7 +374,7 @@ fn schema_export_import_json() {
     assert_eq!(json["fields"][0]["value"], "Motion");
     assert_eq!(
         json["fields"][0]["choices"],
-        serde_json::json!(["Vanilla", "Motion", "Off"])
+        json!(["Vanilla", "Motion", "Off"])
     );
     assert_eq!(
         json["fields"][0]["fields"][0]["description"],
@@ -282,52 +382,24 @@ fn schema_export_import_json() {
     );
     assert_eq!(json["fields"][0]["fields"][0]["suffix"], "b/t");
     assert_eq!(json["fields"][2]["min"], -5);
+    assert_eq!(json["fields"][3]["max_chars"], 8);
     assert_eq!(json["fields"][4]["type"], "toggle");
-
-    let mut copy = Fly::default();
-    copy.import_schema(&serde_json::from_value(json).unwrap())
-        .unwrap();
-    assert_eq!(copy.to_bytes(), fly.to_bytes());
-
-    // Partial updates from an API: only what changed, metadata optional.
-    let patch: configuration::Node = serde_json::from_value(serde_json::json!({
-        "name": "Fly", "type": "group", "fields": [
-            {"name": "rotations", "type": "choice", "value": "none"},
-            {"name": "mode", "type": "mode", "value": "Vanilla", "fields": [
-                {"name": "glide", "type": "bool", "value": true}
-            ]},
-            {"name": "offset", "type": "int", "value": 999},
-        ]
-    }))
-    .unwrap();
-    copy.import_schema(&patch).unwrap();
-    assert_eq!(copy.rotations, Rotations::Off);
-    assert!(matches!(
-        copy.mode,
-        FlyMode::Vanilla(Vanilla { glide: true, .. })
-    ));
-    assert_eq!(copy.offset, 20);
-    assert_eq!(copy.text, "привет");
-
-    let bad: configuration::Node = serde_json::from_value(serde_json::json!({
-        "name": "Fly", "type": "group", "fields": [
-            {"name": "offset", "type": "text", "value": "x"},
-            {"name": "nope", "type": "bool", "value": true},
-        ]
-    }))
-    .unwrap();
-    let errors = copy.import_schema(&bad).unwrap_err();
-    assert_eq!(errors.len(), 2, "{errors}");
+    assert!(json["fields"][4]["fields"][0].get("min").is_some());
     assert_eq!(
         schema.find("mode.speed").unwrap().value,
         NodeValue::Float {
             value: 2.5,
-            min: Some(0.1),
+            min: Some(0.1f32.into()),
             max: Some(10.0),
-            step: Some(0.1),
+            step: Some(0.1f32.into()),
             suffix: Some("b/t".into()),
         }
     );
+
+    let mut copy = Fly::default();
+    copy.import_schema(&serde_json::from_value(json).unwrap())
+        .unwrap();
+    assert_eq!(copy.to_bytes().unwrap(), fly.to_bytes().unwrap());
 }
 
 #[test]
@@ -335,10 +407,14 @@ fn configs_are_listeners() {
     let bus = EventBus::new();
     let fly = bus.register(Fly::default());
 
-    // Vanilla is active: only its hook runs.
     bus.emit(&mut Tick);
-    // Switching modes keeps the hooks; now only Motion's `Handler<Tick>` runs.
-    fly.with(|fly, _| fly.mode.as_choice_mut().unwrap().select(1));
+    fly.with(|fly, _| {
+        let FlyMode::Vanilla(v) = &fly.mode else {
+            panic!()
+        };
+        assert_eq!(v.ticks, 1, "the selected mode runs");
+        fly.mode.select(1);
+    });
     bus.emit(&mut Tick);
     bus.emit(&mut Tick);
     fly.with(|fly, _| {
@@ -346,8 +422,8 @@ fn configs_are_listeners() {
             panic!()
         };
         assert_eq!(motion.ticks, 2);
+        fly.mode = FlyMode::Off;
     });
-    fly.with(|fly, _| fly.mode = FlyMode::Off);
     bus.emit(&mut Tick);
 }
 
@@ -366,55 +442,67 @@ fn toggleable_gates_hooks() {
 }
 
 #[test]
-fn manual_value_impl() {
-    /// A custom value type: an RGBA color stored as 4 bytes, exported as hex text.
-    #[derive(Debug, Default, Clone, Copy, PartialEq)]
+fn custom_value_type() {
+    /// An RGBA color with its own options type.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
     struct Color(u32);
+
+    #[derive(Debug, PartialEq)]
+    struct ColorOptions {
+        alpha: bool,
+    }
+
+    impl Setting for Color {
+        type Options = ColorOptions;
+        const OPTIONS: ColorOptions = ColorOptions { alpha: false };
+    }
+
+    impl configuration::events::EventListener for Color {}
 
     impl Value for Color {
         fn kind(&self) -> Kind {
             Kind::Text
         }
-        fn encode(&self, out: &mut Vec<u8>) {
-            out.extend_from_slice(&self.0.to_le_bytes());
-        }
-        fn decode(&mut self, bytes: &[u8], _: &Field, errors: &mut configuration::Errors) {
-            match bytes.try_into() {
-                Ok(raw) => self.0 = u32::from_le_bytes(raw),
-                Err(_) => errors.push(ErrorKind::UnexpectedEof),
-            }
+        fn deserialize_in_place<'de>(
+            &mut self,
+            field: &Field,
+            de: &mut dyn erased_serde::Deserializer<'de>,
+        ) -> Result<(), erased_serde::Error> {
+            *self = erased_serde::deserialize(de)?;
+            self.normalize(field);
+            Ok(())
         }
         fn export(&self, _: &Field) -> NodeValue {
             NodeValue::Text {
                 value: format!("#{:08x}", self.0),
+                max_chars: None,
+                multiline: false,
             }
         }
-        fn import(&mut self, value: &NodeValue, _: &Field, errors: &mut configuration::Errors) {
-            match value {
-                NodeValue::Text { value } => {
-                    match u32::from_str_radix(value.trim_start_matches('#'), 16) {
-                        Ok(v) => self.0 = v,
-                        Err(_) => errors.push(ErrorKind::OutOfRange),
-                    }
-                }
-                other => errors.mismatch(Kind::Text, other),
+        fn normalize(&mut self, field: &Field) {
+            if !field.options::<ColorOptions>().is_some_and(|o| o.alpha) {
+                self.0 |= 0xff00_0000;
             }
         }
     }
 
     #[derive(Config)]
     struct Hud {
-        #[config(default = Color(0xff00ff00))]
+        #[config(default = Color(0x8000ff00), alpha)]
         color: Color,
+        opaque: Color,
     }
     let hud = Hud::default();
-    let mut copy = Hud { color: Color(0) };
-    copy.load_bytes(&hud.to_bytes()).unwrap();
-    assert_eq!(copy.color, Color(0xff00ff00));
+    let mut copy = Hud {
+        color: Color(0),
+        opaque: Color(0),
+    };
+    copy.load_bytes(&hud.to_bytes().unwrap()).unwrap();
+    assert_eq!(copy.color, Color(0x8000ff00));
+    copy.update(json!({ "color": 0x12345678, "opaque": 0x12345678 }))
+        .unwrap();
     assert_eq!(
-        hud.export_schema("Hud").find("color").unwrap().value,
-        NodeValue::Text {
-            value: "#ff00ff00".into()
-        }
+        (copy.color, copy.opaque),
+        (Color(0x12345678), Color(0xff345678))
     );
 }

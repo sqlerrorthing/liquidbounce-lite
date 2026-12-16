@@ -186,7 +186,7 @@ fn gui_settings_and_persistence() {
     });
     fly.enable();
     fly.set_bind(Bind::hold(71));
-    let saved = manager.save();
+    let saved = manager.save().unwrap();
 
     let fresh = ModuleManager::with_registered(EventBus::new());
     fresh.load(&saved).unwrap();
@@ -251,4 +251,38 @@ fn manual_registration_and_unregister() {
     assert!(!fly.is_enabled());
     assert!(!manager.bus().has_hooks::<Jump>());
     let _ = fly.with(|f| f.fields().len());
+}
+
+#[test]
+fn json_values_and_partial_updates() {
+    let manager = ModuleManager::with_registered(EventBus::new());
+    let json = manager.serialize(serde_json::value::Serializer).unwrap();
+    assert_eq!(
+        json["Fly"],
+        serde_json::json!({
+            "enabled": false,
+            "bind": { "key": 70, "action": "Toggle" },
+            "hidden": false,
+            "settings": { "mode": { "Vanilla": {} }, "speed": 1.0 },
+        })
+    );
+
+    manager
+        .update(serde_json::json!({
+            "Flight": { "enabled": true, "settings": { "speed": 3.0 } },
+            "HUD": { "overlay": { "enabled": true } },
+        }))
+        .unwrap();
+    let fly = manager.get::<Fly>().unwrap();
+    assert!(fly.is_enabled());
+    assert_eq!(fly.with(|f| f.speed), Some(3.0));
+    assert_eq!(
+        manager.get::<Hud>().unwrap().with(|h| h.overlay.enabled),
+        Some(true)
+    );
+
+    let error = manager
+        .update(serde_json::json!({ "Fly": { "settings": { "speed": "fast" } } }))
+        .unwrap_err();
+    assert_eq!(error.path, "Fly.settings.speed");
 }

@@ -29,13 +29,3 @@ pub fn doc_string(attrs: &[Attribute]) -> Option<String> {
     let out = out.trim().to_owned();
     (!out.is_empty()).then_some(out)
 }
-
-/// Must match `configuration::key_of`.
-pub fn key_of(name: &str) -> u16 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in name.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    ((hash >> 16) ^ (hash & 0xffff)) as u16
-}
