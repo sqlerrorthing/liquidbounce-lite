@@ -1,9 +1,17 @@
 [package]
 name = "configuration"
+description = "Declarative configs: derive macro, schema export/import, compact binary persistence"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
-erased-serde.workspace = true
+events.workspace = true
+macros.workspace = true
 serde.workspace = true
-num-traits = "0.2.19"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

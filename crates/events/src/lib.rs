@@ -1,7 +1,82 @@
-pub mod event;
-pub mod listener;
-pub mod manager;
-pub mod priority;
+//! Typed event bus, a Rust take on LiquidBounce's `EventManager` / `EventListener`.
+//!
+//! * An [`Event`] is any `'static` type; derive it with `#[derive(Event)]`. Mark a
+//!   `bool` field with `#[event(cancel)]` to make the event [`Cancellable`].
+//! * An [`EventListener`] is registered on an [`EventBus`]. The bus owns it behind a
+//!   mutex and hands out a [`Registration`]. While registering, the listener declares
+//!   its handlers in [`EventListener::subscribe`] through a [`Subscriber`].
+//! * A handler is either a [`Handler<E>`] impl on the listener (with an overridable
+//!   [`Handler::priority`]) or a closure (`on`, [`Once`], [`Until`], [`Repeated`]).
+//!   Closures get `&mut` access to the listener, so they do not need to capture it.
+//! * Child listeners (nested configs, the active mode of a mode group, a
+//!   [`ComputedOn`] field...) are subscribed through [`Subscriber::child`]: their
+//!   handlers only run while every listener on the path to the root is running.
+//!
+//! ```
+//! use events::{Ctx, Event, EventBus, EventListener, Handler, Priority, Subscriber};
+//!
+//! #[derive(Event)]
+//! struct Tick;
+//!
+//! #[derive(Event, Default)]
+//! struct Chat { message: String, #[event(cancel)] cancelled: bool }
+//!
+//! #[derive(Default)]
+//! struct Spammer { ticks: u32 }
+//!
+//! impl Handler<Tick> for Spammer {
+//!     fn handle(&mut self, _: &mut Tick, _: &mut Ctx<'_, Self>) { self.ticks += 1; }
+//! }
+//!
+//! impl EventListener for Spammer {
+//!     fn subscribe(sub: &mut Subscriber<'_, Self>) {
+//!         sub.handler::<Tick>();
+//!         sub.on_priority::<Chat>(Priority::HIGH, |this, chat, _| {
+//!             if chat.message.is_empty() { chat.cancelled = true; }
+//!             this.ticks = 0;
+//!         });
+//!     }
+//! }
+//!
+//! let bus = EventBus::new();
+//! let spammer = bus.register(Spammer::default());
+//! bus.emit(&mut Tick);
+//! bus.emit(&mut Tick);
+//! assert_eq!(spammer.with(|s, _| s.ticks), Some(2));
+//! assert!(bus.post(Chat::default()).cancelled);
+//! ```
+//!
+//! # Re-entrancy
+//!
+//! A listener is locked while one of its handlers runs. If that handler emits an event
+//! the *same* listener also handles, the nested call skips that listener instead of
+//! deadlocking. Work that must touch the listener afterwards can be queued with
+//! [`defer`] / [`Ctx::defer`]: it runs as soon as no listener is locked on this thread.
 
-pub use event::{Event, EventData, CancellableEvent};
-pub use listener::{EventListener};
+extern crate self as events;
+
+mod access;
+mod bus;
+mod computed;
+mod context;
+mod event;
+mod handler;
+mod listener;
+mod priority;
+mod reentry;
+
+pub use bus::{EventBus, HookId, ListenerId};
+pub use computed::ComputedOn;
+pub use context::{Ctx, Handle, Registration, Subscriber};
+pub use event::{Cancellable, Event};
+pub use handler::{EventHandler, FnHandler, Handler, Once, Repeated, Until};
+pub use listener::EventListener;
+pub use priority::Priority;
+pub use reentry::defer;
+
+/// `#[derive(Event)]`: implements [`Event`], and [`Cancellable`] when a `bool` field is
+/// marked `#[event(cancel)]`. `#[event(crate = path)]` overrides the path to this crate.
+pub use macros::Event;
+
+/// The mutex type listeners are stored behind.
+pub use parking_lot::Mutex;

@@ -1,9 +1,315 @@
-use events::EventListener;
+//! Client modules, a Rust take on LiquidBounce's `ClientModule` / `ModuleManager`.
+//!
+//! A module is a config struct (`#[derive(Config)]` is added for you) annotated with
+//! [`#[module]`](module), plus an `impl Module` that overrides the lifecycle hooks it
+//! needs. The attribute registers the module: [`ModuleManager::with_registered`]
+//! creates every annotated module, from any crate linked into the binary.
+//!
+//! ```
+//! use module::events::{Ctx, Event, Handler};
+//! use module::{Module, ModuleManager, module};
+//!
+//! #[derive(Event)]
+//! struct Tick;
+//!
+//! /// Lets you fly.
+//! #[module(category = Movement, listen(Tick), aliases("Flight"))]
+//! struct Fly {
+//!     #[config(range = 0.1..=5.0, default = 1.0)]
+//!     speed: f32,
+//!     #[config(skip)]
+//!     ticks: u32,
+//! }
+//!
+//! impl Module for Fly {
+//!     fn on_enabled(&mut self, cx: &mut Ctx<'_, Self>) {
+//!         self.ticks = 0;
+//!         // Transient hook: dropped again when the module is disabled.
+//!         cx.once::<Tick>(|this, _, _| this.speed *= 2.0);
+//!     }
+//! }
+//!
+//! impl Handler<Tick> for Fly {
+//!     fn handle(&mut self, _: &mut Tick, _: &mut Ctx<'_, Self>) {
+//!         self.ticks += 1;
+//!     }
+//! }
+//!
+//! let manager = ModuleManager::with_registered(Default::default());
+//! let fly = manager.get::<Fly>().unwrap();
+//! assert_eq!(fly.info().description, Some("Lets you fly."));
+//! fly.enable();
+//! manager.bus().emit(&mut Tick);
+//! assert_eq!(fly.with(|fly| (fly.ticks, fly.speed)), Some((1, 2.0)));
+//! assert!(manager.find("flight").is_some());
+//! ```
 
-pub trait Module: EventListener {
+extern crate self as module;
+
+mod manager;
+
+use std::any::Any;
+use std::sync::Arc;
+
+pub use configuration;
+use configuration::{Config, ConfigErrors, Errors, Group, Node};
+pub use events;
+use events::{Ctx, Event, ListenerId};
+
+pub use manager::{ModuleHandle, ModuleManager, Registrar};
+
+/// Marks a struct as a module and registers it.
+///
+/// ```text
+/// #[module(
+///     category = Movement,            // required, a `Category` variant
+///     name = "Fly",                   // defaults to the struct name
+///     description = "...",            // defaults to the doc comment
+///     aliases("Flight", "Fly2"),
+///     enabled,                        // enabled by default
+///     hidden,                         // hidden from the array list by default
+///     bind = Bind::key(70),           // default key bind
+///     not_activatable,                // a settings-only module that cannot be toggled
+///     listen(Tick, Packet),           // subscribe these `Handler<E>` impls
+/// )]
+/// ```
+///
+/// The struct gets `#[derive(Config)]`, so fields take `#[config(...)]` attributes
+/// (write `#[config(...)]` if `config` is ambiguous in scope, e.g. in doc tests).
+/// It also needs `impl Module for Struct {}` and `Default` comes from the derive.
+pub use macros::module;
+
+#[doc(hidden)]
+pub mod __private {
+    pub use configuration;
+    pub use inventory;
+    pub use macros::Config;
+}
+
+/// Module categories, as in LiquidBounce's click GUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Category {
+    Combat,
+    Player,
+    Movement,
+    Render,
+    World,
+    Misc,
+    Exploit,
+    Fun,
+    Client,
+}
+
+impl Category {
+    pub const ALL: [Category; 9] = [
+        Self::Combat,
+        Self::Player,
+        Self::Movement,
+        Self::Render,
+        Self::World,
+        Self::Misc,
+        Self::Exploit,
+        Self::Fun,
+        Self::Client,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Combat => "Combat",
+            Self::Player => "Player",
+            Self::Movement => "Movement",
+            Self::Render => "Render",
+            Self::World => "World",
+            Self::Misc => "Misc",
+            Self::Exploit => "Exploit",
+            Self::Fun => "Fun",
+            Self::Client => "Client",
+        }
+    }
+}
+
+/// What a bind does when its key is pressed.
+#[derive(configuration::Config, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindAction {
+    Toggle,
+    Hold,
+}
+
+/// A key bind; `key` is a GLFW key code, `-1` for none.
+#[derive(configuration::Config, Debug, Clone, Copy, PartialEq, Eq)]
+#[config(no_default)]
+pub struct Bind {
+    pub key: i32,
+    pub action: BindAction,
+}
+
+impl Bind {
+    pub const NONE: Bind = Bind {
+        key: -1,
+        action: BindAction::Toggle,
+    };
+
+    pub const fn key(key: i32) -> Self {
+        Self {
+            key,
+            action: BindAction::Toggle,
+        }
+    }
+
+    pub const fn hold(key: i32) -> Self {
+        Self {
+            key,
+            action: BindAction::Hold,
+        }
+    }
+
+    pub const fn is_bound(&self) -> bool {
+        self.key >= 0
+    }
+}
+
+impl Default for Bind {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+/// Static description of a module, generated by [`#[module]`](module).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModuleInfo {
+    pub name: &'static str,
+    pub category: Category,
+    pub description: Option<&'static str>,
+    pub aliases: &'static [&'static str],
+    /// Enabled when registered.
+    pub enabled: bool,
+    pub hidden: bool,
+    pub bind: Bind,
+    /// Cannot be enabled; its settings are used by something else.
+    pub not_activatable: bool,
+}
+
+impl ModuleInfo {
+    /// Whether `name` is the module's name or one of its aliases (ignoring ASCII case).
+    pub fn is_named(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+            || self.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+    }
+}
+
+/// Implemented by [`#[module]`](module).
+pub trait ModuleMeta {
+    const INFO: ModuleInfo;
+}
+
+/// Lifecycle of a module; every method has a default, override what you need.
+///
+/// Hooks added through the `cx` of [`on_enabled`](Module::on_enabled) (or of any
+/// handler) are removed when the module is disabled. A module's handlers only run while
+/// it is enabled and [`should_run`](Module::should_run) returns `true`.
+pub trait Module: ModuleMeta + Config + Default + Send + 'static {
+    /// Called once, right after the module was registered.
+    fn on_registered(&mut self, cx: &mut Ctx<'_, Self>) {
+        let _ = cx;
+    }
+
+    fn on_enabled(&mut self, cx: &mut Ctx<'_, Self>) {
+        let _ = cx;
+    }
+
+    /// Called while the module is still running, before its transient hooks are removed.
+    fn on_disabled(&mut self, cx: &mut Ctx<'_, Self>) {
+        let _ = cx;
+    }
+
+    /// An extra condition for the handlers to run, like LiquidBounce's `inGame`.
+    fn should_run(&self) -> bool {
+        true
+    }
+
+    /// Text shown next to the name in the array list.
+    fn tag(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Emitted after a module was enabled or disabled.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModuleToggled {
+    pub name: &'static str,
+    pub enabled: bool,
+}
+
+/// A module of any type; what [`ModuleManager`] stores and GUIs work with.
+pub trait DynModule: Any + Send + Sync {
+    fn info(&self) -> &'static ModuleInfo;
+
+    fn name(&self) -> &'static str {
+        self.info().name
+    }
+
+    fn listener_id(&self) -> ListenerId;
+
     fn is_enabled(&self) -> bool;
 
-    fn on_enable(&mut self);
+    /// Enables or disables the module, calling its hooks. When called from one of the
+    /// module's own handlers it is applied right after that handler returns.
+    fn set_enabled(&self, enabled: bool);
 
-    fn on_disable(&mut self);
+    fn enable(&self) {
+        self.set_enabled(true);
+    }
+
+    fn disable(&self) {
+        self.set_enabled(false);
+    }
+
+    fn toggle(&self) {
+        self.set_enabled(!self.is_enabled());
+    }
+
+    fn bind(&self) -> Bind;
+
+    fn set_bind(&self, bind: Bind);
+
+    fn is_hidden(&self) -> bool;
+
+    fn set_hidden(&self, hidden: bool);
+
+    /// `None` if the module has no tag, or is locked by one of its handlers right now.
+    fn tag(&self) -> Option<String>;
+
+    /// Runs `f` with the module's settings, for a GUI. Returns `false` if the module is
+    /// locked by one of its handlers right now.
+    fn with_settings(&self, f: &mut dyn FnMut(&mut dyn Group)) -> bool;
+
+    /// The schema of the module: a `toggle` node with `bind`, `hidden` and the settings.
+    fn export(&self) -> Node;
+
+    /// Applies a node exported by [`export`](DynModule::export) (partial nodes are fine).
+    fn import(&self, node: &Node) -> Result<(), ConfigErrors>;
+
+    fn encode(&self, out: &mut Vec<u8>);
+
+    fn decode(&self, bytes: &[u8], errors: &mut Errors);
+
+    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
+}
+
+/// Reach the module a handler belongs to from its [`Ctx`].
+pub trait ModuleCtx {
+    /// The module this context belongs to (also inside nested configs of a module).
+    fn current_module(&self) -> Option<Arc<dyn DynModule>>;
+
+    /// [`current_module`](ModuleCtx::current_module) as a typed handle.
+    fn module<M: Module>(&self) -> Option<ModuleHandle<M>> {
+        ModuleHandle::from_dyn(self.current_module()?)
+    }
+}
+
+impl<T: 'static> ModuleCtx for Ctx<'_, T> {
+    fn current_module(&self) -> Option<Arc<dyn DynModule>> {
+        let data = self.owner_data()?;
+        data.downcast_ref::<manager::ModuleRef>()?.get()
+    }
 }
