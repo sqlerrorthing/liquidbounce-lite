@@ -1,8 +1,14 @@
 [package]
 name = "events"
+description = "Typed event bus: listeners, prioritized handlers, one-shot and computed hooks"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
-derive_more.workspace = true
-pastey.workspace = true
+log.workspace = true
+macros.workspace = true
+parking_lot.workspace = true
+
+[lints]
+workspace = true
