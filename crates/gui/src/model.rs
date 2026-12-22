@@ -113,10 +113,6 @@ impl ModuleState {
         }
     }
 
-    pub(crate) fn has_settings(&self) -> bool {
-        self.settings.iter().any(|setting| setting.visible)
-    }
-
     /// Whether the module is about `search`, which is in lower case.
     pub(crate) fn matches(&self, search: &str) -> bool {
         let info = self.module.info();

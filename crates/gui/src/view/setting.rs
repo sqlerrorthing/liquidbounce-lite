@@ -12,6 +12,7 @@ use gpui_component::color_picker::ColorPicker;
 use gpui_component::input::{Input, InputState};
 use gpui_component::slider::Slider;
 use gpui_component::switch::Switch;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, Sizable, h_flex, v_flex};
 use module::DynModule;
 use serde_json::{Value, json};
@@ -43,26 +44,26 @@ impl ClickGui {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = module.name();
-        let id = SharedString::from(format!("{name}.{path}"));
+        let id = format!("{name}.{path}");
         let label = title(&node.name);
         let description = node.description.as_deref();
         match &node.value {
             NodeValue::Bool { value } => {
-                let switch = self.switch(id, *value, module, path.to_owned(), cx);
-                self.row(&label, description, switch)
+                let switch = self.switch(id.clone(), *value, module, path.to_owned(), cx);
+                self.row(&id, &label, description, switch)
             }
             NodeValue::Toggle { enabled, fields } => {
-                let switch = self.switch(id, *enabled, module, join(path, "enabled"), cx);
+                let switch = self.switch(id.clone(), *enabled, module, join(path, "enabled"), cx);
                 let nested = if *enabled {
                     self.settings(module, path, fields, cx)
                 } else {
                     Vec::new()
                 };
-                self.nested(self.row(&label, description, switch), nested)
+                self.nested(self.row(&id, &label, description, switch), nested)
             }
             NodeValue::Group { fields } => {
                 let nested = self.settings(module, path, fields, cx);
-                self.nested(self.row(&label, description, div()), nested)
+                self.nested(self.row(&id, &label, description, div()), nested)
             }
             NodeValue::Choice { value, choices } | NodeValue::Mode { value, choices, .. } => {
                 let options = choices.iter().map(|choice| {
@@ -74,7 +75,10 @@ impl ClickGui {
                 });
                 let options = self.options(options);
                 let nested = self.settings(module, path, node.value.fields(), cx);
-                self.nested(self.row(&label, description, options), nested)
+                self.nested(
+                    self.stacked(&id, &label, description, None, options),
+                    nested,
+                )
             }
             NodeValue::MultiChoice { value, choices, .. } => {
                 let options = choices.iter().map(|choice| {
@@ -91,52 +95,66 @@ impl ClickGui {
                             gui.actions.set(&module, &path, json!(changed));
                         }))
                 });
-                self.row(&label, description, self.options(options))
+                self.stacked(&id, &label, description, None, self.options(options))
             }
             NodeValue::List { items } => {
-                let list = self.list(id, module, path, items, cx);
-                self.row(&label, description, list)
+                let list = self.list(&id, module, path, items, cx);
+                self.stacked(&id, &label, description, None, list)
             }
             NodeValue::Int { suffix, .. }
             | NodeValue::Float { suffix, .. }
             | NodeValue::IntRange { suffix, .. }
             | NodeValue::FloatRange { suffix, .. } => {
-                let control = self.editor(name, path, suffix.as_deref(), cx);
-                self.row(&label, description, control)
+                self.editor((name, path), &label, description, suffix.as_deref(), cx)
             }
             NodeValue::Text { .. } | NodeValue::Color { .. } => {
-                let control = self.editor(name, path, None, cx);
-                self.row(&label, description, control)
+                self.editor((name, path), &label, description, None, cx)
             }
-            other => self.row(&label, description, self.read_only(other)),
+            other => self.row(&id, &label, description, self.read_only(other)),
         }
     }
 
     /// A name on the left and a control on the right.
     pub(super) fn row(
         &self,
+        id: &str,
         label: &str,
         description: Option<&str>,
         control: impl IntoElement,
     ) -> AnyElement {
-        let palette = self.palette;
         h_flex()
+            .id(SharedString::from(format!("row-{id}")))
             .w_full()
-            .min_h(px(42.0))
-            .py_1p5()
-            .gap_6()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w(px(160.0))
-                    .child(div().text_size(px(13.0)).child(label.to_owned()))
-                    .children(description.map(|description| {
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(palette.faint)
-                            .child(description.to_owned())
-                    })),
-            )
+            .min_h(px(32.0))
+            .py_1()
+            .gap_2()
+            .text_size(px(12.0))
+            .when_some(description.map(ToOwned::to_owned), |row, description| {
+                row.tooltip(move |window, cx| Tooltip::new(description.clone()).build(window, cx))
+            })
+            .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
+            .child(control)
+            .into_any_element()
+    }
+
+    /// A name, with the value on the right if the control does not show it, and the control
+    /// below.
+    fn stacked(
+        &self,
+        id: &str,
+        label: &str,
+        description: Option<&str>,
+        value: Option<String>,
+        control: impl IntoElement,
+    ) -> AnyElement {
+        let value = div()
+            .flex_none()
+            .text_color(self.palette.muted)
+            .children(value);
+        v_flex()
+            .w_full()
+            .pb_1p5()
+            .child(self.row(id, label, description, value))
             .child(control)
             .into_any_element()
     }
@@ -151,8 +169,7 @@ impl ClickGui {
             .child(row)
             .child(
                 v_flex()
-                    .ml_1()
-                    .pl_4()
+                    .pl_2p5()
                     .border_l_2()
                     .border_color(self.palette.border)
                     .children(settings),
@@ -162,14 +179,14 @@ impl ClickGui {
 
     fn switch(
         &self,
-        id: SharedString,
+        id: String,
         checked: bool,
         module: &Arc<dyn DynModule>,
         path: String,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let module = module.clone();
-        Switch::new(id)
+        Switch::new(SharedString::from(id))
             .small()
             .checked(checked)
             .on_change(cx.listener(move |gui, checked: &bool, _, _| {
@@ -182,11 +199,11 @@ impl ClickGui {
         let palette = self.palette;
         h_flex()
             .id(SharedString::from(id))
-            .h(px(26.0))
-            .px_2p5()
-            .rounded(px(7.0))
+            .h(px(22.0))
+            .px_2()
+            .rounded(px(6.0))
             .cursor_pointer()
-            .text_size(px(12.0))
+            .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .map(|option| {
                 if selected {
@@ -209,68 +226,64 @@ impl ClickGui {
         options: impl IntoIterator<Item = E>,
     ) -> AnyElement {
         h_flex()
-            .max_w(px(400.0))
+            .w_full()
             .flex_wrap()
-            .justify_end()
-            .gap_1p5()
+            .gap_1()
             .children(options)
             .into_any_element()
     }
 
     fn editor(
         &self,
-        module: &'static str,
-        path: &str,
+        (module, path): (&'static str, &str),
+        label: &str,
+        description: Option<&str>,
         suffix: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = self.palette;
+        let id = format!("{module}.{path}");
         let Some(editor) = self.editors.get(&(module, path.to_owned())) else {
-            return div().into_any_element();
+            return self.row(&id, label, description, div());
         };
         match &editor.control {
-            Control::Slider(state) => h_flex()
-                .gap_3()
-                .child(div().w(px(220.0)).child(Slider::new(state)))
-                .child(
-                    div()
-                        .w(px(84.0))
-                        .text_right()
-                        .text_size(px(12.0))
-                        .text_color(palette.muted)
-                        .child(slider_label(state.read(cx).value(), suffix)),
-                )
-                .into_any_element(),
-            Control::Text(state) => div()
-                .w(px(220.0))
-                .child(Input::new(state).small().when_some(
-                    suffix.map(ToOwned::to_owned),
-                    |input, suffix| {
+            Control::Slider(state) => {
+                let value = slider_label(state.read(cx).value(), suffix);
+                // The thumb stays within the panel.
+                let slider = div().w_full().px_1p5().child(Slider::new(state));
+                self.stacked(&id, label, description, Some(value), slider)
+            }
+            Control::Text(state) => {
+                let suffix = suffix.map(ToOwned::to_owned);
+                let input = Input::new(state)
+                    .small()
+                    .when_some(suffix, |input, suffix| {
                         input.suffix(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(11.5))
                                 .text_color(palette.faint)
                                 .child(suffix),
                         )
-                    },
-                ))
-                .into_any_element(),
-            Control::Color(state) => h_flex()
-                .gap_2p5()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.muted)
-                        .children(state.read(cx).value().map(hex)),
-                )
-                .child(ColorPicker::new(state).small().anchor(Anchor::TopRight))
-                .into_any_element(),
+                    });
+                self.stacked(&id, label, description, None, input)
+            }
+            Control::Color(state) => {
+                let picker = h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_color(palette.muted)
+                            .children(state.read(cx).value().map(hex)),
+                    )
+                    .child(ColorPicker::new(state).small().anchor(Anchor::TopRight));
+                self.row(&id, label, description, picker)
+            }
         }
     }
 
     fn list(
         &self,
-        id: SharedString,
+        id: &str,
         module: &Arc<dyn DynModule>,
         path: &str,
         items: &[NodeValue],
@@ -299,7 +312,7 @@ impl ClickGui {
         });
         let chips: Vec<_> = chips.collect();
         v_flex()
-            .items_end()
+            .w_full()
             .gap_1p5()
             .when(!chips.is_empty(), |list| list.child(self.options(chips)))
             .children(
@@ -320,7 +333,7 @@ impl ClickGui {
     ) -> impl IntoElement {
         let (module, path, input) = (module.clone(), path.to_owned(), state.clone());
         div()
-            .w(px(220.0))
+            .w_full()
             .capture_key_down(cx.listener(move |gui, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key != "enter" {
                     return;
@@ -350,7 +363,7 @@ impl ClickGui {
     fn read_only(&self, value: &NodeValue) -> impl IntoElement {
         let value = serde_json::to_value(configuration::Values(value)).unwrap_or_default();
         div()
-            .max_w(px(400.0))
+            .max_w(px(120.0))
             .truncate()
             .text_size(px(12.0))
             .text_color(self.palette.faint)

@@ -73,14 +73,19 @@ pub(super) fn corner_distance(x: f32, y: f32, radius: f32) -> f32 {
     if radius == 0.0 {
         x.max(y)
     } else {
-        x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - radius
+        length(x.max(0.0), y.max(0.0)) + x.max(y).min(0.0) - radius
     }
+}
+
+/// `hypot` is a call into the C library, and a slow one on Windows.
+fn length(x: f32, y: f32) -> f32 {
+    (x * x + y * y).sqrt()
 }
 
 /// The distance to an ellipse, positive inside. Close to the edge it is exact enough.
 pub(super) fn ellipse_distance(x: f32, y: f32, width: f32, height: f32) -> f32 {
     let (across, down) = (x / width, y / height);
-    let length = across.hypot(down);
+    let length = length(across, down);
     if !length.is_finite() || length == 0.0 {
         return -1.0;
     }

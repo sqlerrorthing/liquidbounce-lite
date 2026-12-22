@@ -1,9 +1,6 @@
 //! Colors and icons.
 
-use std::borrow::Cow;
-
-use anyhow::Result;
-use gpui::{App, AssetSource, Hsla, Rgba, SharedString, hsla, px, rgb, rgba};
+use gpui::{App, Hsla, Rgba, hsla, px, rgb, rgba};
 use gpui_component::{Theme, ThemeMode};
 use module::Category;
 
@@ -15,7 +12,6 @@ pub(super) struct Palette {
     pub(super) accent: Hsla,
     pub(super) backdrop: Hsla,
     pub(super) window: Hsla,
-    pub(super) sidebar: Hsla,
     pub(super) card: Hsla,
     pub(super) card_hover: Hsla,
     pub(super) control: Hsla,
@@ -33,7 +29,6 @@ impl Palette {
             accent: accent.into(),
             backdrop: rgba(0x0000_0059).into(),
             window: rgba(0x1011_16F2).into(),
-            sidebar: rgba(0x0000_0040).into(),
             card: white(0.035),
             card_hover: white(0.06),
             control: white(0.07),
@@ -89,68 +84,32 @@ impl Palette {
     }
 }
 
-pub(super) const fn category_icon(category: Option<Category>) -> &'static str {
+pub(super) const fn category_icon(category: Category) -> &'static str {
     match category {
-        None => "icons/layout-dashboard.svg",
-        Some(Category::Combat) => "icons/swords.svg",
-        Some(Category::Player) => "icons/user.svg",
-        Some(Category::Movement) => "icons/footprints.svg",
-        Some(Category::Render) => "icons/eye.svg",
-        Some(Category::World) => "icons/globe.svg",
-        Some(Category::Misc) => "icons/box.svg",
-        Some(Category::Exploit) => "icons/bug.svg",
-        Some(Category::Fun) => "icons/gamepad-2.svg",
-        Some(Category::Client) => "icons/settings.svg",
-        Some(Category::Custom(_)) => "icons/puzzle.svg",
+        Category::Combat => "icons/swords.svg",
+        Category::Player => "icons/user.svg",
+        Category::Movement => "icons/footprints.svg",
+        Category::Render => "icons/eye.svg",
+        Category::World => "icons/globe.svg",
+        Category::Misc => "icons/box.svg",
+        Category::Exploit => "icons/bug.svg",
+        Category::Fun => "icons/gamepad-2.svg",
+        Category::Client => "icons/settings.svg",
+        Category::Custom(_) => "icons/puzzle.svg",
     }
 }
 
-/// The icons that are not among the ones gpui-kit brings for its components.
-const ICONS: [(&str, &[u8]); 7] = [
-    (
-        "icons/box.svg",
-        include_bytes!("../../assets/icons/box.svg"),
-    ),
-    (
-        "icons/bug.svg",
-        include_bytes!("../../assets/icons/bug.svg"),
-    ),
-    (
-        "icons/footprints.svg",
-        include_bytes!("../../assets/icons/footprints.svg"),
-    ),
-    (
-        "icons/gamepad-2.svg",
-        include_bytes!("../../assets/icons/gamepad-2.svg"),
-    ),
-    (
-        "icons/keyboard.svg",
-        include_bytes!("../../assets/icons/keyboard.svg"),
-    ),
-    (
-        "icons/puzzle.svg",
-        include_bytes!("../../assets/icons/puzzle.svg"),
-    ),
-    (
-        "icons/swords.svg",
-        include_bytes!("../../assets/icons/swords.svg"),
-    ),
-];
-
-pub(crate) struct Assets;
-
-impl AssetSource for Assets {
-    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match ICONS.iter().find(|(name, _)| *name == path) {
-            Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
-            None => gpui_kit_assets::Assets.load(path),
-        }
-    }
-
-    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        gpui_kit_assets::Assets.list(path)
-    }
-}
+gpui_kit_assets::icon_assets!(
+    pub(crate) Assets,
+    [
+        // The categories.
+        Box, Bug, Eye, Footprints, Gamepad2, Globe, Puzzle, Settings, Swords, User,
+        // The rest of the GUI.
+        ChevronDown, Close, Keyboard, Search,
+        // The components of gpui-kit.
+        Check, ChevronLeft, ChevronRight, ChevronsUpDown, Copy, Loader, Minus, Plus,
+    ]
+);
 
 #[cfg(test)]
 mod tests {
@@ -161,8 +120,8 @@ mod tests {
 
     #[test]
     fn every_category_has_an_icon() {
-        let categories = Category::ALL.map(Some).into_iter();
-        for category in categories.chain([None, Some(Category::Custom("Scripts"))]) {
+        let categories = Category::ALL.into_iter();
+        for category in categories.chain([Category::Custom("Scripts")]) {
             let icon = Assets.load(category_icon(category));
             assert!(icon.is_ok_and(|icon| icon.is_some()), "{category:?}");
         }

@@ -117,22 +117,25 @@ impl WindowState {
     fn draw(&self, scene: &Scene) {
         let Surface { width, height, .. } = self.surface.get();
         let mut rasterizer = self.rasterizer.borrow_mut();
-        let Some(dirty) = rasterizer.draw(scene, &self.atlas, width, height) else {
+        let changed = rasterizer.draw(scene, &self.atlas, width, height);
+        if changed.is_empty() {
             return;
-        };
+        }
         let mut picture = self.shared.picture.lock();
         if (picture.width, picture.height) == (width, height) {
             let row = width as usize;
-            for y in dirty.top as usize..dirty.bottom as usize {
-                let range = y * row + dirty.left as usize..y * row + dirty.right as usize;
-                picture.pixels[range.clone()].copy_from_slice(&rasterizer.pixels()[range]);
+            for area in &changed {
+                for y in area.top as usize..area.bottom as usize {
+                    let range = y * row + area.left as usize..y * row + area.right as usize;
+                    picture.pixels[range.clone()].copy_from_slice(&rasterizer.pixels()[range]);
+                }
             }
         } else {
             (picture.width, picture.height) = (width, height);
             picture.pixels = rasterizer.pixels().to_vec();
-            picture.dirty = None;
+            picture.changed.clear();
         }
-        picture.dirty = Some(picture.dirty.map_or(dirty, |old| old.union(dirty)));
+        picture.add_changed(changed);
     }
 }
 

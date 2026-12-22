@@ -1,42 +1,40 @@
-//! The GUI itself: a window with the categories on the left and their modules, with
-//! settings that fold out, on the right.
+//! The GUI itself: a panel for each category, from which its modules fold out, and from
+//! these their settings.
 
-mod card;
 mod editor;
+mod fold;
+mod module;
+mod panel;
 mod setting;
 mod theme;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, AppContext, BoxShadow, Context, Entity, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, Window, div, ease_out_quint, hsla, point, px,
+    Animation, AnimationExt, AppContext, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Pixels, Point, Render, Styled, Subscription, Task, Window, canvas, div, ease_out_quint, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Icon, Sizable, h_flex, v_flex};
-use module::{Bind, Category, DynModule, ModuleManager};
+use gpui_component::{Icon, Sizable, h_flex};
 
 use crate::Look;
 use crate::model::{self, Actions, ModuleState};
 use crate::platform::Shared;
 use editor::Editor;
-use theme::{Palette, category_icon};
+use fold::Fold;
+use panel::Panel;
+use theme::Palette;
 
 pub(crate) use theme::Assets;
 
-/// The window's size, in logical pixels.
-pub(crate) const WIDTH: f32 = 920.0;
-pub(crate) const HEIGHT: f32 = 580.0;
-const SIDEBAR_WIDTH: f32 = 208.0;
-const TITLE_HEIGHT: f32 = 60.0;
+/// The least room that is enough, in logical pixels.
+pub(crate) const MIN_SIZE: (f32, f32) = (2.0 * panel::WIDTH, 400.0);
 
 /// How often to look whether something else has changed a module.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(200);
@@ -54,10 +52,15 @@ pub(crate) enum Command {
     KeepBind,
 }
 
-/// Where the window was when the mouse button went down on its title.
+/// The mouse button is down on the title of a panel.
 struct Drag {
+    category: Category,
+    /// Where the mouse was then.
     mouse: Point<Pixels>,
+    /// Where the panel was.
     offset: Point<Pixels>,
+    /// Until the mouse moves it may be a click.
+    is_moving: bool,
 }
 
 pub(crate) struct ClickGui {
@@ -72,14 +75,14 @@ pub(crate) struct ClickGui {
     editors: HashMap<(&'static str, String), Editor>,
     /// The fields to type new items of lists in.
     adding: HashMap<(&'static str, String), Entity<InputState>>,
-    /// `None` shows all modules.
-    category: Option<Category>,
-    expanded: HashSet<&'static str>,
+    panels: HashMap<Category, Panel>,
+    /// The panels that were moved, the last one at the end.
+    moved: Vec<Category>,
+    /// The settings of the modules, once they have been unfolded.
+    folds: HashMap<&'static str, Fold>,
     /// The module that gets the next key.
     capturing: Option<&'static str>,
     search: Entity<InputState>,
-    /// From the middle of the screen.
-    offset: Point<Pixels>,
     drag: Option<Drag>,
     focus: FocusHandle,
     /// Counts up, as each time is an animation of its own.
@@ -116,11 +119,11 @@ impl ClickGui {
             states: Vec::new(),
             editors: HashMap::new(),
             adding: HashMap::new(),
-            category: None,
-            expanded: HashSet::new(),
+            panels: HashMap::new(),
+            moved: Vec::new(),
+            folds: HashMap::new(),
             capturing: None,
             search,
-            offset: Point::default(),
             drag: None,
             focus: cx.focus_handle(),
             opened: 0,
@@ -184,6 +187,9 @@ impl ClickGui {
         let states = model::read(&self.modules);
         if states != self.states {
             self.states = states;
+            for category in self.categories() {
+                self.panels.entry(category).or_default();
+            }
             cx.notify();
         }
         self.sync_editors(window, cx);
@@ -195,7 +201,9 @@ impl ClickGui {
         let mut adding = std::mem::take(&mut self.adding);
         let mut kept = HashMap::new();
         for state in &self.states {
-            if !self.expanded.contains(state.module.name()) {
+            // They also show while they fold up.
+            let fold = self.folds.get(state.module.name());
+            if fold.is_none_or(|fold| !fold.is_open() && fold.shown() <= 0.0) {
                 continue;
             }
             visit(&state.settings, "", &mut |path, node| {
@@ -244,262 +252,116 @@ impl ClickGui {
     }
 
     fn expand(&mut self, module: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.expanded.remove(module) {
-            self.expanded.insert(module);
-        }
+        self.folds.entry(module).or_default().toggle();
         self.sync_editors(window, cx);
         cx.notify();
     }
 
-    /// The modules to show: those of the category, or everywhere while searching.
-    fn shown(&self, cx: &Context<Self>) -> (SharedString, Vec<&ModuleState>) {
-        let search = self.search.read(cx).value().trim().to_lowercase();
-        if !search.is_empty() {
-            let found = self.states.iter().filter(|state| state.matches(&search));
-            return ("Search results".into(), found.collect());
-        }
-        let shown = self.states.iter().filter(|state| {
-            self.category
-                .is_none_or(|category| state.module.info().category == category)
-        });
-        let title = self.category.map_or("All modules", Category::name);
-        (title.into(), shown.collect())
-    }
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = self.palette;
-        let mut categories: Vec<_> = Category::ALL.into();
-        for state in &self.states {
-            let category = state.module.info().category;
-            if !categories.contains(&category) {
-                categories.push(category);
-            }
-        }
-        let enabled = self.states.iter().filter(|state| state.enabled).count();
-        v_flex()
-            .w(px(SIDEBAR_WIDTH))
-            .h_full()
-            .flex_none()
-            .bg(palette.sidebar)
-            .rounded_l(px(14.0))
-            .border_r_1()
-            .border_color(palette.border)
-            .child(
-                h_flex()
-                    .id("brand")
-                    .h(px(TITLE_HEIGHT))
-                    .px_4()
-                    .gap_2p5()
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::start_drag))
-                    .child(
-                        div()
-                            .size(px(26.0))
-                            .rounded(px(8.0))
-                            .bg(palette.accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(palette.on_accent())
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("LB"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("LiquidBounce"),
-                    )
-                    .child(div().text_xs().text_color(palette.faint).child("lite")),
-            )
-            .child(
-                v_flex()
-                    .id("categories")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_2p5()
-                    .gap_0p5()
-                    .child(self.category_row(None, cx))
-                    .child(div().h(px(1.0)).mx_2().my_1p5().bg(palette.border))
-                    .children(
-                        categories
-                            .into_iter()
-                            .map(|category| self.category_row(Some(category), cx)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .px_5()
-                    .h(px(44.0))
-                    .text_xs()
-                    .text_color(palette.faint)
-                    .child(format!("{enabled} of {} enabled", self.states.len())),
-            )
-    }
-
-    fn category_row(
-        &self,
-        category: Option<Category>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let palette = self.palette;
-        let is_searching = !self.search.read(cx).value().trim().is_empty();
-        let selected = !is_searching && self.category == category;
-        let count = self
+    /// Those that have modules.
+    fn categories(&self) -> Vec<Category> {
+        let mut categories: Vec<_> = self
             .states
             .iter()
-            .filter(|state| category.is_none_or(|it| state.module.info().category == it))
-            .count();
-        let name = category.map_or("All modules", Category::name);
-        h_flex()
-            .id(SharedString::from(format!("category-{name}")))
-            .h(px(34.0))
-            .flex_none()
-            .px_2p5()
-            .gap_2p5()
-            .rounded(px(8.0))
-            .cursor_pointer()
-            .text_color(match (selected, count) {
-                (true, _) => palette.text,
-                (_, 0) => palette.faint,
-                _ => palette.muted,
-            })
-            .when(selected, |row| row.bg(palette.accent.opacity(0.18)))
-            .when(!selected, |row| row.hover(|row| row.bg(palette.card_hover)))
-            .on_click(cx.listener(move |gui, _, window, cx| {
-                gui.category = category;
-                gui.search
-                    .update(cx, |search, cx| search.set_value("", window, cx));
-                cx.notify();
-            }))
-            .child(
-                Icon::empty()
-                    .path(category_icon(category))
-                    .size(px(16.0))
-                    .when(selected, |icon| icon.text_color(palette.accent)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(name),
-            )
-            .when(count > 0, |row| {
-                row.child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.faint)
-                        .child(count.to_string()),
-                )
-            })
+            .map(|state| state.module.info().category)
+            .collect();
+        categories.sort_unstable();
+        categories.dedup();
+        categories
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The name of the client and the search field.
+    fn bar(&self) -> impl IntoElement {
         let palette = self.palette;
-        let (title, shown) = self.shown(cx);
-        let count = shown.len();
-        // Each page scrolls on its own.
-        let id = SharedString::from(format!("modules-{title}"));
-        let cards: Vec<AnyElement> = shown.iter().map(|state| self.card(state, cx)).collect();
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+        h_flex()
+            .id("bar")
+            .occlude()
+            .h(px(44.0))
+            .w(px(380.0))
+            .px_2()
+            .gap_2p5()
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.window)
             .child(
-                h_flex()
-                    .id("title")
-                    .h(px(TITLE_HEIGHT))
+                div()
+                    .size(px(28.0))
                     .flex_none()
-                    .px_5()
-                    .gap_2()
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::start_drag))
-                    .child(
-                        div()
-                            .text_size(px(17.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(palette.faint)
-                            .child(count.to_string()),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        // The title around it would be dragged.
-                        div()
-                            .w(px(230.0))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                Input::new(&self.search).small().cleanable(true).prefix(
-                                    Icon::empty()
-                                        .path("icons/search.svg")
-                                        .size(px(14.0))
-                                        .text_color(palette.faint),
-                                ),
-                            ),
-                    ),
+                    .rounded(px(8.0))
+                    .bg(palette.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(palette.on_accent())
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("LB"),
             )
             .child(
-                div().flex_1().min_h_0().child(
-                    v_flex()
-                        .id(id)
-                        .size_full()
-                        .px_5()
-                        .pb_5()
-                        .gap_2()
-                        .children(cards)
-                        .when(count == 0, |list| list.child(self.nothing()))
-                        .overflow_y_scrollbar(),
+                div().flex_1().child(
+                    Input::new(&self.search)
+                        .small()
+                        .appearance(false)
+                        .cleanable(true)
+                        .prefix(
+                            Icon::empty()
+                                .path("icons/search.svg")
+                                .size(px(14.0))
+                                .text_color(palette.faint),
+                        ),
                 ),
             )
     }
 
-    fn nothing(&self) -> impl IntoElement {
-        v_flex()
-            .w_full()
-            .h(px(360.0))
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .text_color(self.palette.faint)
-            .child(
-                Icon::empty()
-                    .path(category_icon(self.category))
-                    .size(px(32.0)),
-            )
-            .child(div().text_size(px(13.0)).child("No modules here"))
+    /// Follows the mouse over the whole window: the panel under it keeps its events from
+    /// the elements below. Always there, as a click can end before the next frame.
+    fn track_drag(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let gui = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event({
+                    let gui = gui.clone();
+                    move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase.capture() {
+                            gui.update(cx, |gui, cx| gui.drag(event, cx));
+                        }
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture() {
+                        gui.update(cx, Self::drop);
+                    }
+                });
+            },
+        )
     }
 
-    fn start_drag(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Leaves a text field.
-        self.focus.focus(window, cx);
-        self.drag = Some(Drag {
-            mouse: event.position,
-            offset: self.offset,
-        });
-    }
-
-    fn drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(drag) = &self.drag else {
+    fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        const CLICK: f32 = 4.0;
+        let Some(drag) = &mut self.drag else {
             return;
         };
         if !event.dragging() {
             self.drag = None;
             return;
         }
-        // Some of the title has to stay within reach.
-        let screen = window.viewport_size();
-        let reach = |screen: Pixels, size: f32, kept: f32| (screen + px(size)) / 2.0 - px(kept);
-        let x = reach(screen.width, WIDTH, 120.0);
-        let bottom = reach(screen.height, HEIGHT, TITLE_HEIGHT);
-        let top = ((screen.height - px(HEIGHT)) / 2.0).max(px(0.0));
-        let to = drag.offset + event.position - drag.mouse;
-        self.offset = point(to.x.clamp(-x, x), to.y.clamp(-top, bottom));
-        cx.notify();
+        let by = event.position - drag.mouse;
+        drag.is_moving |= by.x.abs().max(by.y.abs()) > px(CLICK);
+        if drag.is_moving
+            && let Some(panel) = self.panels.get_mut(&drag.category)
+        {
+            panel.offset = drag.offset + by;
+            cx.notify();
+        }
+    }
+
+    fn drop(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.drag.take()
+            && !drag.is_moving
+        {
+            self.toggle_panel(drag.category, cx);
+        }
     }
 }
 
@@ -527,9 +389,6 @@ impl Render for ClickGui {
             // Closed: an empty picture.
             return div().into_any_element();
         }
-        let screen = window.viewport_size();
-        let left = (screen.width - px(WIDTH)) / 2.0 + self.offset.x;
-        let top = (screen.height - px(HEIGHT)) / 2.0 + self.offset.y;
         div()
             .id("click-gui")
             .size_full()
@@ -544,39 +403,24 @@ impl Render for ClickGui {
                     gui.close();
                 }
             }))
-            .on_mouse_move(cx.listener(Self::drag))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|gui, _, _, _| gui.drag = None),
-            )
+            .child(Self::track_drag(cx))
             .child(
-                h_flex()
-                    .id("window")
+                div()
                     .absolute()
-                    .left(left)
-                    .top(top)
-                    .w(px(WIDTH))
-                    .h(px(HEIGHT))
-                    .items_start()
-                    .rounded(px(14.0))
-                    .border_1()
-                    .border_color(palette.border)
-                    .bg(palette.window)
-                    .shadow(vec![BoxShadow {
-                        color: hsla(0.0, 0.0, 0.0, 0.5),
-                        offset: point(px(0.0), px(12.0)),
-                        blur_radius: px(24.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    }])
-                    .child(self.sidebar(cx))
-                    .child(self.content(cx))
+                    .size_full()
+                    .children(self.panels(window, cx))
+                    .child(
+                        h_flex()
+                            .absolute()
+                            .top(px(20.0))
+                            .w_full()
+                            .justify_center()
+                            .child(self.bar()),
+                    )
                     .with_animation(
                         ("open", self.opened),
-                        Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-                        move |window, shown| {
-                            window.opacity(shown).top(top + px(16.0) * (1.0 - shown))
-                        },
+                        Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+                        |panels, shown| panels.opacity(shown).top(px(-12.0) * (1.0 - shown)),
                     ),
             )
             .into_any_element()

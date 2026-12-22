@@ -17,7 +17,7 @@ use gpui::{Bounds, PrimitiveBatch, ScaledPixels, Scene};
 use parking_lot::Mutex;
 
 pub(crate) use atlas::Atlas;
-use paint::{Canvas, Paint};
+use paint::{Cache, Canvas, Paint};
 
 /// Red, green, blue and alpha; the colors are multiplied by the alpha.
 pub(crate) type Pixel = [u8; 4];
@@ -26,6 +26,7 @@ const TILE_WIDTH: u32 = 256;
 const TILE_HEIGHT: u32 = 64;
 /// More threads than this do not pay off, and the game needs cores too.
 const MAX_THREADS: usize = 4;
+const TILES_PER_THREAD: usize = 16;
 
 /// A rectangle of whole pixels; the ends are exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +80,7 @@ impl Rect {
         }
     }
 
-    fn contains(&self, other: &Self) -> bool {
+    pub(crate) fn contains(&self, other: &Self) -> bool {
         self.left <= other.left
             && self.top <= other.top
             && self.right >= other.right
@@ -129,6 +130,7 @@ pub(crate) struct Rasterizer {
     pixels: Vec<Pixel>,
     /// What each tile was drawn from.
     tiles: Vec<u64>,
+    cache: Cache,
 }
 
 impl Rasterizer {
@@ -140,14 +142,14 @@ impl Rasterizer {
         &self.pixels
     }
 
-    /// Draws `scene` and returns the part of the picture that changed.
+    /// Draws `scene` and returns the parts of the picture that changed.
     pub(crate) fn draw(
         &mut self,
         scene: &Scene,
         atlas: &Atlas,
         width: u32,
         height: u32,
-    ) -> Option<Rect> {
+    ) -> Vec<Rect> {
         let columns = width.div_ceil(TILE_WIDTH);
         let rows = height.div_ceil(TILE_HEIGHT);
         let resized = (width, height) != self.size();
@@ -157,10 +159,16 @@ impl Rasterizer {
             self.tiles = vec![0; columns as usize * rows as usize];
         }
         if width == 0 || height == 0 {
-            return None;
+            return Vec::new();
         }
 
-        let items = items(scene, atlas, Rect::new(0, 0, width, height));
+        let items = items(
+            scene,
+            atlas,
+            &mut self.cache,
+            Rect::new(0, 0, width, height),
+        );
+        self.cache.trim();
         let mut hashers = vec![DefaultHasher::new(); self.tiles.len()];
         for item in &items {
             for row in item.area.top / TILE_HEIGHT..item.area.bottom.div_ceil(TILE_HEIGHT) {
@@ -181,12 +189,12 @@ impl Rasterizer {
         self.draw_tiles(&items, &dirty, columns);
 
         if resized {
-            return Some(Rect::new(0, 0, width, height));
+            return vec![Rect::new(0, 0, width, height)];
         }
-        dirty
+        let tiles = dirty
             .iter()
-            .map(|index| tile(index % columns, index / columns, width, height))
-            .reduce(Rect::union)
+            .map(|index| tile(index % columns, index / columns, width, height));
+        join(tiles)
     }
 
     fn draw_tiles(&mut self, items: &[Item], dirty: &[u32], columns: u32) {
@@ -200,8 +208,9 @@ impl Rasterizer {
                 (start < end).then(|| (row, &dirty[start..end], pixels))
             })
             .collect();
-        let threads = bands
-            .len()
+        // Starting a thread takes longer than drawing a few tiles.
+        let threads = (dirty.len() / TILES_PER_THREAD + 1)
+            .min(bands.len())
             .min(MAX_THREADS)
             .min(thread::available_parallelism().map_or(1, |threads| (threads.get() / 2).max(1)));
         // From the bottom: `pop` takes the last one.
@@ -242,6 +251,28 @@ fn tile(column: u32, row: u32, width: u32, height: u32) -> Rect {
     )
 }
 
+/// Joins neighbors, which come row by row, into larger rectangles.
+fn join(tiles: impl Iterator<Item = Rect>) -> Vec<Rect> {
+    let mut rows: Vec<Rect> = Vec::new();
+    for tile in tiles {
+        match rows.last_mut() {
+            Some(row) if row.top == tile.top && row.right == tile.left => row.right = tile.right,
+            _ => rows.push(tile),
+        }
+    }
+    let mut joined: Vec<Rect> = Vec::new();
+    for row in rows {
+        let above = joined.iter_mut().find(|above| {
+            above.bottom == row.top && above.left == row.left && above.right == row.right
+        });
+        match above {
+            Some(above) => above.bottom = row.bottom,
+            None => joined.push(row),
+        }
+    }
+    joined
+}
+
 fn draw_tile(canvas: &mut Canvas<'_>, items: &[Item], tile: Rect) {
     let covered_by = items
         .iter()
@@ -258,12 +289,12 @@ fn draw_tile(canvas: &mut Canvas<'_>, items: &[Item], tile: Rect) {
 }
 
 /// Everything in `scene` that shows, from the bottom to the top.
-fn items(scene: &Scene, atlas: &Atlas, screen: Rect) -> Vec<Item> {
+fn items(scene: &Scene, atlas: &Atlas, cache: &mut Cache, screen: Rect) -> Vec<Item> {
     fn all<T>(
         from: &[T],
         range: Range<usize>,
         items: &mut Vec<Item>,
-        f: impl Fn(&T) -> Option<Item>,
+        f: impl FnMut(&T) -> Option<Item>,
     ) {
         items.extend(from[range].iter().filter_map(f));
     }
@@ -272,7 +303,9 @@ fn items(scene: &Scene, atlas: &Atlas, screen: Rect) -> Vec<Item> {
     for batch in scene.batches() {
         match batch {
             PrimitiveBatch::Shadows(range) => {
-                all(&scene.shadows, range, &mut items, paint::shadow);
+                all(&scene.shadows, range, &mut items, |shadow| {
+                    paint::shadow(shadow, cache)
+                });
             }
             PrimitiveBatch::Quads(range) => all(&scene.quads, range, &mut items, paint::quad),
             PrimitiveBatch::Underlines(range) => {
@@ -280,7 +313,7 @@ fn items(scene: &Scene, atlas: &Atlas, screen: Rect) -> Vec<Item> {
             }
             PrimitiveBatch::MonochromeSprites { range, .. } => {
                 all(&scene.monochrome_sprites, range, &mut items, |sprite| {
-                    paint::monochrome_sprite(sprite, atlas)
+                    paint::monochrome_sprite(sprite, atlas, cache)
                 });
             }
             PrimitiveBatch::PolychromeSprites { range, .. } => {
@@ -301,4 +334,30 @@ fn items(scene: &Scene, atlas: &Atlas, screen: Rect) -> Vec<Item> {
         !item.area.is_empty()
     });
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Rect, join};
+
+    #[test]
+    fn neighbors_are_joined() {
+        let tiles = [
+            Rect::new(0, 0, 4, 4),
+            Rect::new(4, 0, 8, 4),
+            Rect::new(12, 0, 16, 4),
+            Rect::new(0, 4, 4, 8),
+            Rect::new(4, 4, 8, 8),
+            Rect::new(0, 8, 4, 12),
+        ];
+        let joined = join(tiles.into_iter());
+        assert_eq!(
+            joined,
+            [
+                Rect::new(0, 0, 8, 8),
+                Rect::new(12, 0, 16, 4),
+                Rect::new(0, 8, 4, 12)
+            ]
+        );
+    }
 }

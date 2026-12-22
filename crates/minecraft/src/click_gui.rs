@@ -206,9 +206,7 @@ impl Overlay {
 
     /// Draws the picture over everything.
     pub(crate) fn draw(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
-        if let Some(result) = self.gui.take_update(|update| self.upload(env, &update)) {
-            result?;
-        }
+        self.gui.take_updates(|update| self.upload(env, &update))?;
         let texture = self.texture.borrow();
         let Some(Texture { id, size, .. }) = &*texture else {
             return Ok(());

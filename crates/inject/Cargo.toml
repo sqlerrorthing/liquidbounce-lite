@@ -7,8 +7,9 @@ rust-version.workspace = true
 
 [lib]
 name = "liquidbounce"
-# Cargo builds the library for the integration tests only if it is linkable.
-crate-type = ["cdylib", "rlib"]
+# Not "rlib" too: with it Cargo leaves out the link-time optimization of the release
+# profile, and the library is twice as large.
+crate-type = ["cdylib"]
 
 [target.'cfg(windows)'.dependencies]
 minecraft.workspace = true
@@ -20,6 +21,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]
+serde_json.workspace = true
 windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_System_Diagnostics_Debug",

@@ -63,7 +63,28 @@ pub(crate) struct Picture {
     pub(crate) height: u32,
     pub(crate) pixels: Vec<Pixel>,
     /// What changed since the game took it last.
-    pub(crate) dirty: Option<Rect>,
+    pub(crate) changed: Vec<Rect>,
+}
+
+impl Picture {
+    fn add_changed(&mut self, areas: Vec<Rect>) {
+        /// Each is an upload of its own for the game.
+        const MAX: usize = 16;
+        for area in areas {
+            if !self.changed.iter().any(|old| old.contains(&area)) {
+                self.changed.retain(|old| !area.contains(old));
+                self.changed.push(area);
+            }
+        }
+        if self.changed.len() > MAX {
+            self.changed = self
+                .changed
+                .drain(..)
+                .reduce(Rect::union)
+                .into_iter()
+                .collect();
+        }
+    }
 }
 
 /// What both threads use.

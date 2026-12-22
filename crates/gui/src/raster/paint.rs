@@ -1,5 +1,6 @@
 //! Turns GPUI's primitives into pixels.
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -38,17 +39,24 @@ impl<'a> Canvas<'a> {
 
     /// Blends one color over a part of a row.
     fn fill(&mut self, y: u32, left: u32, right: u32, color: Color) {
+        self.fill_pixel(y, left, right, color.to_pixel());
+    }
+
+    fn fill_pixel(&mut self, y: u32, left: u32, right: u32, color: Pixel) {
         if left >= right {
             return;
         }
-        let color = color.to_pixel();
         let row = self.row(y, left, right);
         match color[3] {
             0 => {}
             u8::MAX => row.fill(color),
-            _ => {
+            alpha => {
+                // Simple enough for the compiler to do many pixels at once.
+                let kept = u16::from(u8::MAX - alpha);
                 for pixel in row {
-                    blend(pixel, color);
+                    for (below, above) in pixel.iter_mut().zip(color) {
+                        *below = above.saturating_add(scale(*below, kept));
+                    }
                 }
             }
         }
@@ -69,10 +77,10 @@ const fn center(at: u32) -> f32 {
     at as f32 + 0.5
 }
 
-/// `a * b / 255`, rounded.
+/// `a * b / 255`, rounded. `b` is at most 255.
 #[allow(clippy::cast_possible_truncation)]
-const fn scale(a: u8, b: u8) -> u8 {
-    let product = a as u32 * b as u32 + 128;
+const fn scale(a: u8, b: u16) -> u8 {
+    let product = a as u16 * b + 128;
     ((product + (product >> 8)) >> 8) as u8
 }
 
@@ -82,7 +90,7 @@ fn blend(below: &mut Pixel, above: Pixel) {
         u8::MAX => *below = above,
         alpha => {
             for (below, above) in below.iter_mut().zip(above) {
-                *below = above.saturating_add(scale(*below, u8::MAX - alpha));
+                *below = above.saturating_add(scale(*below, u16::from(u8::MAX - alpha)));
             }
         }
     }
@@ -120,14 +128,15 @@ impl Color {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn to_pixel(self) -> Pixel {
         let Self([r, g, b, a]) = self;
-        // The cast saturates.
-        let byte = |value: f32| value.mul_add(255.0, 0.5) as u8;
+        // The cast saturates. `mul_add` would be a slow call without a CPU that has it.
+        let byte = |value: f32| (value * 255.0 + 0.5) as u8;
         [byte(r * a), byte(g * a), byte(b * a), byte(a)]
     }
 }
 
 pub(super) enum Paint {
     Quad(Box<QuadPaint>),
+    DropShadow(DropShadow),
     Shadow(Box<ShadowPaint>),
     Line(Color),
     Wave(Wave),
@@ -140,6 +149,7 @@ impl Paint {
     pub(super) fn draw(&self, canvas: &mut Canvas<'_>, area: Rect) {
         match self {
             Self::Quad(quad) => quad.draw(canvas, area),
+            Self::DropShadow(shadow) => shadow.draw(canvas, area),
             Self::Shadow(shadow) => canvas.shade(area, |x, y| shadow.color(x, y)),
             Self::Line(color) => {
                 for y in area.top..area.bottom {
@@ -363,13 +373,21 @@ impl QuadPaint {
             canvas.shade(area, |x, y| self.color(x, y));
             return;
         }
-        // Between the corners a row has one color.
-        let edge = |border: f32| border.max(self.shape.max_radius()) + 1.0;
-        let left = (self.shape.left + edge(self.borders[3])).ceil() as u32;
-        let right = self.shape.left + self.shape.half_width * 2.0 - edge(self.borders[1]);
-        let left = left.clamp(area.left, area.right);
-        let right = (right.floor() as u32).clamp(left, area.right);
+        // Between the corners a row has one color, and so has a column but for the borders.
+        let radius = self.shape.max_radius();
+        let top = self.shape.top + radius + 1.0;
+        let bottom = self.shape.top + self.shape.half_height * 2.0 - radius - 1.0;
         for y in area.top..area.bottom {
+            let radius = if (top..bottom).contains(&center(y)) {
+                0.0
+            } else {
+                radius
+            };
+            let left = self.shape.left + self.borders[3].max(radius) + 1.0;
+            let right = self.shape.left + self.shape.half_width * 2.0;
+            let right = right - self.borders[1].max(radius) - 1.0;
+            let left = (left.ceil() as u32).clamp(area.left, area.right);
+            let right = (right.floor() as u32).clamp(left, area.right);
             let row = |from, to| Rect::new(from, y, to, y + 1);
             canvas.shade(row(area.left, left), |x, y| self.color(x, y));
             canvas.fill(y, left, right, self.color(center(left), center(y)));
@@ -428,6 +446,142 @@ impl QuadPaint {
 
 // --- shadows --- //
 
+/// What takes long to calculate and is the same in most frames.
+#[derive(Default)]
+pub(super) struct Cache {
+    glyph_colors: HashMap<[u32; 4], Arc<[Pixel; 256]>>,
+    shadows: HashMap<[u32; 8], Arc<ShadowMask>>,
+}
+
+impl Cache {
+    /// Forgets what animations leave behind.
+    pub(super) fn trim(&mut self) {
+        const MAX: usize = 256;
+        if self.glyph_colors.len() > MAX {
+            self.glyph_colors.clear();
+        }
+        if self.shadows.len() > MAX {
+            self.shadows.clear();
+        }
+    }
+}
+
+/// A blurred shape. When it is large enough, only its corners are kept: between them all
+/// columns are the same, and all rows.
+pub(super) struct ShadowMask {
+    width: u32,
+    height: u32,
+    /// The pixels around the shape that the blur reaches.
+    margin: u32,
+    coverage: Vec<u8>,
+}
+
+impl ShadowMask {
+    /// Returns the mask, and how many columns and rows of the shadow it leaves out.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss
+    )]
+    fn get(cache: &mut Cache, shape: &Rounded, sigma: f32) -> (Arc<Self>, [u32; 2]) {
+        let margin = (sigma * 3.0).ceil() as u32;
+        // The middle of a side that is longer than this does not see its ends.
+        let longest = (margin + shape.max_radius().ceil() as u32) * 2 + 1;
+        // The blur hides that the shape is moved to whole pixels.
+        let full = [shape.half_width, shape.half_height].map(|half| (half * 2.0).round() as u32);
+        let kept = full.map(|length| length.min(longest));
+        let [r0, r1, r2, r3] = shape.radii.map(f32::to_bits);
+        let key = [kept[0], kept[1], sigma.to_bits(), margin, r0, r1, r2, r3];
+        let mask = cache.shadows.entry(key).or_insert_with(|| {
+            let blurred = Blurred::new(
+                Rounded {
+                    left: margin as f32,
+                    top: margin as f32,
+                    half_width: kept[0] as f32 / 2.0,
+                    half_height: kept[1] as f32 / 2.0,
+                    radii: shape.radii,
+                },
+                sigma,
+            );
+            let [width, height] = kept.map(|length| length + margin * 2);
+            let coverage = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .map(|(x, y)| (blurred.coverage(center(x), center(y)) * 255.0 + 0.5) as u8)
+                .collect();
+            Arc::new(Self {
+                width,
+                height,
+                margin,
+                coverage,
+            })
+        });
+        (mask.clone(), [full[0] - kept[0], full[1] - kept[1]])
+    }
+}
+
+/// A shadow outside of its element.
+pub(super) struct DropShadow {
+    mask: Arc<ShadowMask>,
+    /// The color for each coverage.
+    colors: Arc<[Pixel; 256]>,
+    left: i64,
+    top: i64,
+    /// The columns and rows that the mask leaves out in its middle.
+    skipped: [i64; 2],
+}
+
+impl DropShadow {
+    #[allow(clippy::cast_possible_truncation)]
+    fn new(cache: &mut Cache, shape: &Rounded, sigma: f32, color: Color) -> Self {
+        let (mask, skipped) = ShadowMask::get(cache, shape, sigma);
+        let margin = i64::from(mask.margin);
+        Self {
+            mask,
+            colors: colors(|coverage| color.fade(coverage)),
+            left: shape.left.round() as i64 - margin,
+            top: shape.top.round() as i64 - margin,
+            skipped: skipped.map(i64::from),
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn draw(&self, canvas: &mut Canvas<'_>, area: Rect) {
+        let (width, height) = (i64::from(self.mask.width), i64::from(self.mask.height));
+        let [skipped_columns, skipped_rows] = self.skipped;
+        // Clamped, so it fits.
+        let column = |x: i64| (x + self.left).clamp(area.left.into(), area.right.into()) as u32;
+        let left = column(0);
+        let middle = column(width / 2);
+        let middle_end = column(width / 2 + skipped_columns).max(middle);
+        let right = column(width + skipped_columns).max(middle_end);
+        for y in area.top..area.bottom {
+            let mut row = i64::from(y) - self.top;
+            if row >= height / 2 {
+                row = (row - skipped_rows).max(height / 2);
+            }
+            if !(0..height).contains(&row) {
+                continue;
+            }
+            let start = (row * width) as usize;
+            let coverage = &self.mask.coverage[start..start + width as usize];
+            let mut side = |from: u32, to: u32, skipped: i64| {
+                if from < to {
+                    let first = (i64::from(from) - self.left - skipped) as usize;
+                    let pixels = canvas.row(y, from, to);
+                    for (pixel, coverage) in pixels.iter_mut().zip(&coverage[first..]) {
+                        blend(pixel, self.colors[usize::from(*coverage)]);
+                    }
+                }
+            };
+            side(left, middle, 0);
+            side(middle_end, right, skipped_columns);
+            let color = self.colors[usize::from(coverage[width as usize / 2])];
+            canvas.fill_pixel(y, middle, middle_end, color);
+        }
+    }
+}
+
+/// A shadow inside of its element, or one that is not blurred.
 pub(super) struct ShadowPaint {
     color: Color,
     element: Rounded,
@@ -436,7 +590,7 @@ pub(super) struct ShadowPaint {
     inset: bool,
 }
 
-pub(super) fn shadow(shadow: &Shadow) -> Option<Item> {
+pub(super) fn shadow(shadow: &Shadow, cache: &mut Cache) -> Option<Item> {
     let color = Color::from(shadow.color);
     if color.0[3] <= 0.0 {
         return None;
@@ -447,7 +601,8 @@ pub(super) fn shadow(shadow: &Shadow) -> Option<Item> {
     hash_corners(&shadow.corner_radii, &mut hasher);
     hash_corners(&shadow.shape_corner_radii, &mut hasher);
     hash_bits([shadow.blur_radius.0], &mut hasher);
-    hasher.write_u8(shadow.inset.as_bool().into());
+    let inset = shadow.inset.as_bool();
+    hasher.write_u8(inset.into());
 
     let shape = Rounded::new(&shadow.shape_bounds, &shadow.shape_corner_radii);
     let sigma = shadow.blur_radius.0;
@@ -455,13 +610,17 @@ pub(super) fn shadow(shadow: &Shadow) -> Option<Item> {
         area: Rect::touched(&shadow.bounds).intersect(Rect::covered(&shadow.content_mask.bounds)),
         opaque: None,
         hash: hasher.finish(),
-        paint: Paint::Shadow(Box::new(ShadowPaint {
-            color,
-            element: Rounded::new(&shadow.bounds, &shadow.corner_radii),
-            shape,
-            blurred: (sigma > 0.0).then(|| Blurred::new(shape, sigma)),
-            inset: shadow.inset.as_bool(),
-        })),
+        paint: if sigma > 0.0 && !inset {
+            Paint::DropShadow(DropShadow::new(cache, &shape, sigma, color))
+        } else {
+            Paint::Shadow(Box::new(ShadowPaint {
+                color,
+                element: Rounded::new(&shadow.bounds, &shadow.corner_radii),
+                shape,
+                blurred: (sigma > 0.0).then(|| Blurred::new(shape, sigma)),
+                inset,
+            }))
+        },
     })
 }
 
@@ -535,7 +694,7 @@ impl Wave {
 pub(super) struct Glyph {
     sprite: Arc<Sprite>,
     /// The color for each coverage.
-    colors: Box<[Pixel; 256]>,
+    colors: Arc<[Pixel; 256]>,
     placement: Placement,
 }
 
@@ -546,7 +705,11 @@ enum Placement {
     Transformed([f32; 6]),
 }
 
-pub(super) fn monochrome_sprite(sprite: &MonochromeSprite, atlas: &Atlas) -> Option<Item> {
+pub(super) fn monochrome_sprite(
+    sprite: &MonochromeSprite,
+    atlas: &Atlas,
+    cache: &mut Cache,
+) -> Option<Item> {
     let color = Color::from(sprite.color);
     if color.0[3] <= 0.0 {
         return None;
@@ -610,29 +773,41 @@ pub(super) fn monochrome_sprite(sprite: &MonochromeSprite, atlas: &Atlas) -> Opt
         hash: hasher.finish(),
         paint: Paint::Glyph(Glyph {
             sprite: tile,
-            colors: glyph_colors(color),
+            colors: glyph_colors(cache, color),
             placement,
         }),
     })
 }
 
 /// Text is made bolder the darker it is, and corrected for blending in sRGB, as GPUI does.
-fn glyph_colors(color: Color) -> Box<[Pixel; 256]> {
+fn glyph_colors(cache: &mut Cache, color: Color) -> Arc<[Pixel; 256]> {
     const ENHANCED_CONTRAST: f32 = 1.0;
+    let Color([r, g, b, a]) = color;
+    let key = [r, g, b, a].map(f32::to_bits);
+    if let Some(colors) = cache.glyph_colors.get(&key) {
+        return colors.clone();
+    }
     let gamma = get_gamma_correction_ratios(1.8);
-    let Color([r, g, b, _]) = color;
     let brightness = r * 0.30 + g * 0.59 + b * 0.11;
     let contrast = ENHANCED_CONTRAST * (4.0 * (0.75 - brightness)).clamp(0.0, 1.0);
-    let mut colors = Box::new([Pixel::default(); 256]);
-    for (coverage, pixel) in (0_u8..=u8::MAX).zip(colors.iter_mut()) {
-        let alpha = f32::from(coverage) / 255.0;
-        let alpha = alpha * (contrast + 1.0) / (alpha * contrast + 1.0);
+    let colors = colors(|coverage| {
+        let alpha = coverage * (contrast + 1.0) / (coverage * contrast + 1.0);
         let correction =
             (gamma[0] * brightness + gamma[1]) * alpha + (gamma[2] * brightness + gamma[3]);
         let alpha = alpha + alpha * (1.0 - alpha) * correction;
-        *pixel = color.fade(alpha.clamp(0.0, 1.0)).to_pixel();
-    }
+        color.fade(alpha.clamp(0.0, 1.0))
+    });
+    cache.glyph_colors.insert(key, colors.clone());
     colors
+}
+
+/// A color for each coverage.
+fn colors(color: impl Fn(f32) -> Color) -> Arc<[Pixel; 256]> {
+    let mut colors = [Pixel::default(); 256];
+    for (coverage, pixel) in (0_u8..=u8::MAX).zip(&mut colors) {
+        *pixel = color(f32::from(coverage) / 255.0).to_pixel();
+    }
+    Arc::new(colors)
 }
 
 impl Glyph {

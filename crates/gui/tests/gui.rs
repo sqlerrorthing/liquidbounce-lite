@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use configuration::{Color, Config, MultiChoice, Toggleable};
 use gui::{CursorStyle, Gui, Look};
 use module::events::EventBus;
-use module::{Bind, Input, InputAction, Module, ModuleHandle, ModuleManager, keys, module};
+use module::{
+    Bind, BindAction, Input, InputAction, Module, ModuleHandle, ModuleManager, keys, module,
+};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -100,7 +102,7 @@ impl Game {
         };
         game.gui.frame(WIDTH, HEIGHT);
         game.gui.open();
-        game.until("the GUI shows", |game| game.pixel(500, 300)[3] > 200);
+        game.until("the GUI shows", |game| game.pixel(700, 100)[3] > 200);
         game.settle();
         game
     }
@@ -108,9 +110,9 @@ impl Game {
     fn frame(&mut self) {
         self.gui.frame(WIDTH, HEIGHT);
         let picture = &mut self.picture;
-        self.gui.take_update(|update| {
+        _ = self.gui.take_updates(|update| {
             if (update.width, update.height) != (WIDTH, HEIGHT) {
-                return;
+                return Ok::<_, ()>(());
             }
             let area = update.area;
             let row = area.width() as usize * 4;
@@ -118,6 +120,7 @@ impl Game {
                 let start = ((y * WIDTH + area.left) * 4) as usize;
                 picture[start..start + row].copy_from_slice(pixels);
             }
+            Ok(())
         });
         thread::sleep(Duration::from_millis(4));
     }
@@ -187,12 +190,14 @@ impl Game {
     }
 }
 
-// Where things are while the GUI is as it was opened: the modules are sorted by name.
-const SEARCH: (f64, f64) = (1300.0, 280.0);
-const COMBAT: (f64, f64) = (568.0, 376.0);
-const FLY_SWITCH: (f64, f64) = (1337.0, 414.0);
-const FLY_BIND: (f64, f64) = (1298.0, 414.0);
-const KILL_AURA: (f64, f64) = (1000.0, 484.0);
+// Where things are while the GUI is as it was opened: a panel for each category, 232
+// pixels wide, side by side in the middle.
+const SEARCH: (f64, f64) = (1000.0, 42.0);
+const COMBAT: (f64, f64) = (700.0, 105.0);
+const KILL_AURA: (f64, f64) = (680.0, 148.0);
+const FLY: (f64, f64) = (920.0, 148.0);
+const FLY_BIND: (f64, f64) = (985.0, 207.0);
+const FLY_BIND_ACTION: (f64, f64) = (1034.0, 207.0);
 
 impl Game {
     fn left(&mut self, (x, y): (f64, f64)) {
@@ -231,23 +236,46 @@ fn it_lies_over_the_game_until_it_is_closed() {
     });
 
     game.gui.open();
-    game.until("it shows again", |game| game.pixel(500, 300)[3] > 200);
+    game.until("it shows again", |game| game.pixel(700, 100)[3] > 200);
 }
 
 #[test]
 fn a_click_toggles_a_module() {
     let mut game = Game::new();
-    game.left(FLY_SWITCH);
+    game.left(FLY);
     assert!(game.is_enabled::<Fly>());
-    game.left(FLY_SWITCH);
+    game.left(FLY);
     assert!(!game.is_enabled::<Fly>());
     game.left(KILL_AURA);
     assert!(game.is_enabled::<KillAura>());
 
-    // Alone in its category, KillAura is where the first module was.
-    game.left(COMBAT);
-    game.left((1000.0, 342.0));
+    game.left(KILL_AURA);
     assert!(!game.is_enabled::<KillAura>());
+}
+
+#[test]
+fn a_category_folds_up_and_moves() {
+    let mut game = Game::new();
+    let is_module = |game: &Game| game.pixel(640, 148)[3] > 200;
+    assert!(is_module(&game));
+    game.left(COMBAT);
+    assert!(!is_module(&game));
+    game.left(COMBAT);
+    assert!(is_module(&game));
+
+    // Moving it is not a click.
+    game.gui.mouse_move(COMBAT.0, COMBAT.1);
+    game.gui
+        .button(Input::mouse(keys::MOUSE_LEFT, InputAction::Press), 0);
+    game.gui.mouse_move(COMBAT.0 - 300.0, COMBAT.1 + 200.0);
+    game.settle();
+    game.gui
+        .button(Input::mouse(keys::MOUSE_LEFT, InputAction::Release), 0);
+    game.settle();
+    game.screenshot("moved.png");
+    assert!(!is_module(&game));
+    game.left((KILL_AURA.0 - 300.0, KILL_AURA.1 + 200.0));
+    assert!(game.is_enabled::<KillAura>());
 }
 
 #[test]
@@ -260,7 +288,7 @@ fn modules_are_searched() {
     game.gui.text("fly".into());
     game.settle();
     game.screenshot("search.png");
-    game.left((1000.0, 342.0));
+    game.left(FLY);
     assert!(game.is_enabled::<Fly>());
     assert!(!game.gui.wants_text());
 
@@ -276,6 +304,7 @@ fn modules_are_searched() {
 #[test]
 fn a_key_is_bound() {
     let mut game = Game::new();
+    game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
     game.left(FLY_BIND);
     assert!(game.gui.is_capturing());
     game.screenshot("bind.png");
@@ -286,6 +315,16 @@ fn a_key_is_bound() {
     game.left(FLY_BIND);
     game.click(keys::MOUSE_MIDDLE, 5.0, 5.0);
     assert_eq!(game.fly_bind(), Bind::mouse(keys::MOUSE_MIDDLE));
+
+    game.left(FLY_BIND_ACTION);
+    assert_eq!(game.fly_bind().action, BindAction::Hold);
+
+    // A middle click binds without unfolding the settings.
+    game.click(keys::MOUSE_MIDDLE, FLY.0, FLY.1);
+    assert!(game.gui.is_capturing());
+    game.key(keys::G);
+    let bind = Bind::key(keys::G).with_action(BindAction::Hold);
+    assert_eq!(game.fly_bind(), bind);
 
     // Escape removes the bind and does not close the GUI.
     game.left(FLY_BIND);
@@ -300,21 +339,21 @@ fn settings_are_changed() {
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
     game.screenshot("settings.png");
     // The end of the range's slider, then an option each of the choices.
-    game.left((1290.0, 540.0));
+    game.left((811.0, 265.0));
     assert!(game.aura(|aura| aura.range) > 5.8);
-    game.left((1281.0, 624.0));
+    game.left((705.0, 382.0));
     assert_eq!(game.aura(|aura| aura.priority), Priority::Health);
-    game.left((1292.0, 667.0));
+    game.left((695.0, 441.0));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Mobs)));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Players)));
     // Its settings fold up with it.
-    game.left((1373.0, 709.0));
+    game.left((803.0, 473.0));
     assert!(!game.aura(|aura| aura.rotations.enabled));
 
     // Something else changes a setting while the GUI is open.
     game.aura(|aura| aura.range = 1.0);
     game.settle();
-    let thumb = game.pixel(1074, 540);
+    let thumb = game.pixel(621, 265);
     assert!(thumb[0] > 200, "the slider followed: {thumb:?}");
 }
 
@@ -322,24 +361,19 @@ fn settings_are_changed() {
 fn texts_and_colors_are_edited() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    game.gui.scroll(0.0, -30.0);
-    game.settle();
-    game.screenshot("scrolled.png");
-    game.left((1280.0, 667.0));
+    game.left((760.0, 653.0));
     game.key(keys::END);
     game.key(keys::BACKSPACE);
     game.gui.text("!".into());
     game.settle();
     assert_eq!(game.aura(|aura| aura.message.clone()), "Hell!");
 
-    game.left((1280.0, 734.0));
+    game.left((720.0, 742.0));
     game.gui.text("Alex".into());
     game.settle();
     game.key(keys::ENTER);
     assert_eq!(game.aura(|aura| aura.friends.clone()), ["Steve", "Alex"]);
 
-    game.gui.scroll(0.0, -30.0);
-    game.settle();
-    game.left((1378.0, 625.0));
+    game.left((809.0, 594.0));
     game.screenshot("color.png");
 }

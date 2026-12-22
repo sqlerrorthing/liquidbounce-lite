@@ -17,7 +17,7 @@ Start with the crate docs: `cargo doc --open`.
 
 ## Running it in the game
 
-Right Shift opens ClickGUI in a world: click a module to toggle it, right-click it for its settings, click its key button to bind it. Escape or Right Shift closes the menu.
+Right Shift opens ClickGUI in a world. Each category is a panel: click its title to fold it, drag it to move it. Click a module to toggle it, right-click it for its settings, middle-click it to bind a key. Next to the key, a click switches between Toggle, Hold and Smart. Escape or Right Shift closes the menu.
 
 Building needs Rust 1.98 or newer.
 
@@ -38,5 +38,7 @@ cargo build --release -p minecraft
 # add to the JVM arguments of the launcher profile (`.so`, `.dll` or `.dylib`):
 -agentpath:/path/to/target/release/libminecraft.so
 ```
+
+`cargo rustc --release -p minecraft --crate-type cdylib` makes a much smaller library, but takes longer: Cargo optimizes across crates only when it builds nothing else.
 
 Options follow the path after `=`: `enable=A+B` turns on more modules, `config=/path/to/config.json` also changes settings, for example `{"Sprint": {"settings": {"mode": "Omnidirectional", "ignore": ["Hunger"]}}}`.

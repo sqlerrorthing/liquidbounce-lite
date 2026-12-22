@@ -69,7 +69,7 @@ impl Look {
     }
 }
 
-/// The part of the picture that changed.
+/// A part of the picture that changed.
 #[derive(Debug)]
 pub struct Update<'a> {
     /// The size of the whole picture.
@@ -207,26 +207,42 @@ impl Gui {
         }
     }
 
-    /// Passes what changed in the picture since the last call to `upload`.
-    pub fn take_update<R>(&self, upload: impl FnOnce(Update<'_>) -> R) -> Option<R> {
+    /// Passes each part of the picture that changed since the last call to `upload`. An
+    /// update with a new size comes first and has the whole picture.
+    ///
+    /// # Errors
+    /// The first error of `upload`.
+    pub fn take_updates<E>(
+        &self,
+        mut upload: impl FnMut(Update<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let mut pixels = self.pixels.borrow_mut();
-        let (width, height, area) = {
+        pixels.clear();
+        let (width, height, changed) = {
+            // Copied, so that the GUI thread does not wait for the uploads.
             let mut picture = self.shared.picture.lock();
-            let area = picture.dirty.take()?;
-            pixels.clear();
+            let changed = std::mem::take(&mut picture.changed);
             let row = picture.width as usize;
-            for y in area.top as usize..area.bottom as usize {
-                let changed = y * row + area.left as usize..y * row + area.right as usize;
-                pixels.extend_from_slice(picture.pixels[changed].as_flattened());
+            for area in &changed {
+                for y in area.top as usize..area.bottom as usize {
+                    let changed = y * row + area.left as usize..y * row + area.right as usize;
+                    pixels.extend_from_slice(picture.pixels[changed].as_flattened());
+                }
             }
-            (picture.width, picture.height, area)
+            (picture.width, picture.height, changed)
         };
-        Some(upload(Update {
-            width,
-            height,
-            area,
-            pixels: &pixels,
-        }))
+        let mut rest = pixels.as_slice();
+        for area in changed {
+            let (pixels, next) = rest.split_at(area.width() as usize * area.height() as usize * 4);
+            rest = next;
+            upload(Update {
+                width,
+                height,
+                area,
+                pixels,
+            })?;
+        }
+        Ok(())
     }
 
     /// Whether a text field is focused.
@@ -428,7 +444,8 @@ impl Gui {
 #[allow(clippy::cast_precision_loss)]
 fn surface((width, height): (u32, u32), scale: f32) -> Surface {
     const MARGIN: f32 = 24.0;
-    let fits = (width as f32 / (view::WIDTH + MARGIN)).min(height as f32 / (view::HEIGHT + MARGIN));
+    let fits = (width as f32 / (view::MIN_SIZE.0 + MARGIN))
+        .min(height as f32 / (view::MIN_SIZE.1 + MARGIN));
     let normal = (height as f32 / 1080.0).max(1.0);
     Surface {
         width,
