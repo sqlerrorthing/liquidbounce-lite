@@ -1,16 +1,20 @@
 //! Declarative configs, a Rust take on LiquidBounce's `Configurable` / `Value` system.
 //!
 //! * `#[derive(Config)]` on a struct with named fields makes a **group**; every field is
-//!   a value (primitives, `String`, `Vec<T>`, nested configs, choice/mode enums,
-//!   [`Toggleable<T>`]). Field settings go in `#[config(...)]`, descriptions come from
+//!   a value: `bool`, numbers (sliders with a `range`), `RangeInclusive` of numbers
+//!   (`intRange`/`floatRange`), `String`, [`Color`], `Vec<T>`, nested configs,
+//!   choice/mode enums, [`MultiChoice<E>`] (`multiEnumChoice`), [`Modes<E>`] (a mode
+//!   group that keeps every mode's settings), [`Toggleable<T>`], or a type of your own
+//!   (implement [`Value`] and [`Setting`]; export it as [`NodeValue::Custom`]). Field settings go in `#[config(...)]`, descriptions come from
 //!   `///` comments.
 //! * `#[derive(Config)]` on an enum makes a **choice** (unit variants, LiquidBounce's
 //!   `enumChoice`) or a **mode group** (variants wrapping a config struct,
 //!   LiquidBounce's `choices`/`ModeValueGroup`).
 //! * Every value is an [`EventListener`](events::EventListener) and every field is a
 //!   child of its group, so a value's handlers only run while its parent runs. Declare
-//!   handlers with `#[config(listen(Event, ...))]` (for [`Handler<E>`](events::Handler)
-//!   impls) or `#[config(subscribe = path)]`. Handlers inside a mode only run while that
+//!   handlers as `#[on]` methods of a [`#[handlers]`](macro@handlers) impl block
+//!   (subscribed automatically), with `#[config(listen(Event, ...))]` (for
+//!   [`Handler<E>`](events::Handler) impls) or `#[config(subscribe = path)]`. Handlers inside a mode only run while that
 //!   mode is selected, handlers inside a [`Toggleable`] only while it is enabled.
 //! * GUIs walk the tree through [`Group::fields_mut`], downcast with
 //!   [`FieldMut::get`]/[`FieldMut::downcast_mut`] and write with [`FieldMut::set`]
@@ -88,9 +92,12 @@ extern crate self as configuration;
 
 pub mod binary;
 mod choice;
+mod color;
 mod error;
 mod field;
 pub mod group;
+mod modes;
+mod multi;
 pub mod options;
 mod schema;
 mod seed;
@@ -98,9 +105,12 @@ mod toggleable;
 mod value;
 
 pub use choice::{Choice, Variant};
+pub use color::{Color, ParseColorError};
 pub use error::Error;
 pub use field::{Field, FieldMut, FieldRef};
 pub use group::{Group, Identifier, change, find, find_mut, visit, visit_mut};
+pub use modes::Modes;
+pub use multi::{MultiChoice, MultiChoiceOptions};
 pub use options::{NumberOptions, Setting, TextOptions};
 pub use schema::{Node, NodeValue, Values};
 pub use seed::InPlace;
@@ -146,6 +156,10 @@ pub mod choices {
 pub use macros::Config;
 
 pub use events;
+
+/// [`events::handlers`] with this crate's path to `events`: `#[on]` methods of a config
+/// become its hooks, subscribed by `#[derive(Config)]` without further setup.
+pub use macros::config_handlers as handlers;
 
 #[doc(hidden)]
 pub mod __private {

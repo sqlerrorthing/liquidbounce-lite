@@ -395,6 +395,11 @@ fn derive_struct(
                 }
 
                 fn subscribe(sub: &mut #ev::Subscriber<'_, Self>) {
+                    {
+                        #[allow(unused_imports)]
+                        use #ev::__private::{ViaHandlers as _, ViaNothing as _};
+                        (&#ev::__private::Probe::<Self>(::core::marker::PhantomData)).subscribe_handlers(sub);
+                    }
                     #( let _ = sub.handler::<#listen>(); )*
                     #( #custom(sub); )*
                     #(#children)*
@@ -599,6 +604,11 @@ fn derive_enum(
             #[automatically_derived]
             impl #ev::EventListener for #ident {
                 fn subscribe(sub: &mut #ev::Subscriber<'_, Self>) {
+                    {
+                        #[allow(unused_imports)]
+                        use #ev::__private::{ViaHandlers as _, ViaNothing as _};
+                        (&#ev::__private::Probe::<Self>(::core::marker::PhantomData)).subscribe_handlers(sub);
+                    }
                     #(
                         sub.child_or_default(
                             |s: &mut Self| match s {

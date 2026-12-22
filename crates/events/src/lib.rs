@@ -75,7 +75,12 @@ pub use computed::ComputedOn;
 pub use context::{Ctx, Handle, Registration, Subscriber};
 pub use event::{Cancellable, Event};
 pub use handler::{EventHandler, FnHandler, Handler, Once, Repeated, Until};
-pub use listener::EventListener;
+pub use listener::{EventListener, Handlers};
+
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::listener::probe::{Probe, ViaHandlers, ViaNothing};
+}
 pub use priority::Priority;
 pub use reentry::defer;
 pub use sequence::Seq;
@@ -83,6 +88,46 @@ pub use sequence::Seq;
 /// `#[derive(Event)]`: implements [`Event`], and [`Cancellable`] when a `bool` field is
 /// marked `#[event(cancel)]`. `#[event(crate = path)]` overrides the path to this crate.
 pub use macros::Event;
+
+/// Turns the methods of an inherent impl block marked `#[on]` into hooks
+/// (LiquidBounce's `val tickHandler = handler<Tick> { ... }`), implementing [`Handlers`].
+///
+/// A method takes `&mut self`, then the event (`&mut E` or `&E`) and/or the context
+/// (`&mut Ctx<'_, Self>`), in any order. `#[on(priority = HIGH)]` sets the priority
+/// (a bare name is a [`Priority`] constant); `#[on(Event)]` names the event of a method
+/// that does not take it. `#[handlers(crate = path)]` overrides the path to this crate.
+///
+/// ```
+/// use events::{Ctx, Event, EventBus, EventListener, Handlers, Subscriber, handlers};
+///
+/// #[derive(Event)]
+/// struct Tick;
+/// #[derive(Event)]
+/// struct Chat(String);
+///
+/// #[derive(Default)]
+/// struct Bot { ticks: u32, last: String }
+///
+/// #[handlers]
+/// impl Bot {
+///     #[on]
+///     fn tick(&mut self, _: &mut Tick) { self.ticks += 1; }
+///
+///     #[on(priority = HIGH)]
+///     fn chat(&mut self, chat: &Chat, _cx: &mut Ctx<'_, Self>) { self.last = chat.0.clone(); }
+/// }
+///
+/// impl EventListener for Bot {
+///     fn subscribe(sub: &mut Subscriber<'_, Self>) { Self::subscribe_handlers(sub); }
+/// }
+///
+/// let bus = EventBus::new();
+/// let bot = bus.register(Bot::default());
+/// bus.emit(&mut Tick);
+/// bus.post(Chat("hi".into()));
+/// assert_eq!(bot.with(|b, _| (b.ticks, b.last.clone())), Some((1, "hi".into())));
+/// ```
+pub use macros::handlers;
 
 /// The mutex type listeners are stored behind.
 pub use parking_lot::Mutex;

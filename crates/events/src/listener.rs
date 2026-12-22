@@ -64,4 +64,43 @@ no_hooks!(
 
 impl<T: Send + 'static> EventListener for Vec<T> {}
 
+impl<T: Send + 'static> EventListener for std::ops::RangeInclusive<T> {}
+
 impl<T: Send + 'static> EventListener for Option<T> {}
+
+/// Hooks declared with [`#[handlers]`](macro@crate::handlers) on an impl block.
+///
+/// `#[derive(Config)]` (and `#[module]`) subscribe them on their own. A hand-written
+/// [`EventListener`] calls [`subscribe_handlers`](Handlers::subscribe_handlers) from its
+/// `subscribe`.
+pub trait Handlers: Sized {
+    fn subscribe_handlers(sub: &mut Subscriber<'_, Self>);
+}
+
+#[doc(hidden)]
+pub mod probe {
+    //! Autoref specialization: subscribes `#[handlers]` if a type has them.
+    use std::marker::PhantomData;
+
+    use super::Handlers;
+    use crate::Subscriber;
+
+    #[derive(Debug)]
+    pub struct Probe<T>(pub PhantomData<T>);
+
+    pub trait ViaHandlers<T> {
+        fn subscribe_handlers(&self, sub: &mut Subscriber<'_, T>);
+    }
+
+    impl<T: Handlers + Send + 'static> ViaHandlers<T> for Probe<T> {
+        fn subscribe_handlers(&self, sub: &mut Subscriber<'_, T>) {
+            T::subscribe_handlers(sub);
+        }
+    }
+
+    pub trait ViaNothing<T> {
+        fn subscribe_handlers(&self, _: &mut Subscriber<'_, T>) {}
+    }
+
+    impl<T> ViaNothing<T> for &Probe<T> {}
+}

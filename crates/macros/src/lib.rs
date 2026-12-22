@@ -7,6 +7,7 @@ use syn::{DeriveInput, parse_macro_input};
 mod attrs;
 mod config;
 mod event;
+mod handlers;
 mod module;
 
 /// See `events::Event`.
@@ -33,4 +34,36 @@ pub fn module(attr: TokenStream, item: TokenStream) -> TokenStream {
     module::expand(attr.into(), item.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
+}
+
+/// See `events::handlers`.
+#[proc_macro_attribute]
+pub fn handlers(attr: TokenStream, item: TokenStream) -> TokenStream {
+    handlers::expand(attr.into(), item.into(), syn::parse_quote!(::events))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// See `configuration::handlers`.
+#[proc_macro_attribute]
+pub fn config_handlers(attr: TokenStream, item: TokenStream) -> TokenStream {
+    handlers::expand(
+        attr.into(),
+        item.into(),
+        syn::parse_quote!(::configuration::events),
+    )
+    .unwrap_or_else(syn::Error::into_compile_error)
+    .into()
+}
+
+/// See `module::handlers`.
+#[proc_macro_attribute]
+pub fn module_handlers(attr: TokenStream, item: TokenStream) -> TokenStream {
+    handlers::expand(
+        attr.into(),
+        item.into(),
+        syn::parse_quote!(::module::events),
+    )
+    .unwrap_or_else(syn::Error::into_compile_error)
+    .into()
 }
