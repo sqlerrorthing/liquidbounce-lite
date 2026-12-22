@@ -7,7 +7,7 @@ use serde::ser::SerializeStruct;
 use serde::{Deserializer, Serializer};
 
 use crate::seed::InPlace;
-use crate::{Field, FieldMut, FieldRef, Node, NodeValue, Value};
+use crate::{Field, FieldMut, FieldRef, Node, NodeValue, SetError, SetErrorReason, Value};
 
 /// A set of named values; LiquidBounce's `ValueGroup`.
 ///
@@ -56,11 +56,14 @@ impl dyn Group + '_ {
     }
 
     /// Sets the value at a dotted `path` like [`FieldMut::set`], then notifies the
-    /// groups on the way (see [`change`]). Gives `value` back if there is no value of
-    /// type `T` at `path`.
-    pub fn set<T: Value>(&mut self, path: &str, value: T) -> Result<(), T> {
-        if self.get::<T>(path).is_none() {
-            return Err(value);
+    /// groups on the way (see [`change`]). The error gives `value` back.
+    pub fn set<T: Value>(&mut self, path: &str, value: T) -> Result<(), SetError<T>> {
+        match find(self, path) {
+            None => return Err(SetError::new(value, SetErrorReason::NotFound)),
+            Some(field) if !field.value().is::<T>() => {
+                return Err(SetError::new(value, SetErrorReason::WrongType));
+            }
+            Some(_) => {}
         }
         change(self, path, |mut field| field.set(value)).expect("the path exists")
     }

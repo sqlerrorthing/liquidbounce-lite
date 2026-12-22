@@ -204,3 +204,39 @@ fn handler_methods_run_while_enabled() {
     bus.emit(&mut Tick);
     assert_eq!(modules.with::<AutoTool, _>(|t| t.ticks), Some(1));
 }
+
+#[module(category = Custom("Scripts"))]
+struct ScriptRunner {
+    #[config(default = 3)]
+    scripts: u32,
+}
+
+impl Module for ScriptRunner {}
+
+#[test]
+fn custom_categories_guards_and_thread_safety() {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<ModuleManager>();
+    send_sync::<module::ModuleHandle<ScriptRunner>>();
+    send_sync::<EventBus>();
+
+    let modules = ModuleManager::with_registered(EventBus::new());
+    let runner = modules.get::<ScriptRunner>().unwrap();
+    assert_eq!(runner.info().category, module::Category::Custom("Scripts"));
+    assert_eq!(runner.info().category.to_string(), "Scripts");
+    assert_eq!(
+        modules
+            .by_category(module::Category::Custom("Scripts"))
+            .count(),
+        1
+    );
+
+    {
+        let mut guard = runner.lock().unwrap();
+        guard.scripts += 1;
+        // The module is locked while the guard lives.
+        assert!(runner.settings().is_none());
+    }
+    let settings = runner.settings().unwrap();
+    assert_eq!(settings.field("scripts").unwrap().get::<u32>(), Some(&4));
+}

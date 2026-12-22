@@ -106,7 +106,7 @@ mod value;
 
 pub use choice::{Choice, Variant};
 pub use color::{Color, ParseColorError};
-pub use error::Error;
+pub use error::{Error, SetError, SetErrorReason};
 pub use field::{Field, FieldMut, FieldRef};
 pub use group::{Group, Identifier, change, find, find_mut, visit, visit_mut};
 pub use modes::Modes;
@@ -233,9 +233,8 @@ pub trait Config: Value + Group + Sized {
     }
 
     /// Sets the value at a dotted `path`, applies its options and runs the
-    /// [`on_changed`](Group::changed) hooks on the way. Gives `value` back if there is
-    /// no value of type `T` at `path`.
-    fn set<T: Value>(&mut self, path: &str, value: T) -> Result<(), T> {
+    /// [`on_changed`](Group::changed) hooks on the way. The error gives `value` back.
+    fn set<T: Value>(&mut self, path: &str, value: T) -> Result<(), SetError<T>> {
         (self as &mut dyn Group).set(path, value)
     }
 

@@ -7,6 +7,7 @@ use parking_lot::Mutex;
 
 use crate::access::{Access, ChildAccess, Reach};
 use crate::bus::{Flow, HookFn};
+use crate::guard::ListenerGuard;
 use crate::handler::TraitHandler;
 use crate::{
     Event, EventBus, EventHandler, EventListener, FnHandler, Handler, HookId, ListenerId, Once,
@@ -494,8 +495,27 @@ impl<L: EventListener> Registration<L> {
         &self.handle
     }
 
-    /// Locks the listener. Returns `None` if this thread holds it already (i.e. when
-    /// called from one of its own handlers); use [`defer`](crate::defer) there.
+    /// Locks the listener until the guard is dropped. `None` if this thread holds it
+    /// already (when called from one of its own handlers); use [`defer`](crate::defer)
+    /// there.
+    ///
+    /// ```
+    /// # use events::{EventBus, EventListener};
+    /// #[derive(Default)]
+    /// struct Counter { hits: u32 }
+    /// impl EventListener for Counter {}
+    ///
+    /// let counter = EventBus::new().register(Counter::default());
+    /// counter.lock().unwrap().hits += 1;
+    /// assert_eq!(counter.lock().unwrap().hits, 1);
+    /// ```
+    pub fn lock(&self) -> Option<ListenerGuard<'_, L>> {
+        let entered = reentry::enter(self.id())?;
+        Some(ListenerGuard::new(self.cell.lock(), entered))
+    }
+
+    /// Locks the listener for `f`, with a context for adding (transient) hooks.
+    /// `None` like [`lock`](Self::lock).
     pub fn with<R>(&self, f: impl FnOnce(&mut L, &mut Ctx<'_, L>) -> R) -> Option<R> {
         let _entered = reentry::enter(self.id())?;
         let mut listener = self.cell.lock();

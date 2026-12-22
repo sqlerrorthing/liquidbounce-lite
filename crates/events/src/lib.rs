@@ -64,6 +64,7 @@ mod bus;
 mod computed;
 mod context;
 mod event;
+mod guard;
 mod handler;
 mod listener;
 mod priority;
@@ -74,6 +75,7 @@ pub use bus::{EventBus, HookId, ListenerId};
 pub use computed::ComputedOn;
 pub use context::{Ctx, Handle, Registration, Subscriber};
 pub use event::{Cancellable, Event};
+pub use guard::ListenerGuard;
 pub use handler::{EventHandler, FnHandler, Handler, Once, Repeated, Until};
 pub use listener::{EventListener, Handlers};
 

@@ -31,3 +31,41 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Why a value could not be set; gives the value back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetError<T> {
+    pub value: T,
+    pub reason: SetErrorReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SetErrorReason {
+    /// No value at that path.
+    NotFound,
+    /// The value there has another type.
+    WrongType,
+}
+
+impl<T> SetError<T> {
+    pub(crate) fn new(value: T, reason: SetErrorReason) -> Self {
+        Self { value, reason }
+    }
+
+    /// The value that was not set.
+    pub fn into_value(self) -> T {
+        self.value
+    }
+}
+
+impl<T> fmt::Display for SetError<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = match self.reason {
+            SetErrorReason::NotFound => "no value at this path",
+            SetErrorReason::WrongType => "the value has another type",
+        };
+        f.write_str(what)
+    }
+}
+
+impl<T: fmt::Debug> std::error::Error for SetError<T> {}
