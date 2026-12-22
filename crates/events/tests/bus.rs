@@ -365,3 +365,33 @@ fn removing_transient_hooks_stops_sequences() {
     assert_eq!(timer.with(|t, _| t.log.len()).unwrap(), 1);
     assert!(!bus.has_hooks::<Tick>());
 }
+
+#[test]
+fn nested_guards_on_one_thread_return_none() {
+    let bus = EventBus::new();
+    let timer = bus.register(Timer {
+        running: true,
+        ..Timer::default()
+    });
+    {
+        let _read = timer.read().unwrap();
+        assert!(timer.read().is_none(), "read inside read");
+        assert!(timer.write().is_none(), "write inside read");
+        assert!(timer.with(|_, _| ()).is_none());
+    }
+    {
+        let _write = timer.write().unwrap();
+        assert!(timer.read().is_none(), "read inside write");
+        assert!(timer.write().is_none(), "write inside write");
+    }
+    let inner = timer.clone();
+    timer.with(|_, cx| {
+        cx.on::<Tick>(move |this, _, _| {
+            // Inside a handler the listener is held for writing.
+            assert!(inner.read().is_none() && inner.write().is_none());
+            this.log.push("tick".into());
+        });
+    });
+    bus.emit(&mut Tick);
+    assert_eq!(timer.read().unwrap().log, ["tick"]);
+}
