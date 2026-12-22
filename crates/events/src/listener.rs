@@ -14,7 +14,7 @@ use crate::Subscriber;
 /// dispatch, so the parent always owns the child.
 ///
 /// [`running`]: EventListener::running
-pub trait EventListener: Send + 'static {
+pub trait EventListener: Send + Sync + 'static {
     /// Whether the handlers of this listener (and of its children) run right now.
     ///
     /// LiquidBounce's `running`: a module returns whether it is enabled, a toggleable
@@ -62,11 +62,11 @@ no_hooks!(
     &'static str,
 );
 
-impl<T: Send + 'static> EventListener for Vec<T> {}
+impl<T: Send + Sync + 'static> EventListener for Vec<T> {}
 
-impl<T: Send + 'static> EventListener for std::ops::RangeInclusive<T> {}
+impl<T: Send + Sync + 'static> EventListener for std::ops::RangeInclusive<T> {}
 
-impl<T: Send + 'static> EventListener for Option<T> {}
+impl<T: Send + Sync + 'static> EventListener for Option<T> {}
 
 /// Hooks declared with [`#[handlers]`](macro@crate::handlers) on an impl block.
 ///

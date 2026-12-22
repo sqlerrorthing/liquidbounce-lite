@@ -64,7 +64,7 @@ impl<E, V> Deref for ComputedOn<E, V> {
     }
 }
 
-impl<E: Event, V: Send + 'static> EventListener for ComputedOn<E, V> {
+impl<E: Event, V: Send + Sync + 'static> EventListener for ComputedOn<E, V> {
     fn subscribe(sub: &mut Subscriber<'_, Self>) {
         let priority = sub.this().priority;
         sub.on_priority::<E>(priority, |this, event, _| {

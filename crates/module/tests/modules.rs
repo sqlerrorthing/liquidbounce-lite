@@ -178,7 +178,7 @@ fn gui_settings_and_persistence() {
     let manager = ModuleManager::with_registered(EventBus::new());
     let fly = manager.get::<Fly>().unwrap();
     {
-        let mut settings = fly.settings().unwrap();
+        let mut settings = fly.settings_mut().unwrap();
         settings.field_mut("speed").unwrap().set(9.0f32).unwrap();
         settings
             .field_mut("mode")
@@ -187,7 +187,7 @@ fn gui_settings_and_persistence() {
             .unwrap()
             .select_name("glide");
     }
-    fly.lock().unwrap().speed = 5.0;
+    assert_eq!(fly.read().unwrap().speed, 5.0);
     fly.enable();
     fly.set_bind(Bind::hold(71));
     let saved = manager.save().unwrap();

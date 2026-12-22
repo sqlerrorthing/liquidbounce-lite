@@ -3,11 +3,11 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock, Weak};
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 
 use crate::access::{Access, ChildAccess, Reach};
 use crate::bus::{Flow, HookFn};
-use crate::guard::ListenerGuard;
+use crate::guard::{ReadGuard, WriteGuard};
 use crate::handler::TraitHandler;
 use crate::{
     Event, EventBus, EventHandler, EventListener, FnHandler, Handler, HookId, ListenerId, Once,
@@ -458,7 +458,7 @@ impl<T> fmt::Debug for Handle<T> {
 /// once every `Registration` of it is gone).
 pub struct Registration<L> {
     handle: Handle<L>,
-    cell: Arc<Mutex<L>>,
+    cell: Arc<RwLock<L>>,
 }
 
 impl<L> Clone for Registration<L> {
@@ -475,7 +475,7 @@ impl<L: EventListener> Registration<L> {
         bus: EventBus,
         owner: Arc<Owner>,
         access: Arc<dyn Access<L>>,
-        cell: Arc<Mutex<L>>,
+        cell: Arc<RwLock<L>>,
     ) -> Self {
         Self {
             handle: Handle { bus, owner, access },
@@ -495,9 +495,15 @@ impl<L: EventListener> Registration<L> {
         &self.handle
     }
 
-    /// Locks the listener until the guard is dropped. `None` if this thread holds it
-    /// already (when called from one of its own handlers); use [`defer`](crate::defer)
-    /// there.
+    /// Shared access until the guard is dropped (many readers at once, e.g. a GUI and
+    /// an API thread). `None` if this thread holds the listener already (from one of
+    /// its own handlers, or another guard); use [`defer`](crate::defer) there.
+    pub fn read(&self) -> Option<ReadGuard<'_, L>> {
+        let entered = reentry::enter(self.id())?;
+        Some(ReadGuard::new(self.cell.read(), entered))
+    }
+
+    /// Exclusive access until the guard is dropped. `None` like [`read`](Self::read).
     ///
     /// ```
     /// # use events::{EventBus, EventListener};
@@ -506,19 +512,19 @@ impl<L: EventListener> Registration<L> {
     /// impl EventListener for Counter {}
     ///
     /// let counter = EventBus::new().register(Counter::default());
-    /// counter.lock().unwrap().hits += 1;
-    /// assert_eq!(counter.lock().unwrap().hits, 1);
+    /// counter.write().unwrap().hits += 1;
+    /// assert_eq!(counter.read().unwrap().hits, 1);
     /// ```
-    pub fn lock(&self) -> Option<ListenerGuard<'_, L>> {
+    pub fn write(&self) -> Option<WriteGuard<'_, L>> {
         let entered = reentry::enter(self.id())?;
-        Some(ListenerGuard::new(self.cell.lock(), entered))
+        Some(WriteGuard::new(self.cell.write(), entered))
     }
 
-    /// Locks the listener for `f`, with a context for adding (transient) hooks.
-    /// `None` like [`lock`](Self::lock).
+    /// Exclusive access for `f`, with a context for adding (transient) hooks.
+    /// `None` like [`read`](Self::read).
     pub fn with<R>(&self, f: impl FnOnce(&mut L, &mut Ctx<'_, L>) -> R) -> Option<R> {
         let _entered = reentry::enter(self.id())?;
-        let mut listener = self.cell.lock();
+        let mut listener = self.cell.write();
         let mut cx = self.handle.ctx();
         Some(f(&mut listener, &mut cx))
     }

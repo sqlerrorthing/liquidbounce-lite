@@ -5,7 +5,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use parking_lot::{Mutex, RwLock};
+use parking_lot::RwLock;
 
 use crate::access::{Access, RootAccess};
 use crate::context::{Owner, Registration, Subscriber};
@@ -268,11 +268,11 @@ impl EventBus {
 
     /// Registers a listener and collects its hooks.
     pub fn register<L: EventListener>(&self, listener: L) -> Registration<L> {
-        self.register_shared(Arc::new(Mutex::new(listener)))
+        self.register_shared(Arc::new(RwLock::new(listener)))
     }
 
     /// [`register`](Self::register) for a listener that is already shared.
-    pub fn register_shared<L: EventListener>(&self, cell: Arc<Mutex<L>>) -> Registration<L> {
+    pub fn register_shared<L: EventListener>(&self, cell: Arc<RwLock<L>>) -> Registration<L> {
         let id = ListenerId::next();
         let owner = Arc::new(Owner::new(id));
         let access: Arc<dyn Access<L>> = Arc::new(RootAccess {
@@ -281,7 +281,7 @@ impl EventBus {
         });
         {
             let _entered = reentry::enter(id);
-            let mut listener = cell.lock();
+            let mut listener = cell.write();
             let mut sub = Subscriber::new(self, &owner, access.clone(), &mut listener);
             L::subscribe(&mut sub);
         }
