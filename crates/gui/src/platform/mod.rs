@@ -2,7 +2,7 @@
 //!
 //! There is one window, as large as the game's. The game's thread sends [`Message`]s
 //! with input and a tick for each of its frames; a thread of its own runs GPUI and leaves
-//! the finished picture in [`Shared`].
+//! what is to be drawn in [`Shared`].
 
 mod dispatcher;
 mod text;
@@ -27,7 +27,7 @@ use gpui::{
 };
 use parking_lot::Mutex;
 
-use crate::raster::{Pixel, Rect};
+use crate::Frame;
 use dispatcher::Dispatcher;
 use text::TextSystem;
 use window::{Window, WindowState};
@@ -56,41 +56,11 @@ pub(crate) struct Surface {
     pub(crate) scale: f32,
 }
 
-/// The newest picture.
-#[derive(Default)]
-pub(crate) struct Picture {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) pixels: Vec<Pixel>,
-    /// What changed since the game took it last.
-    pub(crate) changed: Vec<Rect>,
-}
-
-impl Picture {
-    fn add_changed(&mut self, areas: Vec<Rect>) {
-        /// Each is an upload of its own for the game.
-        const MAX: usize = 16;
-        for area in areas {
-            if !self.changed.iter().any(|old| old.contains(&area)) {
-                self.changed.retain(|old| !area.contains(old));
-                self.changed.push(area);
-            }
-        }
-        if self.changed.len() > MAX {
-            self.changed = self
-                .changed
-                .drain(..)
-                .reduce(Rect::union)
-                .into_iter()
-                .collect();
-        }
-    }
-}
-
 /// What both threads use.
 #[derive(Default)]
 pub(crate) struct Shared {
-    pub(crate) picture: Mutex<Picture>,
+    /// The newest one that the game did not take yet.
+    pub(crate) frame: Mutex<Option<Frame>>,
     /// Whether a [`Message::Frame`] waits to be handled; a second one would be pointless.
     pub(crate) frame_requested: AtomicBool,
     /// Whether a text field is focused.

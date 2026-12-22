@@ -44,7 +44,3 @@ codegen-units = 1
 lto = "fat"
 opt-level = "z"
 strip = true
-
-# It draws each frame on the CPU.
-[profile.release.package.gui]
-opt-level = 3

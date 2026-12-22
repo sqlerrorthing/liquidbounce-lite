@@ -1,10 +1,10 @@
-//! Measures how long the GUI takes to show a change, at the size of a 1440p screen.
+//! Measures how long the GUI takes until the game can draw a change, at the size of a 1440p screen.
 //! `cargo run --release -p gui --example frames`
 
 use std::time::{Duration, Instant};
 
 use configuration::{Color, Config, MultiChoice, Toggleable};
-use gui::{Gui, Look};
+use gui::{Gui, Instance, Look};
 use module::events::EventBus;
 use module::{Bind, Input, InputAction, Module, ModuleManager, keys, module};
 
@@ -74,17 +74,15 @@ pub struct Own {}
 
 impl Module for Own {}
 
-/// Waits for the picture to change; `None` if it does not.
+/// Waits for the next frame; `None` if nothing changes. Returns the size of what the game
+/// has to send to its GPU, too.
 fn frame(gui: &Gui) -> Option<(Duration, usize)> {
     let start = Instant::now();
     gui.frame(WIDTH, HEIGHT);
     while start.elapsed() < Duration::from_millis(100) {
-        let mut size = 0;
-        _ = gui.take_updates(|update| {
-            size += update.pixels.len();
-            Ok::<_, ()>(())
-        });
-        if size > 0 {
+        if let Some(frame) = gui.take_frame() {
+            let sprites: usize = frame.uploads.iter().map(|it| it.pixels.len()).sum();
+            let size = sprites + frame.instances.len() * size_of::<Instance>();
             return Some((start.elapsed(), size));
         }
         std::thread::yield_now();

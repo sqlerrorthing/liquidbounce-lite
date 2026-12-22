@@ -1,14 +1,14 @@
 //! The click GUI: a list of the modules with their settings, over the running game.
 //!
-//! It is made with [gpui-kit](gpui_component), but there is no window of its own and no GPU
-//! either. [`Gui`] runs GPUI on a thread, with the game's input, and draws into a buffer
-//! of pixels with premultiplied alpha. The game puts the picture on its screen:
+//! It is made with [gpui-kit](gpui_component), but there is no window of its own. [`Gui`]
+//! runs GPUI on a thread, with the game's input. What GPUI wants to have drawn becomes a
+//! [`Frame`], and the game draws it on its own GPU device with the shaders from here:
 //!
 //! ```text
 //! game's thread                          GUI thread
 //! key, mouse_button, ... --------------> GPUI's events
-//! frame ----------------- tick --------> layout, drawing
-//!       <---------------- picture ------
+//! frame ----------------- tick --------> layout
+//!       <---------------- frame -------- rectangles, glyphs, ...
 //!       <---------------- changes ------ clicks
 //! ```
 //!
@@ -18,7 +18,7 @@
 mod keys;
 mod model;
 mod platform;
-mod raster;
+mod scene;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -46,7 +46,7 @@ use platform::{GamePlatform, Message, Shared, Surface};
 use view::{ClickGui, Command};
 
 pub use gpui::CursorStyle;
-pub use raster::Rect;
+pub use scene::{FRAGMENT_SHADER, Instance, Kind, Rect, Upload, VERTEX_SHADER};
 
 /// Two clicks within this time and distance are a double click.
 const DOUBLE_CLICK: (Duration, f64) = (Duration::from_millis(400), 5.0);
@@ -69,15 +69,18 @@ impl Look {
     }
 }
 
-/// A part of the picture that changed.
+/// What the GUI looks like now, for the game to draw with the [shaders](VERTEX_SHADER).
 #[derive(Debug)]
-pub struct Update<'a> {
-    /// The size of the whole picture.
+pub struct Frame {
+    /// The size of the picture, which is transparent where nothing is drawn.
     pub width: u32,
     pub height: u32,
-    pub area: Rect,
-    /// The pixels of `area`, row by row: red, green, blue and alpha, premultiplied.
-    pub pixels: &'a [u8],
+    /// The width and height of the texture with the sprites.
+    pub atlas_size: u32,
+    /// What has to be written into that texture first: all it needs, if its size changed.
+    pub uploads: Vec<Upload>,
+    /// What to draw, in this order.
+    pub instances: Vec<Instance>,
 }
 
 struct Click {
@@ -103,8 +106,6 @@ pub struct Gui {
     pressed: Cell<Option<MouseButton>>,
     modifiers: Cell<Modifiers>,
     click: RefCell<Option<Click>>,
-    /// The pixels of the last [`Update`], to use the memory again.
-    pixels: RefCell<Vec<u8>>,
 }
 
 impl Gui {
@@ -155,7 +156,6 @@ impl Gui {
             pressed: Cell::default(),
             modifiers: Cell::default(),
             click: RefCell::default(),
-            pixels: RefCell::default(),
         })
     }
 
@@ -207,42 +207,11 @@ impl Gui {
         }
     }
 
-    /// Passes each part of the picture that changed since the last call to `upload`. An
-    /// update with a new size comes first and has the whole picture.
-    ///
-    /// # Errors
-    /// The first error of `upload`.
-    pub fn take_updates<E>(
-        &self,
-        mut upload: impl FnMut(Update<'_>) -> Result<(), E>,
-    ) -> Result<(), E> {
-        let mut pixels = self.pixels.borrow_mut();
-        pixels.clear();
-        let (width, height, changed) = {
-            // Copied, so that the GUI thread does not wait for the uploads.
-            let mut picture = self.shared.picture.lock();
-            let changed = std::mem::take(&mut picture.changed);
-            let row = picture.width as usize;
-            for area in &changed {
-                for y in area.top as usize..area.bottom as usize {
-                    let changed = y * row + area.left as usize..y * row + area.right as usize;
-                    pixels.extend_from_slice(picture.pixels[changed].as_flattened());
-                }
-            }
-            (picture.width, picture.height, changed)
-        };
-        let mut rest = pixels.as_slice();
-        for area in changed {
-            let (pixels, next) = rest.split_at(area.width() as usize * area.height() as usize * 4);
-            rest = next;
-            upload(Update {
-                width,
-                height,
-                area,
-                pixels,
-            })?;
-        }
-        Ok(())
+    /// The newest frame, if there is one that was not taken yet. It has to be drawn, or its
+    /// sprites are lost.
+    #[must_use]
+    pub fn take_frame(&self) -> Option<Frame> {
+        self.shared.frame.lock().take()
     }
 
     /// Whether a text field is focused.

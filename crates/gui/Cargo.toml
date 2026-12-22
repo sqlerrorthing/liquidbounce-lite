@@ -1,6 +1,6 @@
 [package]
 name = "gui"
-description = "The click GUI, drawn by GPUI into a pixel buffer that the game shows"
+description = "The click GUI, made with GPUI and drawn by the game"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,13 +9,13 @@ rust-version.workspace = true
 anyhow = "1"
 configuration.workspace = true
 cosmic-text = "0.19"
+etagere = "0.2"
 futures = { version = "0.3", default-features = false }
 # The parts of gpui-kit. The crate of that name also brings the windows of the operating
 # system, and with them libraries to link; here the game is the window.
 gpui = { version = "=0.3.0", default-features = false }
 gpui-component = "1.1"
 gpui-kit-assets = { version = "1.1", features = ["bundled"] }
-# Only its text system: shaping and rasterizing glyphs without a window or a GPU.
 swash = "0.2"
 log.workspace = true
 module.workspace = true
@@ -26,9 +26,6 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies]
 # The version GPUI's `PlatformWindow` names `HWND` from.
 windows = { version = "0.62", features = ["Win32_Foundation"] }
-
-[dev-dependencies]
-png = "0.18"
 
 [lints]
 workspace = true

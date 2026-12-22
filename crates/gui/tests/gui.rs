@@ -1,11 +1,10 @@
 //! Uses the GUI as the game does: with a mouse, keys and frames.
 
-use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use configuration::{Color, Config, MultiChoice, Toggleable};
-use gui::{CursorStyle, Gui, Look};
+use gui::{CursorStyle, Gui, Instance, Kind, Look};
 use module::events::EventBus;
 use module::{
     Bind, BindAction, Input, InputAction, Module, ModuleHandle, ModuleManager, keys, module,
@@ -81,7 +80,7 @@ struct Game {
     gui: Gui,
     modules: ModuleManager,
     own: ModuleHandle<Own>,
-    picture: Vec<u8>,
+    instances: Vec<Instance>,
 }
 
 impl Game {
@@ -98,30 +97,20 @@ impl Game {
             gui,
             modules,
             own,
-            picture: vec![0; (WIDTH * HEIGHT * 4) as usize],
+            instances: Vec::new(),
         };
         game.gui.frame(WIDTH, HEIGHT);
         game.gui.open();
-        game.until("the GUI shows", |game| game.pixel(700, 100)[3] > 200);
+        game.until("the GUI shows", |game| game.pixel(700.0, 100.0)[3] > 0.8);
         game.settle();
         game
     }
 
     fn frame(&mut self) {
         self.gui.frame(WIDTH, HEIGHT);
-        let picture = &mut self.picture;
-        _ = self.gui.take_updates(|update| {
-            if (update.width, update.height) != (WIDTH, HEIGHT) {
-                return Ok::<_, ()>(());
-            }
-            let area = update.area;
-            let row = area.width() as usize * 4;
-            for (y, pixels) in (area.top..area.bottom).zip(update.pixels.chunks(row)) {
-                let start = ((y * WIDTH + area.left) * 4) as usize;
-                picture[start..start + row].copy_from_slice(pixels);
-            }
-            Ok(())
-        });
+        if let Some(frame) = self.gui.take_frame() {
+            self.instances = frame.instances;
+        }
         thread::sleep(Duration::from_millis(4));
     }
 
@@ -144,9 +133,23 @@ impl Game {
         }
     }
 
-    fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        let at = ((y * WIDTH + x) * 4) as usize;
-        self.picture[at..at + 4].try_into().expect("four bytes")
+    /// The color of the picture's rectangles at a point, multiplied by the alpha. Text,
+    /// shadows and borders are left out.
+    fn pixel(&self, x: f32, y: f32) -> [f32; 4] {
+        let is_there = |instance: &&Instance| {
+            let ([left, top, right, bottom], shape) = (instance.area, instance.shape);
+            (Kind::Quad as u8 as f32 - instance.kind[0]).abs() < 0.5
+                && (left..right).contains(&x)
+                && (top..bottom).contains(&y)
+                && (shape[0]..shape[0] + shape[2]).contains(&x)
+                && (shape[1]..shape[1] + shape[3]).contains(&y)
+        };
+        let blend = |below: [f32; 4], instance: &Instance| {
+            let [r, g, b, a] = instance.color;
+            let above = [r * a, g * a, b * a, a];
+            std::array::from_fn(|i| above[i] + below[i] * (1.0 - a))
+        };
+        self.instances.iter().filter(is_there).fold([0.0; 4], blend)
     }
 
     fn click(&mut self, button: i32, x: f64, y: f64) {
@@ -162,31 +165,6 @@ impl Game {
         self.gui.button(Input::key(key, InputAction::Press), 0);
         self.gui.button(Input::key(key, InputAction::Release), 0);
         self.settle();
-    }
-
-    /// With `GUI_SCREENSHOTS` set to a directory, writes the picture there.
-    fn screenshot(&self, name: &str) {
-        let Some(directory) = std::env::var_os("GUI_SCREENSHOTS") else {
-            return;
-        };
-        let file = std::fs::File::create(Path::new(&directory).join(name)).expect("a new file");
-        let mut encoder = png::Encoder::new(file, WIDTH, HEIGHT);
-        encoder.set_color(png::ColorType::Rgba);
-        let straight: Vec<u8> = self
-            .picture
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|pixel| {
-                let alpha = u32::from(pixel[3]).max(1);
-                let color = |i: usize| (u32::from(pixel[i]) * 255 / alpha).min(255) as u8;
-                [color(0), color(1), color(2), pixel[3]]
-            })
-            .collect();
-        encoder
-            .write_header()
-            .and_then(|mut writer| writer.write_image_data(&straight))
-            .expect("the picture is written");
     }
 }
 
@@ -223,20 +201,17 @@ impl Game {
 #[test]
 fn it_lies_over_the_game_until_it_is_closed() {
     let mut game = Game::new();
-    game.screenshot("modules.png");
-    let [red, green, blue, alpha] = game.pixel(5, 5);
-    assert_eq!([red, green, blue], [0; 3]);
-    assert!((60..120).contains(&alpha), "the game is dimmed: {alpha}");
+    let [red, green, blue, alpha] = game.pixel(5.0, 5.0);
+    assert!(red + green + blue < 0.01);
+    assert!((0.2..0.5).contains(&alpha), "the game is dimmed: {alpha}");
 
     game.key(keys::ESCAPE);
     assert!(!game.own.as_dyn().is_enabled());
     game.gui.close();
-    game.until("the picture is empty", |game| {
-        game.picture.iter().all(|byte| *byte == 0)
-    });
+    game.until("nothing is drawn", |game| game.instances.is_empty());
 
     game.gui.open();
-    game.until("it shows again", |game| game.pixel(700, 100)[3] > 200);
+    game.until("it shows again", |game| game.pixel(700.0, 100.0)[3] > 0.8);
 }
 
 #[test]
@@ -256,7 +231,7 @@ fn a_click_toggles_a_module() {
 #[test]
 fn a_category_folds_up_and_moves() {
     let mut game = Game::new();
-    let is_module = |game: &Game| game.pixel(640, 148)[3] > 200;
+    let is_module = |game: &Game| game.pixel(640.0, 148.0)[3] > 0.8;
     assert!(is_module(&game));
     game.left(COMBAT);
     assert!(!is_module(&game));
@@ -272,7 +247,6 @@ fn a_category_folds_up_and_moves() {
     game.gui
         .button(Input::mouse(keys::MOUSE_LEFT, InputAction::Release), 0);
     game.settle();
-    game.screenshot("moved.png");
     assert!(!is_module(&game));
     game.left((KILL_AURA.0 - 300.0, KILL_AURA.1 + 200.0));
     assert!(game.is_enabled::<KillAura>());
@@ -287,7 +261,6 @@ fn modules_are_searched() {
     assert_eq!(game.gui.cursor(), CursorStyle::IBeam);
     game.gui.text("fly".into());
     game.settle();
-    game.screenshot("search.png");
     game.left(FLY);
     assert!(game.is_enabled::<Fly>());
     assert!(!game.gui.wants_text());
@@ -307,7 +280,6 @@ fn a_key_is_bound() {
     game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
     game.left(FLY_BIND);
     assert!(game.gui.is_capturing());
-    game.screenshot("bind.png");
     game.key(keys::F);
     assert!(!game.gui.is_capturing());
     assert_eq!(game.fly_bind(), Bind::key(keys::F));
@@ -337,7 +309,6 @@ fn a_key_is_bound() {
 fn settings_are_changed() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    game.screenshot("settings.png");
     // The end of the range's slider, then an option each of the choices.
     game.left((811.0, 265.0));
     assert!(game.aura(|aura| aura.range) > 5.8);
@@ -353,8 +324,8 @@ fn settings_are_changed() {
     // Something else changes a setting while the GUI is open.
     game.aura(|aura| aura.range = 1.0);
     game.settle();
-    let thumb = game.pixel(621, 265);
-    assert!(thumb[0] > 200, "the slider followed: {thumb:?}");
+    let thumb = game.pixel(621.0, 265.0);
+    assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
 }
 
 #[test]
@@ -375,5 +346,4 @@ fn texts_and_colors_are_edited() {
     assert_eq!(game.aura(|aura| aura.friends.clone()), ["Steve", "Alex"]);
 
     game.left((809.0, 594.0));
-    game.screenshot("color.png");
 }

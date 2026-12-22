@@ -1,4 +1,4 @@
-//! The one window: a picture as large as the game's.
+//! The one window, as large as the game's.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,7 +17,8 @@ use raw_window_handle::{
 };
 
 use super::{Shared, Surface};
-use crate::raster::{Atlas, Rasterizer};
+use crate::Frame;
+use crate::scene::{Atlas, Instance, instances};
 
 type Callback<F> = RefCell<Option<Box<F>>>;
 
@@ -28,7 +29,8 @@ pub(super) struct WindowState {
     /// Whether no key is held that did something else than type.
     accepts_text: Cell<bool>,
     input_handler: RefCell<Option<PlatformInputHandler>>,
-    rasterizer: RefCell<Rasterizer>,
+    /// The last frame, to leave out one that is the same.
+    drawn: RefCell<(Surface, Vec<Instance>)>,
     atlas: Arc<Atlas>,
     shared: Arc<Shared>,
     on_frame: Callback<dyn FnMut(RequestFrameOptions)>,
@@ -44,7 +46,7 @@ impl WindowState {
             modifiers: Cell::default(),
             accepts_text: Cell::new(true),
             input_handler: RefCell::default(),
-            rasterizer: RefCell::default(),
+            drawn: RefCell::new((surface, Vec::new())),
             atlas: Arc::default(),
             shared,
             on_frame: RefCell::default(),
@@ -113,29 +115,30 @@ impl WindowState {
         self.shared.wants_text.store(wants_text, Ordering::Relaxed);
     }
 
-    /// Draws the scene and copies what changed to where the game takes it from.
+    /// Leaves the scene to the game, which draws it.
     fn draw(&self, scene: &Scene) {
-        let Surface { width, height, .. } = self.surface.get();
-        let mut rasterizer = self.rasterizer.borrow_mut();
-        let changed = rasterizer.draw(scene, &self.atlas, width, height);
-        if changed.is_empty() {
+        let surface = self.surface.get();
+        let instances = instances(scene, surface.width, surface.height);
+        let mut drawn = self.drawn.borrow_mut();
+        if drawn.0 == surface && drawn.1 == instances {
             return;
         }
-        let mut picture = self.shared.picture.lock();
-        if (picture.width, picture.height) == (width, height) {
-            let row = width as usize;
-            for area in &changed {
-                for y in area.top as usize..area.bottom as usize {
-                    let range = y * row + area.left as usize..y * row + area.right as usize;
-                    picture.pixels[range.clone()].copy_from_slice(&rasterizer.pixels()[range]);
-                }
-            }
-        } else {
-            (picture.width, picture.height) = (width, height);
-            picture.pixels = rasterizer.pixels().to_vec();
-            picture.changed.clear();
+        let (atlas_size, mut uploads) = self.atlas.take_uploads();
+        let mut frame = self.shared.frame.lock();
+        // The game may have missed a frame, but it needs the sprites that came with it.
+        if let Some(missed) = frame.take()
+            && missed.atlas_size == atlas_size
+        {
+            uploads.splice(0..0, missed.uploads);
         }
-        picture.add_changed(changed);
+        *frame = Some(Frame {
+            width: surface.width,
+            height: surface.height,
+            atlas_size,
+            uploads,
+            instances: instances.clone(),
+        });
+        *drawn = (surface, instances);
     }
 }
 

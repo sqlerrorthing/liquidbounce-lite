@@ -6,27 +6,27 @@
 //!
 //! All of this runs on the game's thread.
 
+mod renderer;
+
 use std::cell::{Cell, OnceCell, RefCell};
 
 use client::Client;
 use client::modules::ClickGui;
-use gui::{CursorStyle, Gui, Look, Update};
+use gui::{CursorStyle, Gui, Look};
 use module::{Input, InputAction, InputDevice, ModuleHandle, keys};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy, Insn, Opcode};
 use patchit::jni::objects::JClass;
+use patchit::jni::strings::JNIStr;
 use patchit::jni::{jni_sig, jni_str};
 use patchit::prelude::*;
 use patchit::{Error, Result};
 
 use crate::com::mojang::blaze3d::platform::Window;
 use crate::com::mojang::blaze3d::platform::cursor::CursorTypes;
-use crate::com::mojang::blaze3d::systems::RenderSystem;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::gui::GuiGraphicsExtractor;
 use crate::net::minecraft::client::gui::screens::Screen;
-use crate::net::minecraft::client::renderer::RenderPipelines;
-use crate::net::minecraft::client::renderer::texture::{AbstractTexture, DynamicTexture};
-use crate::net::minecraft::resources::Identifier;
+use renderer::Renderer;
 
 /// SDL's modifiers of a shortcut: Ctrl, or Cmd on a Mac.
 const SHORTCUT: i32 = if cfg!(target_os = "macos") {
@@ -48,20 +48,14 @@ pub(crate) fn with(f: impl FnOnce(&Overlay) -> Result<()>) -> Result<()> {
     })
 }
 
-/// The picture on the GPU.
-struct Texture {
-    id: Global<Identifier<'static>>,
-    texture: Global<DynamicTexture<'static>>,
-    size: (u32, u32),
-}
-
 pub(crate) struct Overlay {
     module: ModuleHandle<ClickGui>,
     gui: Gui,
     class: OnceCell<Global<JClass<'static>>>,
     /// The game's screen while the GUI is open.
     screen: RefCell<Option<Global<Screen<'static>>>>,
-    texture: RefCell<Option<Texture>>,
+    /// Made when there is something to draw. An error if it has failed.
+    renderer: RefCell<Result<Option<Renderer>, ()>>,
     /// Whether the game was asked for typed text.
     typing: Cell<bool>,
 }
@@ -82,7 +76,7 @@ impl Overlay {
                 gui,
                 class: OnceCell::new(),
                 screen: RefCell::default(),
-                texture: RefCell::default(),
+                renderer: RefCell::new(Ok(None)),
                 typing: Cell::default(),
             }),
             Err(error) => {
@@ -204,19 +198,20 @@ impl Overlay {
         Ok(())
     }
 
-    /// Draws the picture over everything.
+    /// Draws the GUI over everything.
     pub(crate) fn draw(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
-        self.gui.take_updates(|update| self.upload(env, &update))?;
-        let texture = self.texture.borrow();
-        let Some(Texture { id, size, .. }) = &*texture else {
+        if let Err(error) = self.render(env, graphics) {
+            // Without the GUI the game goes on; with an exception it would not. The module
+            // stays off, as a screen that shows nothing would only take the mouse.
+            env.exception_describe();
+            env.exception_clear();
+            eprintln!("[liquidbounce] cannot draw the GUI: {error}");
+            *self.renderer.borrow_mut() = Err(());
+        }
+        if self.renderer.borrow().is_err() {
+            self.module.as_dyn().disable();
             return Ok(());
-        };
-        let pipeline = RenderPipelines::gui_textured_premultiplied_alpha(env)?;
-        let (width, height) = (graphics.gui_width(env)?, graphics.gui_height(env)?);
-        let (columns, rows) = (int(size.0), int(size.1));
-        graphics.blit_render_pipeline_identifier_int_int_float_float_int_int_int_int_int_int(
-            env, &pipeline, id, 0, 0, 0.0, 0.0, width, height, columns, rows, columns, rows,
-        )?;
+        }
 
         let cursor = match self.gui.cursor() {
             CursorStyle::IBeam => CursorTypes::ibeam(env)?,
@@ -234,35 +229,19 @@ impl Overlay {
         Ok(())
     }
 
-    fn upload(&self, env: &mut Env, update: &Update<'_>) -> Result<()> {
-        let size = (update.width, update.height);
-        let mut texture = self.texture.borrow_mut();
-        let texture = match &mut *texture {
-            Some(texture) if texture.size == size => texture,
-            // The update that comes with a new size has the whole picture.
-            texture => texture.insert(Texture::new(env, size)?),
+    fn render(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
+        let mut renderer = self.renderer.borrow_mut();
+        let Ok(renderer) = &mut *renderer else {
+            return Ok(());
         };
-        let texture = AsRef::<AbstractTexture>::as_ref(&*texture.texture).get_texture(env)?;
-        // SAFETY: the pixels outlive the buffer, which the game reads only during the call
-        // below: both of its renderers copy what they are given.
-        let pixels = unsafe {
-            env.new_direct_byte_buffer(update.pixels.as_ptr().cast_mut(), update.pixels.len())?
+        let renderer = match renderer {
+            Some(renderer) => renderer,
+            None => renderer.insert(Renderer::new(env)?),
         };
-        let area = update.area;
-        RenderSystem::get_device(env)?
-            .create_command_encoder(env)?
-            .write_to_texture_gpu_texture_byte_buffer_int_int_int_int_int_int(
-                env,
-                &texture,
-                &pixels,
-                0,
-                0,
-                int(area.left),
-                int(area.top),
-                int(area.width()),
-                int(area.height()),
-            )?;
-        Ok(())
+        if let Some(frame) = self.gui.take_frame() {
+            renderer.draw(env, &frame)?;
+        }
+        renderer.show(env, graphics)
     }
 
     /// Whether the game should be blurred behind the GUI.
@@ -320,28 +299,6 @@ impl Overlay {
         if self.is_open() {
             self.gui.scroll(x, y);
         }
-    }
-}
-
-impl Texture {
-    fn new(env: &mut Env, size: (u32, u32)) -> Result<Self> {
-        let label = env.new_string("LiquidBounce ClickGUI")?;
-        let texture =
-            DynamicTexture::new_string_int_int_bool(env, &label, int(size.0), int(size.1), false)?;
-        let (namespace, path) = (
-            env.new_string("liquidbounce")?,
-            env.new_string("click_gui")?,
-        );
-        let id = Identifier::from_namespace_and_path(env, &namespace, &path)?;
-        // Closes the one that had the name before.
-        Minecraft::get_instance(env)?
-            .get_texture_manager(env)?
-            .register(env, &id, &texture)?;
-        Ok(Self {
-            id: env.new_global_ref(&id)?,
-            texture: env.new_global_ref(&texture)?,
-            size,
-        })
     }
 }
 
@@ -410,11 +367,20 @@ fn define_screen<'local>(env: &mut Env<'local>) -> Result<JClass<'local>> {
         })
         .to_bytes(&Hierarchy::new())
         .map_err(|error| Error::msg(format!("cannot make the GUI's screen: {error}")))?;
+    define_class(
+        env,
+        jni_str!(jni = patchit::jni, "liquidbounce/ClickGuiScreen"),
+        &bytes,
+    )
+}
+
+/// Makes a class next to the game's.
+fn define_class<'local>(
+    env: &mut Env<'local>,
+    name: &JNIStr,
+    bytes: &[u8],
+) -> Result<JClass<'local>> {
     let minecraft = Minecraft::get_instance(env)?;
     let loader = env.get_object_class(&minecraft)?.get_class_loader(env)?;
-    Ok(env.define_class(
-        Some(jni_str!(jni = patchit::jni, "liquidbounce/ClickGuiScreen")),
-        &loader,
-        &bytes,
-    )?)
+    Ok(env.define_class(Some(name), &loader, bytes)?)
 }
