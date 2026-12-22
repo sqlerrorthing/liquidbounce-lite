@@ -177,3 +177,30 @@ impl module::events::EventListener for Watcher {
         });
     }
 }
+
+#[module(category = Player)]
+struct AutoTool {
+    #[config(skip)]
+    ticks: u32,
+}
+
+impl Module for AutoTool {}
+
+#[module::handlers]
+impl AutoTool {
+    #[on]
+    fn tick(&mut self, _: &mut Tick, cx: &mut Ctx<'_, Self>) {
+        self.ticks += 1;
+        assert!(cx.current_module().is_some());
+    }
+}
+
+#[test]
+fn handler_methods_run_while_enabled() {
+    let bus = EventBus::new();
+    let modules = ModuleManager::with_registered(bus.clone());
+    bus.emit(&mut Tick);
+    modules.get::<AutoTool>().unwrap().enable();
+    bus.emit(&mut Tick);
+    assert_eq!(modules.with::<AutoTool, _>(|t| t.ticks), Some(1));
+}

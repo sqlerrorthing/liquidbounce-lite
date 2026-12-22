@@ -2,7 +2,7 @@
 //!
 //! Every value type picks its own options type through [`Setting`]. In
 //! `#[derive(Config)]`, field attributes that are not reserved (`name`, `key`, `id`,
-//! `description`, `default`, `skip`, `listener`) set fields of that type:
+//! `description`, `default`, `skip`, `listener`, `on_changed`, `visible`) set fields of that type:
 //! `#[config(range = 0.0..=5.0)]` becomes `options.range = Some(0.0..=5.0)` and a bare
 //! flag like `#[config(multiline)]` becomes `options.multiline = true`.
 

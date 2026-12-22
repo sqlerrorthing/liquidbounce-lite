@@ -55,7 +55,11 @@ use std::sync::Arc;
 pub use configuration;
 use configuration::{Config, Error, Group, Node};
 pub use events;
+
 use events::{Ctx, Event, ListenerId};
+/// [`events::handlers`] with this crate's path to `events`: `#[on]` methods of a module
+/// become its hooks, subscribed by [`#[module]`](macro@module) without further setup.
+pub use macros::module_handlers as handlers;
 
 pub use input::{Input, InputAction, InputDevice};
 pub use manager::{ModuleHandle, ModuleList, ModuleManager, Registrar, SMART_MOUSE_HOLD};
