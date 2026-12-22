@@ -9,7 +9,7 @@ use configuration::{
     Error, Field, Group, Identifier, InPlace, Node, NodeValue, Value, binary, group,
 };
 use events::{
-    EventBus, EventListener, Handle, ListenerGuard, ListenerId, Registration, Subscriber,
+    EventBus, EventListener, Handle, ListenerId, ReadGuard, Registration, Subscriber, WriteGuard,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, Visitor};
@@ -196,7 +196,7 @@ impl<M: Module> DynModule for ModuleInner<M> {
 
     fn is_running(&self) -> bool {
         // Locked by its own handler on this thread: it is running right now.
-        self.reg.with(|cell, _| cell.running()).unwrap_or(true)
+        self.reg.read().is_none_or(|cell| cell.running())
     }
 
     fn set_enabled(&self, enabled: bool) {
@@ -232,12 +232,17 @@ impl<M: Module> DynModule for ModuleInner<M> {
     }
 
     fn tag(&self) -> Option<String> {
-        self.reg.with(|cell, _| cell.module.tag()).flatten()
+        self.reg.read()?.module.tag()
     }
 
-    fn settings(&self) -> Option<ListenerGuard<'_, dyn Group>> {
-        let guard = self.reg.lock()?;
-        Some(ListenerGuard::map(guard, |cell| {
+    fn settings(&self) -> Option<ReadGuard<'_, dyn Group>> {
+        let guard = self.reg.read()?;
+        Some(ReadGuard::map(guard, |cell| &cell.module as &dyn Group))
+    }
+
+    fn settings_mut(&self) -> Option<WriteGuard<'_, dyn Group>> {
+        let guard = self.reg.write()?;
+        Some(WriteGuard::map(guard, |cell| {
             &mut cell.module as &mut dyn Group
         }))
     }
@@ -251,8 +256,9 @@ impl<M: Module> DynModule for ModuleInner<M> {
             Node::new(BIND.name, None, bind.export(&BIND)),
             Node::new(HIDDEN.name, None, hidden.export(&HIDDEN)),
         ];
-        self.reg
-            .with(|cell, _| fields.extend(group::export(&cell.module)));
+        if let Some(cell) = self.reg.read() {
+            fields.extend(group::export(&cell.module));
+        }
         Node::new(
             M::INFO.name,
             M::INFO.description.map(Into::into),
@@ -277,16 +283,16 @@ impl<M: Module> DynModule for ModuleInner<M> {
             (state.bind, state.hidden)
         };
         let enabled = self.is_enabled();
-        self.reg
-            .with(|cell, _| {
-                f(&ModuleData {
-                    enabled,
-                    bind,
-                    hidden,
-                    settings: &cell.module,
-                })
-            })
-            .is_some()
+        let Some(cell) = self.reg.read() else {
+            return false;
+        };
+        f(&ModuleData {
+            enabled,
+            bind,
+            hidden,
+            settings: &cell.module,
+        });
+        true
     }
 
     fn deserialize_in_place(
@@ -323,14 +329,22 @@ impl<M: Module> ModuleHandle<M> {
         module.into_any().downcast().ok().map(Self)
     }
 
-    /// Locks the module until the guard is dropped. `None` when called from one of its
-    /// own handlers (use the `&mut self` you have there): `fly.lock()?.speed = 2.0`.
-    pub fn lock(&self) -> Option<ListenerGuard<'_, M>> {
-        let guard = self.0.reg.lock()?;
-        Some(ListenerGuard::map(guard, |cell| &mut cell.module))
+    /// Shared access to the module until the guard is dropped:
+    /// `fly.read()?.speed`. Readers on other threads do not block each other. `None`
+    /// when called from one of its own handlers (use the `self` you have there).
+    pub fn read(&self) -> Option<ReadGuard<'_, M>> {
+        let guard = self.0.reg.read()?;
+        Some(ReadGuard::map(guard, |cell| &cell.module))
     }
 
-    /// Locks the module for `f`. `None` like [`lock`](Self::lock).
+    /// Exclusive access to the module until the guard is dropped:
+    /// `fly.write()?.speed = 2.0`. `None` like [`read`](Self::read).
+    pub fn write(&self) -> Option<WriteGuard<'_, M>> {
+        let guard = self.0.reg.write()?;
+        Some(WriteGuard::map(guard, |cell| &mut cell.module))
+    }
+
+    /// Exclusive access for `f`. `None` like [`read`](Self::read).
     pub fn with<R>(&self, f: impl FnOnce(&mut M) -> R) -> Option<R> {
         self.0.reg.with(|cell, _| f(&mut cell.module))
     }

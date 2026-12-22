@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak};
 
-use parking_lot::Mutex;
+use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 
 use crate::{EventListener, ListenerId, reentry};
 
@@ -21,7 +21,7 @@ pub(crate) trait Access<T>: Send + Sync + 'static {
 }
 
 pub(crate) struct RootAccess<L> {
-    pub(crate) cell: Weak<Mutex<L>>,
+    pub(crate) cell: Weak<RwLock<L>>,
     pub(crate) id: ListenerId,
 }
 
@@ -33,10 +33,13 @@ impl<L: EventListener> Access<L> for RootAccess<L> {
         let Some(_entered) = reentry::enter(self.id) else {
             return Reach::Skipped;
         };
-        let mut listener = cell.lock();
+        // Checking `running` only needs shared access, so readers are not blocked by
+        // events for listeners that are off (most modules are disabled).
+        let listener = cell.upgradable_read();
         if !listener.running() {
             return Reach::Skipped;
         }
+        let mut listener = RwLockUpgradableReadGuard::upgrade(listener);
         f(&mut listener);
         Reach::Called
     }

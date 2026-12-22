@@ -56,7 +56,7 @@ pub use configuration;
 use configuration::{Config, Error, Group, Node};
 pub use events;
 
-use events::{Ctx, Event, ListenerGuard, ListenerId};
+use events::{Ctx, Event, ListenerId, ReadGuard, WriteGuard};
 /// [`events::handlers`] with this crate's path to `events`: `#[on]` methods of a module
 /// become its hooks, subscribed by [`#[module]`](macro@module) without further setup.
 pub use macros::module_handlers as handlers;
@@ -259,7 +259,7 @@ pub trait ModuleMeta {
 /// Hooks added through the `cx` of [`on_enabled`](Module::on_enabled) (or of any
 /// handler) are removed when the module is disabled. A module's handlers only run while
 /// it is enabled and [`should_run`](Module::should_run) returns `true`.
-pub trait Module: ModuleMeta + Config + Default + Send + 'static {
+pub trait Module: ModuleMeta + Config + Default + Send + Sync + 'static {
     /// Called once, right after the module was registered.
     fn on_registered(&mut self, cx: &mut Ctx<'_, Self>) {
         let _ = cx;
@@ -338,9 +338,14 @@ pub trait DynModule: Any + Send + Sync {
     /// `None` if the module has no tag, or is locked by one of its handlers right now.
     fn tag(&self) -> Option<String>;
 
-    /// The module's settings, for a GUI, locked until the guard is dropped. `None` if
-    /// the module is locked by one of its own handlers on this thread.
-    fn settings(&self) -> Option<ListenerGuard<'_, dyn Group>>;
+    /// Shared access to the module's settings, for a GUI or an API, until the guard is
+    /// dropped. `None` if this thread holds the module already (from one of its own
+    /// handlers, or another guard).
+    fn settings(&self) -> Option<ReadGuard<'_, dyn Group>>;
+
+    /// Exclusive access to the module's settings until the guard is dropped. `None`
+    /// like [`settings`](DynModule::settings).
+    fn settings_mut(&self) -> Option<WriteGuard<'_, dyn Group>>;
 
     /// The schema of the module: a `toggle` node with `bind`, `hidden` and the settings.
     fn export(&self) -> Node;

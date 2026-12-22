@@ -232,11 +232,42 @@ fn custom_categories_guards_and_thread_safety() {
     );
 
     {
-        let mut guard = runner.lock().unwrap();
+        let mut guard = runner.write().unwrap();
         guard.scripts += 1;
-        // The module is locked while the guard lives.
+        // This thread holds the module while the guard lives: no deadlock, just `None`.
         assert!(runner.settings().is_none());
     }
     let settings = runner.settings().unwrap();
     assert_eq!(settings.field("scripts").unwrap().get::<u32>(), Some(&4));
+}
+
+#[test]
+fn readers_do_not_block_each_other_or_events_of_disabled_modules() {
+    use std::sync::{Arc, Barrier};
+
+    let bus = EventBus::new();
+    let modules = ModuleManager::with_registered(bus.clone());
+    let aura = modules.get::<KillAura>().unwrap();
+    let held = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+
+    let reader = {
+        let aura = aura.clone();
+        let (held, release) = (held.clone(), release.clone());
+        std::thread::spawn(move || {
+            let guard = aura.read().unwrap();
+            held.wait();
+            release.wait();
+            guard.log.len()
+        })
+    };
+    held.wait();
+    // Another thread reads while the first guard lives.
+    assert_eq!(aura.read().unwrap().log.len(), 0);
+    assert_eq!(aura.tag(), None);
+    // The module is disabled: dispatch checks `running` with shared access and skips it
+    // without waiting for the reader.
+    bus.emit(&mut Tick);
+    release.wait();
+    assert_eq!(reader.join().unwrap(), 0);
 }

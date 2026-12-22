@@ -2,8 +2,11 @@
 //!
 //! * An [`Event`] is any `'static` type; derive it with `#[derive(Event)]`. Mark a
 //!   `bool` field with `#[event(cancel)]` to make the event [`Cancellable`].
-//! * An [`EventListener`] is registered on an [`EventBus`]. The bus owns it behind a
-//!   mutex and hands out a [`Registration`]. While registering, the listener declares
+//! * An [`EventListener`] is registered on an [`EventBus`]. The bus owns it behind an
+//!   [`RwLock`] and hands out a [`Registration`]: [`read`](Registration::read) for
+//!   shared access (GUIs, APIs, other threads), [`write`](Registration::write) for
+//!   exclusive access; handlers run with exclusive access, and checking whether a
+//!   listener is running only needs shared access. While registering, the listener declares
 //!   its handlers in [`EventListener::subscribe`] through a [`Subscriber`].
 //! * A handler is either a [`Handler<E>`] impl on the listener (with an overridable
 //!   [`Handler::priority`]) or a closure (`on`, [`Once`], [`Until`], [`Repeated`]).
@@ -75,7 +78,7 @@ pub use bus::{EventBus, HookId, ListenerId};
 pub use computed::ComputedOn;
 pub use context::{Ctx, Handle, Registration, Subscriber};
 pub use event::{Cancellable, Event};
-pub use guard::ListenerGuard;
+pub use guard::{ReadGuard, WriteGuard};
 pub use handler::{EventHandler, FnHandler, Handler, Once, Repeated, Until};
 pub use listener::{EventListener, Handlers};
 
@@ -131,5 +134,5 @@ pub use macros::Event;
 /// ```
 pub use macros::handlers;
 
-/// The mutex type listeners are stored behind.
-pub use parking_lot::Mutex;
+/// The lock listeners are stored behind (see [`EventBus::register_shared`]).
+pub use parking_lot::RwLock;
