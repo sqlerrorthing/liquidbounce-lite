@@ -16,6 +16,8 @@ struct ModuleOpts {
     hidden: bool,
     bind: Option<Expr>,
     not_activatable: bool,
+    disable_on_quit: bool,
+    tag: Option<String>,
     listen: Vec<Type>,
 }
 
@@ -51,6 +53,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             opts.hidden = flag(&meta)?;
         } else if meta.path.is_ident("not_activatable") {
             opts.not_activatable = flag(&meta)?;
+        } else if meta.path.is_ident("disable_on_quit") {
+            opts.disable_on_quit = flag(&meta)?;
+        } else if meta.path.is_ident("tag") {
+            opts.tag = Some(meta.value()?.parse::<LitStr>()?.value());
         } else if meta.path.is_ident("bind") {
             opts.bind = Some(meta.value()?.parse()?);
         } else if meta.path.is_ident("listen") {
@@ -61,7 +67,8 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         } else {
             return Err(meta.error(
                 "expected one of `name`, `category`, `description`, `aliases(..)`, `enabled`, \
-                 `hidden`, `bind`, `not_activatable`, `listen(..)`, `crate`",
+                 `hidden`, `bind`, `not_activatable`, `disable_on_quit`, `tag`, `listen(..)`, \
+                 `crate`",
             ));
         }
         Ok(())
@@ -93,6 +100,16 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let enabled = opts.enabled;
     let hidden = opts.hidden;
     let not_activatable = opts.not_activatable;
+    let disable_on_quit = opts.disable_on_quit;
+    let tag = opts.tag.as_ref().map(|path| {
+        quote! {
+            fn default_tag(&self) -> ::core::option::Option<::std::string::String> {
+                #m::__private::configuration::Value::to_tag(
+                    #m::__private::configuration::find(self, #path)?.value(),
+                )
+            }
+        }
+    });
     let bind = match &opts.bind {
         Some(expr) => quote!(#expr),
         None => quote!(#m::Bind::NONE),
@@ -119,7 +136,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                 hidden: #hidden,
                 bind: #bind,
                 not_activatable: #not_activatable,
+                disable_on_quit: #disable_on_quit,
             };
+
+            #tag
         }
 
         // inventory checks `target_os` values the caller's rustc may not know.

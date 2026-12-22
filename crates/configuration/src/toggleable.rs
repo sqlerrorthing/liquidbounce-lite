@@ -63,6 +63,21 @@ impl<T: Value> Group for Toggleable<T> {
         }
         fields
     }
+
+    fn changed(&mut self, field: &'static Field) {
+        if !std::ptr::eq(field, &ENABLED)
+            && let Some(inner) = self.inner.as_group_mut()
+        {
+            inner.changed(field);
+        }
+    }
+
+    fn is_visible(&self, field: &'static Field) -> bool {
+        match self.inner.as_group() {
+            Some(inner) if !std::ptr::eq(field, &ENABLED) => inner.is_visible(field),
+            _ => true,
+        }
+    }
 }
 
 impl<T> Setting for Toggleable<T> {

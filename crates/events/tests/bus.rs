@@ -260,3 +260,108 @@ fn panicking_handler_does_not_stop_others() {
     bus.emit(&mut Tick);
     assert_eq!(counter.with(|c, _| c.count), Some(1));
 }
+
+#[derive(Default)]
+struct Timer {
+    log: Vec<String>,
+    running: bool,
+}
+
+impl EventListener for Timer {
+    fn running(&self) -> bool {
+        self.running
+    }
+}
+
+#[test]
+fn after_and_every_count_events() {
+    let bus = EventBus::new();
+    let timer = bus.register(Timer {
+        running: true,
+        ..Timer::default()
+    });
+    timer.with(|_, cx| {
+        cx.after::<Tick>(3, |this, _| this.log.push("after".into()));
+        cx.every::<Tick>(2, |this, _| this.log.push("every".into()));
+    });
+    for _ in 0..4 {
+        bus.emit(&mut Tick);
+    }
+    assert_eq!(
+        timer.with(|t, _| t.log.clone()).unwrap(),
+        ["every", "after", "every"]
+    );
+}
+
+#[test]
+fn sequences_wait_for_events() {
+    let bus = EventBus::new();
+    let timer = bus.register(Timer {
+        running: true,
+        ..Timer::default()
+    });
+    timer.with(|_, cx| {
+        cx.sequence(|seq| async move {
+            seq.with(|this, _| this.log.push("start".into()));
+            seq.wait::<Tick>(2).await;
+            seq.with(|this, _| this.log.push("waited".into()));
+            let id = seq.event::<Packet, _>(|p| (p.id > 1).then_some(p.id)).await;
+            seq.with(|this, _| this.log.push(format!("packet {id}")));
+            seq.until::<Tick>(|this| this.log.len() > 4).await;
+            seq.with(|this, _| this.log.push("done".into()));
+        });
+        // Not started before the current handler returns.
+    });
+    assert_eq!(timer.with(|t, _| t.log.clone()).unwrap(), ["start"]);
+    bus.emit(&mut Tick);
+    bus.emit(&mut Packet {
+        id: 5,
+        ..Default::default()
+    });
+    bus.emit(&mut Tick);
+    assert_eq!(timer.with(|t, _| t.log.len()).unwrap(), 2);
+    bus.emit(&mut Packet::default());
+    bus.emit(&mut Packet {
+        id: 7,
+        ..Default::default()
+    });
+    assert_eq!(
+        timer.with(|t, _| t.log.clone()).unwrap(),
+        ["start", "waited", "packet 7"]
+    );
+    // Paused while the listener is not running.
+    timer.with(|t, _| t.running = false);
+    bus.emit(&mut Tick);
+    timer.with(|t, _| {
+        t.running = true;
+        t.log.push("x".into());
+        t.log.push("y".into());
+    });
+    bus.emit(&mut Tick);
+    assert_eq!(
+        timer.with(|t, _| t.log.last().cloned()).unwrap().unwrap(),
+        "done"
+    );
+}
+
+#[test]
+fn removing_transient_hooks_stops_sequences() {
+    let bus = EventBus::new();
+    let timer = bus.register(Timer {
+        running: true,
+        ..Timer::default()
+    });
+    timer.with(|_, cx| {
+        cx.sequence(|seq| async move {
+            loop {
+                seq.next::<Tick>().await;
+                seq.with(|this, _| this.log.push("tick".into()));
+            }
+        });
+    });
+    bus.emit(&mut Tick);
+    bus.remove_transient(timer.id());
+    bus.emit(&mut Tick);
+    assert_eq!(timer.with(|t, _| t.log.len()).unwrap(), 1);
+    assert!(!bus.has_hooks::<Tick>());
+}

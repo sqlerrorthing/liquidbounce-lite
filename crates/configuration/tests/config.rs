@@ -506,3 +506,81 @@ fn custom_value_type() {
         (Color(0x12345678), Color(0xff345678))
     );
 }
+
+#[derive(Config)]
+struct Range {
+    #[config(range = 0..=100, on_changed = Self::fix_max)]
+    min: u32,
+    #[config(range = 0..=100, default = 50, on_changed = Self::fix_min)]
+    max: u32,
+}
+
+impl Range {
+    fn fix_max(&mut self) {
+        self.max = self.max.max(self.min);
+    }
+
+    fn fix_min(&mut self) {
+        self.min = self.min.min(self.max);
+    }
+}
+
+#[derive(Config, Debug, PartialEq, Eq)]
+enum Target {
+    Players,
+    Mobs,
+}
+
+#[derive(Config)]
+#[config(on_changed = Self::any_changed)]
+struct Aura {
+    target: Target,
+    #[config(visible = Self::is_mobs)]
+    passive: bool,
+    delay: Range,
+    #[config(skip)]
+    changes: Vec<&'static str>,
+}
+
+impl Aura {
+    fn is_mobs(&self) -> bool {
+        self.target == Target::Mobs
+    }
+
+    fn any_changed(&mut self, field: &'static Field) {
+        self.changes.push(field.name);
+    }
+}
+
+#[test]
+fn change_hooks_and_visibility() {
+    let mut aura = Aura::default();
+    aura.set("delay.min", 80u32).unwrap();
+    assert_eq!((aura.delay.min, aura.delay.max), (80, 80));
+    assert_eq!(aura.changes, ["delay"]);
+    assert_eq!(aura.set("delay.min", 1.0f32), Err(1.0));
+    assert_eq!(aura.get::<u32>("delay.max"), Some(&80));
+
+    // Deserialization runs the hooks too.
+    aura.update(serde_json::json!({ "delay": { "max": 10 }, "target": "Mobs" }))
+        .unwrap();
+    assert_eq!((aura.delay.min, aura.delay.max), (10, 10));
+    assert_eq!(aura.changes, ["delay", "delay", "target"]);
+
+    let bytes = aura.to_bytes().unwrap();
+    let mut loaded = Aura::default();
+    loaded.load_bytes(&bytes).unwrap();
+    assert_eq!(loaded.delay.min, 10);
+
+    let schema = aura.export_schema("Aura");
+    assert!(schema.find("passive").unwrap().visible);
+    aura.set("target", Target::Players).unwrap();
+    let schema = aura.export_schema("Aura");
+    assert!(!schema.find("passive").unwrap().visible);
+    let json = serde_json::to_value(schema.find("passive").unwrap()).unwrap();
+    assert_eq!(json["visible"], false);
+
+    // Tags for an array list.
+    assert_eq!(aura.target.to_tag().as_deref(), Some("Players"));
+    assert_eq!(aura.delay.max.to_tag().as_deref(), Some("10"));
+}
