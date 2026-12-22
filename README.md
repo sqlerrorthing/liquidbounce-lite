@@ -22,3 +22,5 @@ cargo build --release -p minecraft
 # add to the JVM arguments of the launcher profile (`.so`, `.dll` or `.dylib`):
 -agentpath:/path/to/target/release/libminecraft.so=enable=Sprint
 ```
+
+`config=/path/to/config.json` instead of `enable=...` also changes settings, for example `{"Sprint": {"enabled": true, "settings": {"mode": "Omnidirectional", "ignore": ["Hunger"]}}}`.

@@ -10,7 +10,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 client.workspace = true
+module.workspace = true
 patchit.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 patchit-bindgen.workspace = true

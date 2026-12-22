@@ -218,8 +218,10 @@ name = "minecraft"
 version = "0.1.0"
 dependencies = [
  "client",
+ "module",
  "patchit",
  "patchit-bindgen",
+ "serde_json",
  "sha1_smol",
 ]
 
