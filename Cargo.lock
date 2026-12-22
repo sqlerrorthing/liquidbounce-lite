@@ -273,8 +273,9 @@ dependencies = [
 
 [[package]]
 name = "patchit"
-version = "0.1.0"
-source = "git+https://github.com/sqlerrorthing/patchit?rev=6a104066176ee0d12a9858911858e108b856a409#6a104066176ee0d12a9858911858e108b856a409"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43b449d56c983c9e6c760f8db1d15269afb7a7e49b4c62fc97438d9bdc1e0488"
 dependencies = [
  "inventory",
  "jni",
@@ -286,8 +287,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-bindgen"
-version = "0.1.0"
-source = "git+https://github.com/sqlerrorthing/patchit?rev=6a104066176ee0d12a9858911858e108b856a409#6a104066176ee0d12a9858911858e108b856a409"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eabe50bd056b18fb3997e2b2c172f7f32445490f76e9efb38be54b4ce8f9fea3"
 dependencies = [
  "patchit-classfile",
  "patchit-mappings",
@@ -297,8 +299,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-classfile"
-version = "0.1.0"
-source = "git+https://github.com/sqlerrorthing/patchit?rev=6a104066176ee0d12a9858911858e108b856a409#6a104066176ee0d12a9858911858e108b856a409"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ef9f10a430ebdfff30ee58565967728271f7b824e32798f2bd48db31a3aaaea"
 dependencies = [
  "bitflags",
  "thiserror",
@@ -306,8 +309,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-inject"
-version = "0.1.0"
-source = "git+https://github.com/sqlerrorthing/patchit?rev=6a104066176ee0d12a9858911858e108b856a409#6a104066176ee0d12a9858911858e108b856a409"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9a090f5a786dfa33ad9ed7540484e1baa2d50fee5feca8c35498f564bf10711"
 dependencies = [
  "patchit-classfile",
  "thiserror",
@@ -315,8 +319,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-macros"
-version = "0.1.0"
-source = "git+https://github.com/sqlerrorthing/patchit?rev=6a104066176ee0d12a9858911858e108b856a409#6a104066176ee0d12a9858911858e108b856a409"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1cc84a6ad53630026c40f3e66c977f69c9807ad590d01a1f3835f274be743b8a"
 dependencies = [
  "patchit-mappings",
  "proc-macro2",
@@ -326,8 +331,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-mappings"
-version = "0.1.0"
-source = "git+https://github.com/sqlerrorthing/patchit?rev=6a104066176ee0d12a9858911858e108b856a409#6a104066176ee0d12a9858911858e108b856a409"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e0fec24c8c0650a97230f007200c9c7b5d427e634e7f13060949edf47f2118b"
 dependencies = [
  "thiserror",
 ]
