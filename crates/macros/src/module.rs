@@ -1,7 +1,7 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::punctuated::Punctuated;
-use syn::{Expr, Ident, ItemStruct, LitBool, LitStr, Path, Token, Type, parenthesized};
+use syn::{Expr, ItemStruct, LitBool, LitStr, Path, Token, Type, parenthesized};
 
 use crate::attrs::doc_string;
 
@@ -9,7 +9,7 @@ use crate::attrs::doc_string;
 struct ModuleOpts {
     krate: Option<Path>,
     name: Option<String>,
-    category: Option<Ident>,
+    category: Option<Expr>,
     description: Option<String>,
     aliases: Vec<String>,
     enabled: bool,
@@ -90,6 +90,15 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     };
 
     let m = opts.krate.unwrap_or_else(|| syn::parse_quote!(::module));
+    // `Movement` and `Custom("Scripts")` are short for `Category::...`.
+    let is_short = |path: &syn::ExprPath| path.qself.is_none() && path.path.get_ident().is_some();
+    let category = match &category {
+        Expr::Path(path) if is_short(path) => quote!(#m::Category::#category),
+        Expr::Call(call) if matches!(&*call.func, Expr::Path(path) if is_short(path)) => {
+            quote!(#m::Category::#category)
+        }
+        other => quote!(#other),
+    };
     let ident = &item.ident;
     let name = opts.name.unwrap_or_else(|| ident.to_string());
     let description = match opts.description.or_else(|| doc_string(&item.attrs)) {
@@ -129,7 +138,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         impl #m::ModuleMeta for #ident {
             const INFO: #m::ModuleInfo = #m::ModuleInfo {
                 name: #name,
-                category: #m::Category::#category,
+                category: #category,
                 description: #description,
                 aliases: &[#(#aliases),*],
                 enabled: #enabled,

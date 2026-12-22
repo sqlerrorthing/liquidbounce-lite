@@ -1,7 +1,7 @@
 use configuration::events::{Ctx, Event, EventBus, Handler, Subscriber};
 use configuration::{
-    Choice, Config, Field, Group, Kind, NodeValue, NumberOptions, Setting, TextOptions, Toggleable,
-    Value,
+    Choice, Config, Field, Group, Kind, NodeValue, NumberOptions, SetError, SetErrorReason,
+    Setting, TextOptions, Toggleable, Value,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -125,7 +125,14 @@ fn gui_iteration_downcast_and_set() {
             Kind::Int => {
                 assert_eq!(field.get::<i32>(), Some(&4));
                 assert!(field.get::<u32>().is_none());
-                assert_eq!(field.set(7u32), Err(7u32), "wrong type is rejected");
+                assert_eq!(
+                    field.set(7u32).unwrap_err(),
+                    SetError {
+                        value: 7u32,
+                        reason: SetErrorReason::WrongType
+                    },
+                    "wrong type is rejected"
+                );
                 field.set(100i32).unwrap();
             }
             Kind::Choice => {
@@ -558,7 +565,14 @@ fn change_hooks_and_visibility() {
     aura.set("delay.min", 80u32).unwrap();
     assert_eq!((aura.delay.min, aura.delay.max), (80, 80));
     assert_eq!(aura.changes, ["delay"]);
-    assert_eq!(aura.set("delay.min", 1.0f32), Err(1.0));
+    assert_eq!(
+        aura.set("delay.min", 1.0f32).unwrap_err().reason,
+        SetErrorReason::WrongType
+    );
+    assert_eq!(
+        aura.set("delay.nope", 1u32).unwrap_err().reason,
+        SetErrorReason::NotFound
+    );
     assert_eq!(aura.get::<u32>("delay.max"), Some(&80));
 
     // Deserialization runs the hooks too.

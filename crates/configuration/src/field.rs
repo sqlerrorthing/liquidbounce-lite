@@ -3,7 +3,7 @@ use std::fmt;
 
 use serde::Deserializer;
 
-use crate::{Choice, Error, Group, Kind, Node, Value};
+use crate::{Choice, Error, Group, Kind, Node, SetError, SetErrorReason, Value};
 
 /// Static metadata of a value in a group. `#[derive(Config)]` generates one per field.
 #[derive(Debug, Clone, Copy)]
@@ -188,15 +188,15 @@ impl<'a> FieldMut<'a> {
     }
 
     /// Replaces the value, then applies its options (clamps to the range, ...).
-    /// Gives `value` back if `T` is not the type of this field.
-    pub fn set<T: Value>(&mut self, value: T) -> Result<(), T> {
+    /// Fails (giving `value` back) if `T` is not the type of this field.
+    pub fn set<T: Value>(&mut self, value: T) -> Result<(), SetError<T>> {
         match self.value.downcast_mut::<T>() {
             Some(slot) => {
                 *slot = value;
                 slot.normalize(self.field);
                 Ok(())
             }
-            None => Err(value),
+            None => Err(SetError::new(value, SetErrorReason::WrongType)),
         }
     }
 

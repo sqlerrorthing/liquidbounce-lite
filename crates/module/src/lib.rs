@@ -56,7 +56,7 @@ pub use configuration;
 use configuration::{Config, Error, Group, Node};
 pub use events;
 
-use events::{Ctx, Event, ListenerId};
+use events::{Ctx, Event, ListenerGuard, ListenerId};
 /// [`events::handlers`] with this crate's path to `events`: `#[on]` methods of a module
 /// become its hooks, subscribed by [`#[module]`](macro@module) without further setup.
 pub use macros::module_handlers as handlers;
@@ -94,7 +94,8 @@ pub mod __private {
     pub use macros::Config;
 }
 
-/// Module categories, as in LiquidBounce's click GUI.
+/// Module categories, as in LiquidBounce's click GUI. [`Custom`](Category::Custom)
+/// adds your own (`#[module(category = Custom("Scripts"))]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Category {
     Combat,
@@ -106,9 +107,11 @@ pub enum Category {
     Exploit,
     Fun,
     Client,
+    Custom(&'static str),
 }
 
 impl Category {
+    /// The built-in categories.
     pub const ALL: [Category; 9] = [
         Self::Combat,
         Self::Player,
@@ -132,7 +135,14 @@ impl Category {
             Self::Exploit => "Exploit",
             Self::Fun => "Fun",
             Self::Client => "Client",
+            Self::Custom(name) => name,
         }
+    }
+}
+
+impl std::fmt::Display for Category {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
     }
 }
 
@@ -328,9 +338,9 @@ pub trait DynModule: Any + Send + Sync {
     /// `None` if the module has no tag, or is locked by one of its handlers right now.
     fn tag(&self) -> Option<String>;
 
-    /// Runs `f` with the module's settings, for a GUI. Returns `false` if the module is
-    /// locked by one of its handlers right now.
-    fn with_settings(&self, f: &mut dyn FnMut(&mut dyn Group)) -> bool;
+    /// The module's settings, for a GUI, locked until the guard is dropped. `None` if
+    /// the module is locked by one of its own handlers on this thread.
+    fn settings(&self) -> Option<ListenerGuard<'_, dyn Group>>;
 
     /// The schema of the module: a `toggle` node with `bind`, `hidden` and the settings.
     fn export(&self) -> Node;

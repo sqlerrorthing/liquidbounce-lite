@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use configuration::{
     Error, Field, Group, Identifier, InPlace, Node, NodeValue, Value, binary, group,
 };
-use events::{EventBus, EventListener, Handle, ListenerId, Registration, Subscriber};
+use events::{
+    EventBus, EventListener, Handle, ListenerGuard, ListenerId, Registration, Subscriber,
+};
 use parking_lot::{Mutex, RwLock};
 use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::ser::{Error as _, SerializeMap};
@@ -233,8 +235,11 @@ impl<M: Module> DynModule for ModuleInner<M> {
         self.reg.with(|cell, _| cell.module.tag()).flatten()
     }
 
-    fn with_settings(&self, f: &mut dyn FnMut(&mut dyn Group)) -> bool {
-        self.reg.with(|cell, _| f(&mut cell.module)).is_some()
+    fn settings(&self) -> Option<ListenerGuard<'_, dyn Group>> {
+        let guard = self.reg.lock()?;
+        Some(ListenerGuard::map(guard, |cell| {
+            &mut cell.module as &mut dyn Group
+        }))
     }
 
     fn export(&self) -> Node {
@@ -318,8 +323,14 @@ impl<M: Module> ModuleHandle<M> {
         module.into_any().downcast().ok().map(Self)
     }
 
-    /// Locks the module. `None` when called from one of its own handlers (use the
-    /// `&mut self` you have there).
+    /// Locks the module until the guard is dropped. `None` when called from one of its
+    /// own handlers (use the `&mut self` you have there): `fly.lock()?.speed = 2.0`.
+    pub fn lock(&self) -> Option<ListenerGuard<'_, M>> {
+        let guard = self.0.reg.lock()?;
+        Some(ListenerGuard::map(guard, |cell| &mut cell.module))
+    }
+
+    /// Locks the module for `f`. `None` like [`lock`](Self::lock).
     pub fn with<R>(&self, f: impl FnOnce(&mut M) -> R) -> Option<R> {
         self.0.reg.with(|cell, _| f(&mut cell.module))
     }
