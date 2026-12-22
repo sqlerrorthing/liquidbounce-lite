@@ -92,15 +92,15 @@ fn omnidirectional_mode_turns_the_jump_boost() {
     let sprint = client.modules().get::<Sprint>().unwrap();
     sprint.enable();
     assert_eq!(jump_yaw(&client, LEFT), 10.0);
-    assert!(!client.sprint(Sprint::is_omnidirectional));
+    assert!(!client.modules().is_running_and(Sprint::is_omnidirectional));
 
     sprint.write().unwrap().mode = SprintMode::Omnidirectional;
     assert_eq!(jump_yaw(&client, LEFT), -80.0);
-    assert!(client.sprint(Sprint::is_omnidirectional));
+    assert!(client.modules().is_running_and(Sprint::is_omnidirectional));
 
     sprint.disable();
     assert_eq!(jump_yaw(&client, LEFT), 10.0);
-    assert!(!client.sprint(Sprint::is_omnidirectional));
+    assert!(!client.modules().is_running_and(Sprint::is_omnidirectional));
 }
 
 #[test]
@@ -108,10 +108,23 @@ fn ignored_conditions() {
     let client = Client::new();
     let sprint = client.modules().get::<Sprint>().unwrap();
     sprint.write().unwrap().ignore.insert(Ignore::Hunger);
-    assert!(!client.sprint(|s| s.ignores(Ignore::Hunger)), "disabled");
+    assert!(
+        !client
+            .modules()
+            .is_running_and(|s: &Sprint| s.ignores(Ignore::Hunger)),
+        "disabled"
+    );
     sprint.enable();
-    assert!(client.sprint(|s| s.ignores(Ignore::Hunger)));
-    assert!(!client.sprint(|s| s.ignores(Ignore::Blindness)));
+    assert!(
+        client
+            .modules()
+            .is_running_and(|s: &Sprint| s.ignores(Ignore::Hunger))
+    );
+    assert!(
+        !client
+            .modules()
+            .is_running_and(|s: &Sprint| s.ignores(Ignore::Blindness))
+    );
 }
 
 #[test]

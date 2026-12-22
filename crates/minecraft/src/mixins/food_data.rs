@@ -1,5 +1,5 @@
 use client::Client;
-use client::modules::Ignore;
+use client::modules::{Ignore, Sprint};
 use patchit::prelude::*;
 
 use crate::net::minecraft::world::food::FoodData;
@@ -11,6 +11,9 @@ pub struct FoodDataMixin;
 impl FoodDataMixin {
     #[modify_return_value(method = "hasEnoughFood")]
     fn ignore_hunger(original: bool) -> bool {
-        original || Client::get().sprint(|sprint| sprint.ignores(Ignore::Hunger))
+        original
+            || Client::get()
+                .modules()
+                .is_running_and(|sprint: &Sprint| sprint.ignores(Ignore::Hunger))
     }
 }

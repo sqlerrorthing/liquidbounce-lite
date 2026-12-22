@@ -13,7 +13,10 @@ impl ClientInputMixin {
     /// Starting and keeping up a sprint both need a forward impulse.
     #[modify_return_value(method = "hasForwardImpulse")]
     fn omnidirectional_sprint(&self, env: &mut Env, original: bool) -> Result<bool> {
-        if !Client::get().sprint(Sprint::is_omnidirectional) {
+        if !Client::get()
+            .modules()
+            .is_running_and(Sprint::is_omnidirectional)
+        {
             return Ok(original);
         }
         let movement = self.get_move_vector(env)?;

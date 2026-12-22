@@ -663,6 +663,17 @@ impl ModuleManager {
         self.get::<M>()?.with(f)
     }
 
+    /// Whether the module of type `M` is [running](DynModule::is_running) and matches
+    /// `f`; for code outside of the module that depends on its state, like LiquidBounce's
+    /// `ModuleSprint.running && ...`. `false` if it is locked by one of its own handlers.
+    ///
+    /// The type of `f`'s argument picks the module:
+    /// `modules.is_running_and(|fly: &Fly| fly.speed > 1.0)`.
+    pub fn is_running_and<M: Module>(&self, f: impl FnOnce(&M) -> bool) -> bool {
+        self.get::<M>()
+            .is_some_and(|module| module.is_running() && module.read().is_some_and(|m| f(&m)))
+    }
+
     /// Finds a module by name or alias, ignoring ASCII case.
     pub fn find(&self, name: &str) -> Option<Arc<dyn DynModule>> {
         find_in(&self.modules(), name).cloned()

@@ -174,6 +174,21 @@ fn lifecycle_handlers_and_modes() {
 }
 
 #[test]
+fn running_modules_can_be_asked() {
+    let manager = ModuleManager::with_registered(EventBus::new());
+    let is_slow = |fly: &Fly| fly.speed <= 1.0;
+    assert!(!manager.is_running_and(is_slow), "disabled");
+    let fly = manager.get::<Fly>().unwrap();
+    fly.enable();
+    assert!(manager.is_running_and(is_slow));
+    fly.write().unwrap().speed = 2.0;
+    assert!(!manager.is_running_and(is_slow));
+
+    let empty = ModuleManager::new(EventBus::new());
+    assert!(!empty.is_running_and(is_slow), "not registered");
+}
+
+#[test]
 fn gui_settings_and_persistence() {
     let manager = ModuleManager::with_registered(EventBus::new());
     let fly = manager.get::<Fly>().unwrap();

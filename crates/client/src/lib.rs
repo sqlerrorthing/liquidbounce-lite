@@ -11,16 +11,14 @@ mod movement;
 use std::sync::OnceLock;
 
 use events::EventBus;
-use module::{ModuleHandle, ModuleManager};
+use module::ModuleManager;
 
-use modules::Sprint;
 pub use movement::{DirectionalInput, PlayerState};
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
 pub struct Client {
     modules: ModuleManager,
-    sprint: ModuleHandle<Sprint>,
 }
 
 impl Client {
@@ -32,10 +30,9 @@ impl Client {
 
     /// A client of its own, with every module of this crate.
     pub fn new() -> Self {
-        let modules = ModuleManager::with_registered(EventBus::new());
-        // Registering an existing module returns its handle.
-        let sprint = modules.register(Sprint::default());
-        Self { modules, sprint }
+        Self {
+            modules: ModuleManager::with_registered(EventBus::new()),
+        }
     }
 
     pub fn bus(&self) -> &EventBus {
@@ -44,11 +41,6 @@ impl Client {
 
     pub fn modules(&self) -> &ModuleManager {
         &self.modules
-    }
-
-    /// The Sprint module's answer to `question` while it is running, `false` otherwise.
-    pub fn sprint(&self, question: impl FnOnce(&Sprint) -> bool) -> bool {
-        self.sprint.is_running() && self.sprint.read().is_some_and(|sprint| question(&sprint))
     }
 }
 

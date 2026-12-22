@@ -1,5 +1,5 @@
 use client::Client;
-use client::modules::Ignore;
+use client::modules::{Ignore, Sprint};
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -15,7 +15,9 @@ impl PlayerMixin {
     #[modify_return_value(method = "isMobilityRestricted")]
     fn ignore_blindness(&self, env: &mut Env, original: bool) -> Result<bool> {
         Ok(original
-            && !(Client::get().sprint(|sprint| sprint.ignores(Ignore::Blindness))
+            && !(Client::get()
+                .modules()
+                .is_running_and(|sprint: &Sprint| sprint.ignores(Ignore::Blindness))
                 && is_local_player(env, self)?))
     }
 }

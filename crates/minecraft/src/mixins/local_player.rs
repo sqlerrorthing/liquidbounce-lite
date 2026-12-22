@@ -1,6 +1,6 @@
 use client::Client;
 use client::event::{SprintEvent, SprintSource};
-use client::modules::Ignore;
+use client::modules::{Ignore, Sprint};
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -33,7 +33,10 @@ impl LocalPlayerMixin {
         at = field("Lnet/minecraft/client/player/LocalPlayer;horizontalCollision:Z", get)
     )]
     fn ignore_collision(original: bool) -> bool {
-        original && !Client::get().sprint(|sprint| sprint.ignores(Ignore::Collision))
+        original
+            && !Client::get()
+                .modules()
+                .is_running_and(|sprint: &Sprint| sprint.ignores(Ignore::Collision))
     }
 
     /// Stops a sprint that a handler of the event does not want.
