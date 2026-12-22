@@ -2,7 +2,7 @@
 //!
 //! The game knows it as a screen of its own class, which frees the mouse and stops the
 //! player from walking. The class is made here, and its methods do nothing: what it draws
-//! comes from a [mixin](crate::mixins::ClickGuiScreenMixin), like everything else.
+//! comes from a [mixin](crate::mixins::client::gui::ClickGuiScreenMixin), like everything else.
 //!
 //! All of this runs on the game's thread.
 
@@ -11,7 +11,7 @@ mod renderer;
 use std::cell::{Cell, OnceCell, RefCell};
 
 use client::Client;
-use client::modules::ClickGui;
+use client::modules::render::ClickGui;
 use gui::{CursorStyle, Gui, Look};
 use module::{Input, InputAction, InputDevice, ModuleHandle, keys};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy, Insn, Opcode};

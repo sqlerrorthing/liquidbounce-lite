@@ -1,6 +1,6 @@
 use client::Client;
 use client::event::{SprintEvent, SprintSource};
-use client::modules::{Ignore, Sprint};
+use client::modules::movement::{Ignore, Sprint};
 use patchit::Result;
 use patchit::prelude::*;
 

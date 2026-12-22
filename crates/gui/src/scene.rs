@@ -18,10 +18,10 @@ pub(crate) use atlas::Atlas;
 pub use atlas::Upload;
 
 /// Makes two triangles of each [`Instance`]: six vertices without attributes of their own.
-pub const VERTEX_SHADER: &str = include_str!("gui.vsh");
+pub const VERTEX_SHADER: &str = include_str!("scene/gui.vsh");
 /// Expects the texture with the sprites as `Sprites`, and writes colors that are multiplied
 /// by their alpha.
-pub const FRAGMENT_SHADER: &str = include_str!("gui.fsh");
+pub const FRAGMENT_SHADER: &str = include_str!("scene/gui.fsh");
 
 /// A rectangle of whole pixels; the ends are exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
