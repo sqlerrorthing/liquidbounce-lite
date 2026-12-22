@@ -9,6 +9,7 @@ The configuration, event and module APIs of [LiquidBounce](https://github.com/CC
 | [`module`](crates/module) | `ClientModule`, `ModuleManager` | `#[module(...)]` registers a module; `impl Module` overrides `on_enabled`/`on_disabled`/... The manager is a cloneable handle that handlers reach through `cx.modules()`; it handles Toggle/Hold/Smart key and mouse binds, `disable_on_quit`, array-list tags, persistence and the schema API. |
 | [`client`](crates/client) | `event.events`, `features.module.modules` | The game's events and the client's modules, without the JVM: modules are tested by posting events. So far: Sprint. |
 | [`minecraft`](crates/minecraft) | `injection.mixins` | Minecraft 26.3 bindings generated from its jar with [patchit](https://github.com/sqlerrorthing/patchit), the mixins that emit the events, and the JVMTI agent. |
+| [`inject`](crates/inject) | | `liquidbounce.dll` for Windows: starts the client in the running game it is loaded into. |
 | [`macros`](crates/macros) | | The proc macros behind the three crates. |
 
 Start with the crate docs: `cargo doc --open`.
@@ -17,10 +18,20 @@ Start with the crate docs: `cargo doc --open`.
 
 The first build downloads the official Minecraft 26.3 client jar (41 MB, needs `curl`) to generate the bindings; set `MINECRAFT_JAR` to use your own copy. Minecraft is not obfuscated since 26.1, so no mappings are needed.
 
+### Into a running game (Windows)
+
+```text
+cargo build --release -p inject
+```
+
+Load `target/release/liquidbounce.dll` into the game's process (`javaw.exe`) with any `LoadLibrary` injector. It takes no parameters: it finds the JVM, registers the modules and patches the game's classes, loaded or not. Sprint is enabled by default. The result is printed to stderr with a `[liquidbounce]` prefix, which the launcher shows in the game's log.
+
+### When the game starts
+
 ```text
 cargo build --release -p minecraft
 # add to the JVM arguments of the launcher profile (`.so`, `.dll` or `.dylib`):
--agentpath:/path/to/target/release/libminecraft.so=enable=Sprint
+-agentpath:/path/to/target/release/libminecraft.so
 ```
 
-`config=/path/to/config.json` instead of `enable=...` also changes settings, for example `{"Sprint": {"enabled": true, "settings": {"mode": "Omnidirectional", "ignore": ["Hunger"]}}}`.
+Options follow the path after `=`: `enable=A+B` turns on more modules, `config=/path/to/config.json` also changes settings, for example `{"Sprint": {"settings": {"mode": "Omnidirectional", "ignore": ["Hunger"]}}}`.
