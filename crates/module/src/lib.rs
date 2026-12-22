@@ -46,6 +46,8 @@
 
 extern crate self as module;
 
+pub mod keys;
+
 mod input;
 mod manager;
 
@@ -74,7 +76,7 @@ pub use manager::{ModuleHandle, ModuleList, ModuleManager, Registrar, SMART_MOUS
 ///     aliases("Flight", "Fly2"),
 ///     enabled,                        // enabled by default
 ///     hidden,                         // hidden from the array list by default
-///     bind = Bind::key(70),           // default key bind
+///     bind = Bind::key(keys::F),           // default key bind
 ///     not_activatable,                // a settings-only module that cannot be toggled
 ///     disable_on_quit,                // disabled by `ModuleManager::on_disconnect`
 ///     tag = "mode",                   // array-list tag: the value at this path
@@ -157,7 +159,7 @@ pub enum BindAction {
     Smart,
 }
 
-/// A key or mouse button bound to a module. `key` is a GLFW key or mouse button code,
+/// A key or mouse button bound to a module. `key` is one of the [`keys`],
 /// `-1` for none.
 #[derive(configuration::Config, Debug, Clone, Copy, PartialEq, Eq)]
 #[config(no_default)]

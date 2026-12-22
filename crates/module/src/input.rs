@@ -20,7 +20,7 @@ pub enum InputAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Input {
     pub device: InputDevice,
-    /// GLFW key or mouse button code.
+    /// Key or mouse button code, see [`keys`](crate::keys).
     pub key: i32,
     pub action: InputAction,
 }

@@ -1,0 +1,327 @@
+//! The controls that keep a state of their own: sliders, text fields and color pickers.
+
+use std::sync::Arc;
+
+use configuration::{Node, NodeValue};
+use gpui::{App, AppContext, Context, Entity, Hsla, Rgba, Subscription, Window};
+use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
+use module::DynModule;
+use serde_json::{Value, json};
+
+use super::ClickGui;
+use crate::model::Actions;
+
+/// Limits of a number that can be put on a slider.
+#[derive(Clone, Copy)]
+struct Scale {
+    min: f32,
+    max: f32,
+    step: f32,
+    whole: bool,
+}
+
+/// The control for a setting and the value both agreed on last. When the module's
+/// differs from that, something else changed it, and the control has to follow.
+pub(super) struct Editor {
+    pub(super) control: Control,
+    value: Value,
+    _changes: Subscription,
+}
+
+#[derive(Clone)]
+pub(super) enum Control {
+    Slider(Entity<SliderState>),
+    Text(Entity<InputState>),
+    Color(Entity<ColorPickerState>),
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn scale(value: &NodeValue) -> Option<Scale> {
+    match *value {
+        NodeValue::Int { min, max, step, .. } | NodeValue::IntRange { min, max, step, .. } => {
+            Some(Scale {
+                min: min? as f32,
+                max: max? as f32,
+                step: step.unwrap_or(1).max(1) as f32,
+                whole: true,
+            })
+        }
+        NodeValue::Float { min, max, step, .. } | NodeValue::FloatRange { min, max, step, .. } => {
+            let (min, max) = (min? as f32, max? as f32);
+            Some(Scale {
+                min,
+                max,
+                step: step.map_or_else(
+                    // About a hundred steps, of a round size.
+                    || 10_f32.powf(((max - min) / 100.0).log10().round()),
+                    |step| step as f32,
+                ),
+                whole: false,
+            })
+        }
+        _ => None,
+    }
+    .filter(|scale| scale.max > scale.min)
+}
+
+/// Without the noise a conversion to `f64` would add: 0.1 stays 0.1.
+fn exact(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or_else(|_| value.into())
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn number(value: f32, whole: bool) -> Value {
+    if whole {
+        json!(value.round() as i64)
+    } else {
+        json!(exact(value))
+    }
+}
+
+fn slider_json(value: SliderValue, whole: bool) -> Value {
+    match value {
+        SliderValue::Single(value) => number(value, whole),
+        SliderValue::Range(start, end) => {
+            json!({"start": number(start, whole), "end": number(end, whole)})
+        }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn slider_value(value: &NodeValue) -> Option<SliderValue> {
+    Some(match *value {
+        NodeValue::Int { value, .. } => SliderValue::Single(value as f32),
+        NodeValue::Float { value, .. } => SliderValue::Single(value as f32),
+        NodeValue::IntRange { value, .. } => SliderValue::Range(value[0] as f32, value[1] as f32),
+        NodeValue::FloatRange { value, .. } => SliderValue::Range(value[0] as f32, value[1] as f32),
+        _ => return None,
+    })
+}
+
+/// What a text field shows for a value, or `None` if the value is not edited as text.
+fn text(value: &NodeValue) -> Option<String> {
+    Some(match value {
+        NodeValue::Int { value, .. } => value.to_string(),
+        NodeValue::Float { value, .. } => value.to_string(),
+        NodeValue::IntRange { value, .. } => format!("{}..{}", value[0], value[1]),
+        NodeValue::FloatRange { value, .. } => format!("{}..{}", value[0], value[1]),
+        NodeValue::Text { value, .. } => value.clone(),
+        _ => return None,
+    })
+}
+
+/// Reads what was typed for a value like `like`.
+fn parse(text: &str, like: &NodeValue) -> Option<Value> {
+    fn range<T: std::str::FromStr + PartialOrd + Into<Value>>(text: &str) -> Option<Value> {
+        let (start, end) = text.split_once("..")?;
+        let start: T = start.trim().parse().ok()?;
+        let end: T = end.trim().trim_start_matches('=').parse().ok()?;
+        (start <= end).then(|| json!({"start": start.into(), "end": end.into()}))
+    }
+    let decimal = text.trim().replace(',', ".");
+    match like {
+        NodeValue::Int { .. } => text.trim().parse::<i64>().ok().map(Value::from),
+        NodeValue::Float { .. } => decimal
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .map(Value::from),
+        NodeValue::IntRange { .. } => range::<i64>(text),
+        NodeValue::FloatRange { .. } => range::<f64>(&decimal),
+        NodeValue::Text { .. } => Some(text.into()),
+        _ => None,
+    }
+}
+
+fn parse_color(text: &str) -> Option<Hsla> {
+    Rgba::try_from(text).ok().map(Into::into)
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn color_json(color: Hsla) -> Value {
+    let Rgba { r, g, b, a } = color.into();
+    let [r, g, b, a] = [r, g, b, a].map(|channel| (channel * 255.0).round() as u8);
+    format!("#{r:02X}{g:02X}{b:02X}{a:02X}").into()
+}
+
+/// The value in the form the controls give it.
+fn current(value: &NodeValue) -> Value {
+    match (scale(value), slider_value(value), value) {
+        (Some(scale), Some(value), _) => slider_json(value, scale.whole),
+        (_, _, NodeValue::Color { value }) => parse_color(value).map_or(Value::Null, color_json),
+        _ => text(value).map_or(Value::Null, Value::from),
+    }
+}
+
+impl Editor {
+    /// `None` if the setting's control needs no state.
+    pub(super) fn new(
+        module: &Arc<dyn DynModule>,
+        path: &str,
+        node: &Node,
+        actions: &Actions,
+        window: &mut Window,
+        cx: &mut Context<ClickGui>,
+    ) -> Option<Self> {
+        let key = (module.name(), path.to_owned());
+        let set = {
+            let (module, actions) = (module.clone(), actions.clone());
+            move |gui: &mut ClickGui, shown: Value, value: Value| {
+                if let Some(editor) = gui.editors.get_mut(&key) {
+                    if editor.value == shown {
+                        return;
+                    }
+                    editor.value = shown;
+                }
+                actions.set(&module, &key.1, value);
+            }
+        };
+
+        let (control, changes) = if let Some(scale) = scale(&node.value) {
+            let value = slider_value(&node.value)?;
+            let state = cx.new(|_| {
+                SliderState::new()
+                    .min(scale.min)
+                    .max(scale.max)
+                    .step(scale.step)
+                    .default_value(value)
+            });
+            let changes = cx.subscribe(&state, move |gui, _, event: &SliderEvent, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                let value = slider_json(*value, scale.whole);
+                set(gui, value.clone(), value);
+                cx.notify();
+            });
+            (Control::Slider(state), changes)
+        } else if let NodeValue::Color { value } = &node.value {
+            let color = parse_color(value)?;
+            let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(color));
+            let changes = cx.subscribe(&state, move |gui, _, event: &ColorPickerEvent, cx| {
+                let ColorPickerEvent::Change(color) = event;
+                if let Some(color) = color {
+                    let value = color_json(*color);
+                    set(gui, value.clone(), value);
+                    cx.notify();
+                }
+            });
+            (Control::Color(state), changes)
+        } else {
+            let value = text(&node.value)?;
+            let like = node.value.clone();
+            let state = cx.new(|cx| InputState::new(window, cx).default_value(value));
+            let changes = cx.subscribe_in(
+                &state,
+                window,
+                move |gui, state, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let typed = state.read(cx).value();
+                        if let Some(value) = parse(&typed, &like) {
+                            set(gui, typed.to_string().into(), value);
+                        }
+                    }
+                    // Back to the module's value, if what was typed made no sense.
+                    InputEvent::Blur | InputEvent::PressEnter { .. } => gui.refresh(window, cx),
+                    InputEvent::Focus => {}
+                },
+            );
+            (Control::Text(state), changes)
+        };
+        Some(Self {
+            control,
+            value: current(&node.value),
+            _changes: changes,
+        })
+    }
+
+    /// Shows the module's value, unless it is the one the control has set.
+    pub(super) fn sync(&mut self, node: &Node, window: &mut Window, cx: &mut App) {
+        let value = current(&node.value);
+        match &self.control {
+            Control::Text(state) => {
+                // While typing, "1." or "01" is as good as "1".
+                let shown = state.read(cx).value();
+                let is_same = parse(&shown, &node.value).is_some_and(|typed| {
+                    text(&node.value).and_then(|text| parse(&text, &node.value)) == Some(typed)
+                });
+                if !is_same && let Some(text) = text(&node.value) {
+                    state.update(cx, |state, cx| state.set_value(text, window, cx));
+                }
+            }
+            _ if self.value == value => return,
+            Control::Slider(state) => {
+                if let Some(value) = slider_value(&node.value) {
+                    state.update(cx, |state, cx| state.set_value(value, window, cx));
+                }
+            }
+            Control::Color(state) => {
+                if let NodeValue::Color { value } = &node.value
+                    && let Some(color) = parse_color(value)
+                {
+                    state.update(cx, |state, cx| state.set_value(color, window, cx));
+                }
+            }
+        }
+        self.value = value;
+    }
+}
+
+/// A number as the GUI writes it, next to a slider.
+pub(super) fn slider_label(value: SliderValue, suffix: Option<&str>) -> String {
+    let suffix = suffix.unwrap_or_default();
+    // Two decimals are enough to read.
+    let show = |value: f32| exact((value * 100.0).round() / 100.0);
+    match value {
+        SliderValue::Single(value) => format!("{}{suffix}", show(value)),
+        SliderValue::Range(start, end) => format!("{} – {}{suffix}", show(start), show(end)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use configuration::NodeValue;
+    use gpui_component::slider::SliderValue;
+    use serde_json::json;
+
+    use super::{color_json, current, parse, parse_color, slider_label};
+
+    fn float(value: f64, max: Option<f64>) -> NodeValue {
+        NodeValue::Float {
+            value,
+            min: Some(0.0),
+            max,
+            step: None,
+            suffix: None,
+        }
+    }
+
+    #[test]
+    fn typed_numbers_are_read() {
+        assert_eq!(parse(" 1,5 ", &float(0.0, None)), Some(json!(1.5)));
+        assert_eq!(parse("fast", &float(0.0, None)), None);
+        let range = NodeValue::IntRange {
+            value: [1, 2],
+            min: None,
+            max: None,
+            step: None,
+            suffix: None,
+        };
+        assert_eq!(parse("3..5", &range), Some(json!({"start": 3, "end": 5})));
+        assert_eq!(parse("5..3", &range), None);
+    }
+
+    #[test]
+    fn a_slider_does_not_add_noise() {
+        assert_eq!(current(&float(f64::from(0.1_f32), Some(1.0))), json!(0.1));
+        assert_eq!(slider_label(SliderValue::Single(0.1), Some("s")), "0.1s");
+        assert_eq!(slider_label(SliderValue::Range(1.0, 2.5), None), "1 – 2.5");
+    }
+
+    #[test]
+    fn colors_keep_their_value() {
+        for color in ["#4677FFFF", "#00000080", "#FFFFFFFF", "#12345678"] {
+            assert_eq!(parse_color(color).map(color_json), Some(json!(color)));
+        }
+    }
+}

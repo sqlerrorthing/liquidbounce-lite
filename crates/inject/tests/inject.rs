@@ -113,6 +113,20 @@ impl Drop for Game {
     }
 }
 
+/// The library of this package that cargo built for the test: next to it, or, since cargo
+/// gives each build unit a directory, in a directory next to the test's.
+fn library(name: &str) -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let units = test.ancestors().nth(3).unwrap().read_dir().unwrap();
+    units
+        .map(|unit| unit.unwrap().path().join("out").join(name))
+        .chain([test.with_file_name(name)])
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .max()
+        .map(|(_, path)| path)
+        .unwrap_or_else(|| panic!("no {name} near {}", test.display()))
+}
+
 #[test]
 fn patches_a_running_game() {
     let Some(java) = java() else {
@@ -138,9 +152,7 @@ fn patches_a_running_game() {
     let before = read_until(&stdout, "running");
     assert_eq!(before, ["fed true", "hungry false", "running"]);
 
-    // Cargo builds the DLL into the same directory as the test.
-    let test = std::env::current_exe().unwrap();
-    inject(&game.0, &test.with_file_name("liquidbounce.dll"));
+    inject(&game.0, &library("liquidbounce.dll"));
     let log = read_until(&stderr, "[liquidbounce]");
     let started = format!("started, patched {} loaded class(es)", LOADED.len());
     assert!(log.last().unwrap().contains(&started), "{log:#?}");

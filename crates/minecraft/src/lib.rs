@@ -17,6 +17,7 @@
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
+mod click_gui;
 pub mod mixins;
 mod player;
 
