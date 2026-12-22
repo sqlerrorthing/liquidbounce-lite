@@ -54,6 +54,13 @@ pub trait Value: EventListener + erased_serde::Serialize + Any {
         let _ = field;
     }
 
+    /// Short text for an array list, like a module's tag
+    /// (LiquidBounce's `getTagValue`): numbers and text show themselves, a choice or
+    /// mode its selected name.
+    fn to_tag(&self) -> Option<String> {
+        None
+    }
+
     fn as_group(&self) -> Option<&dyn Group> {
         None
     }
@@ -137,6 +144,10 @@ macro_rules! numbers {
                     *self = (*self).clamp(*range.start(), *range.end());
                 }
             }
+
+            fn to_tag(&self) -> Option<String> {
+                Some(self.to_string())
+            }
         }
     )*};
 }
@@ -207,6 +218,10 @@ impl Value for String {
         {
             self.truncate(cut);
         }
+    }
+
+    fn to_tag(&self) -> Option<String> {
+        (!self.is_empty()).then(|| self.clone())
     }
 }
 

@@ -1,18 +1,23 @@
-use std::any::Any;
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use configuration::{
     Error, Field, Group, Identifier, InPlace, Node, NodeValue, Value, binary, group,
 };
 use events::{EventBus, EventListener, Handle, ListenerId, Registration, Subscriber};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::ser::{Error as _, SerializeMap};
 use serde::{Deserializer, Serialize, Serializer};
 
-use crate::{Bind, DynModule, Module, ModuleInfo, ModuleToggled};
+use crate::{
+    Bind, BindAction, Category, DynModule, Input, InputAction, InputDevice, Module, ModuleInfo,
+    ModuleToggled,
+};
 
 /// What the bus owns: the module plus the state its handlers depend on.
 struct ModuleCell<M> {
@@ -36,12 +41,20 @@ struct State {
     hidden: bool,
 }
 
-/// Lets a [`Ctx`](events::Ctx) find its module without knowing the module type.
-pub(crate) struct ModuleRef(Weak<dyn DynModule>);
+/// Lets a [`Ctx`](events::Ctx) find its module (and manager) without knowing the
+/// module type.
+pub(crate) struct ModuleRef {
+    module: Weak<dyn DynModule>,
+    manager: Weak<Shared>,
+}
 
 impl ModuleRef {
     pub(crate) fn get(&self) -> Option<Arc<dyn DynModule>> {
-        self.0.upgrade()
+        self.module.upgrade()
+    }
+
+    pub(crate) fn manager(&self) -> Option<ModuleManager> {
+        self.manager.upgrade().map(ModuleManager)
     }
 }
 
@@ -91,9 +104,11 @@ impl<M: Module> ModuleInner<M> {
         if !enabled {
             bus.remove_transient(self.reg.id());
         }
+        let hidden = self.state.lock().hidden;
         bus.emit(&mut ModuleToggled {
             name: M::INFO.name,
             enabled,
+            hidden,
         });
     }
 }
@@ -177,6 +192,11 @@ impl<M: Module> DynModule for ModuleInner<M> {
         self.enabled.load(Ordering::Acquire)
     }
 
+    fn is_running(&self) -> bool {
+        // Locked by its own handler on this thread: it is running right now.
+        self.reg.with(|cell, _| cell.running()).unwrap_or(true)
+    }
+
     fn set_enabled(&self, enabled: bool) {
         match self.reg.with(|cell, _| self.apply_enabled(cell, enabled)) {
             Some(true) => self.after_toggle(enabled),
@@ -223,27 +243,19 @@ impl<M: Module> DynModule for ModuleInner<M> {
             (state.bind, state.hidden)
         };
         let mut fields = vec![
-            Node {
-                name: BIND.name.into(),
-                description: None,
-                value: bind.export(&BIND),
-            },
-            Node {
-                name: HIDDEN.name.into(),
-                description: None,
-                value: hidden.export(&HIDDEN),
-            },
+            Node::new(BIND.name, None, bind.export(&BIND)),
+            Node::new(HIDDEN.name, None, hidden.export(&HIDDEN)),
         ];
         self.reg
             .with(|cell, _| fields.extend(group::export(&cell.module)));
-        Node {
-            name: M::INFO.name.into(),
-            description: M::INFO.description.map(Into::into),
-            value: NodeValue::Toggle {
+        Node::new(
+            M::INFO.name,
+            M::INFO.description.map(Into::into),
+            NodeValue::Toggle {
                 enabled: self.is_enabled(),
                 fields,
             },
-        }
+        )
     }
 
     fn import(&self, node: &Node) -> Result<(), Error> {
@@ -344,10 +356,10 @@ impl<M: Module> fmt::Debug for ModuleHandle<M> {
 /// Collected by [`#[module]`](macro@crate::module); see [`ModuleManager::with_registered`].
 #[derive(Debug)]
 pub struct Registrar {
-    register: fn(&mut ModuleManager),
+    register: fn(&ModuleManager),
 }
 
-fn register_default<M: Module>(manager: &mut ModuleManager) {
+fn register_default<M: Module>(manager: &ModuleManager) {
     manager.register(M::default());
 }
 
@@ -362,6 +374,9 @@ impl Registrar {
 inventory::collect!(Registrar);
 
 type Modules = Vec<Arc<dyn DynModule>>;
+
+/// A snapshot of the registered modules, sorted by name.
+pub type ModuleList = Arc<[Arc<dyn DynModule>]>;
 
 /// Serializes modules as a map from name to state and settings.
 struct ModulesSer<'a>(&'a [Arc<dyn DynModule>]);
@@ -409,12 +424,7 @@ impl<'de> Visitor<'de> for ModulesVisitor<'_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while let Some(name) = map.next_key::<String>()? {
-            let module = self
-                .0
-                .iter()
-                .find(|m| m.name() == name)
-                .or_else(|| self.0.iter().find(|m| m.info().is_named(&name)));
-            match module {
+            match find_in(self.0, &name) {
                 Some(module) => map.next_value_seed(ModuleSeed(&**module))?,
                 None => {
                     map.next_value::<IgnoredAny>()?;
@@ -432,56 +442,127 @@ fn deserialize_modules(
     deserializer.deserialize_map(ModulesVisitor(modules))
 }
 
-/// Owns the modules; LiquidBounce's `ModuleManager`.
-pub struct ModuleManager {
-    bus: EventBus,
-    modules: Modules,
+/// By name first, then by alias, ignoring ASCII case.
+fn find_in<'a>(modules: &'a [Arc<dyn DynModule>], name: &str) -> Option<&'a Arc<dyn DynModule>> {
+    modules
+        .iter()
+        .find(|m| m.name().eq_ignore_ascii_case(name))
+        .or_else(|| modules.iter().find(|m| m.info().is_named(name)))
 }
+
+/// A press of a [`BindAction::Smart`](crate::BindAction::Smart) bind, until its release.
+#[derive(Debug, Clone, Copy)]
+enum Smart {
+    /// Keyboard: pressed while the module was enabled / disabled.
+    Pending { was_enabled: bool },
+    /// Keyboard: repeats arrived, so the key is held.
+    Holding,
+    /// Mouse buttons do not repeat: decided by how long the button was held.
+    Mouse { was_enabled: bool, since: Instant },
+}
+
+#[derive(Default)]
+struct Registry {
+    list: ModuleList,
+    by_type: HashMap<TypeId, Arc<dyn DynModule>>,
+}
+
+pub(crate) struct Shared {
+    bus: EventBus,
+    registry: RwLock<Registry>,
+    smart: Mutex<HashMap<&'static str, Smart>>,
+}
+
+/// Owns the modules; LiquidBounce's `ModuleManager`.
+///
+/// A cheap, cloneable handle (like [`EventBus`]): share it with whatever needs modules.
+/// Handlers reach it through [`ModuleCtx::modules`](crate::ModuleCtx::modules).
+///
+/// ```
+/// use module::events::{Ctx, Event};
+/// use module::{Bind, Input, InputAction, Module, ModuleCtx, ModuleManager, module};
+///
+/// #[derive(Event)]
+/// struct Tick;
+///
+/// #[module(category = World, bind = Bind::key(71))]
+/// struct Scaffold {}
+/// impl Module for Scaffold {}
+///
+/// #[module(category = Combat, listen(Tick))]
+/// struct KillAura {
+///     #[config(skip)]
+///     paused: bool,
+/// }
+/// impl Module for KillAura {}
+/// impl module::events::Handler<Tick> for KillAura {
+///     fn handle(&mut self, _: &mut Tick, cx: &mut Ctx<'_, Self>) {
+///         // Like `ModuleScaffold.running` in LiquidBounce.
+///         let modules = cx.modules().unwrap();
+///         self.paused = modules.get::<Scaffold>().is_some_and(|s| s.is_running());
+///     }
+/// }
+///
+/// let modules = ModuleManager::with_registered(Default::default());
+/// modules.get::<KillAura>().unwrap().enable();
+/// modules.handle_input(Input::key(71, InputAction::Press));
+/// modules.bus().emit(&mut Tick);
+/// assert_eq!(modules.with::<KillAura, _>(|aura| aura.paused), Some(true));
+/// ```
+#[derive(Clone)]
+pub struct ModuleManager(Arc<Shared>);
 
 impl fmt::Debug for ModuleManager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ModuleManager")
             .field(
                 "modules",
-                &self.modules.iter().map(|m| m.name()).collect::<Vec<_>>(),
+                &self.modules().iter().map(|m| m.name()).collect::<Vec<_>>(),
             )
             .finish()
     }
 }
 
+/// How long a [`BindAction::Smart`] mouse button must be held to act as a hold
+/// (LiquidBounce's `SMART_MOUSE_HOLD_THRESHOLD_MS`).
+pub const SMART_MOUSE_HOLD: Duration = Duration::from_millis(200);
+
 impl ModuleManager {
     /// An empty manager.
     pub fn new(bus: EventBus) -> Self {
-        Self {
+        Self(Arc::new(Shared {
             bus,
-            modules: Vec::new(),
-        }
+            registry: RwLock::default(),
+            smart: Mutex::default(),
+        }))
     }
 
     /// A manager with every [`#[module]`](macro@crate::module) in the binary registered.
     pub fn with_registered(bus: EventBus) -> Self {
-        let mut manager = Self::new(bus);
+        let manager = Self::new(bus);
         manager.register_all();
         manager
     }
 
     /// Registers every [`#[module]`](macro@crate::module) that is not registered yet.
-    pub fn register_all(&mut self) {
+    pub fn register_all(&self) {
         for registrar in inventory::iter::<Registrar> {
             (registrar.register)(self);
         }
     }
 
     pub fn bus(&self) -> &EventBus {
-        &self.bus
+        &self.0.bus
     }
 
     /// Registers a module (a no-op returning the existing handle if a module of this
-    /// type is registered already).
+    /// type is registered already), then calls
+    /// [`on_registered`](Module::on_registered) and enables it if it is enabled by
+    /// default.
     ///
     /// # Panics
     /// If another module has the same name (ignoring ASCII case).
-    pub fn register<M: Module>(&mut self, module: M) -> ModuleHandle<M> {
+    pub fn register<M: Module>(&self, module: M) -> ModuleHandle<M> {
         if let Some(existing) = self.get::<M>() {
             return existing;
         }
@@ -490,7 +571,7 @@ impl ModuleManager {
             "a module named `{}` is registered already",
             M::INFO.name
         );
-        let reg = self.bus.register(ModuleCell {
+        let reg = self.0.bus.register(ModuleCell {
             enabled: false,
             module,
         });
@@ -498,6 +579,7 @@ impl ModuleManager {
             |cell: &mut ModuleCell<M>| Some(&mut cell.module),
             M::running,
         );
+        let manager = Arc::downgrade(&self.0);
         let inner = Arc::new_cyclic(|this: &Weak<ModuleInner<M>>| {
             let as_dyn: Weak<dyn DynModule> = this.clone();
             ModuleInner {
@@ -509,95 +591,211 @@ impl ModuleManager {
                     hidden: M::INFO.hidden,
                 }),
                 this: this.clone(),
-                module_ref: Arc::new(ModuleRef(as_dyn)),
+                module_ref: Arc::new(ModuleRef {
+                    module: as_dyn,
+                    manager,
+                }),
             }
         });
         let data: Weak<dyn Any + Send + Sync> =
             Arc::downgrade(&inner.module_ref) as Weak<ModuleRef>;
         inner.reg.set_owner_data(data);
+
+        // Insert first, so the hooks below can already find the module.
+        {
+            let mut registry = self.0.registry.write();
+            let name = M::INFO.name.to_ascii_lowercase();
+            let mut list = registry.list.to_vec();
+            let at = list.partition_point(|m| m.name().to_ascii_lowercase() < name);
+            list.insert(at, inner.clone());
+            registry.list = list.into();
+            registry.by_type.insert(TypeId::of::<M>(), inner.clone());
+        }
+
         inner
             .reg
             .with(|cell, _| cell.module.on_registered(&mut inner.module.ctx()));
         if M::INFO.enabled {
             inner.set_enabled(true);
         }
-
-        let name = M::INFO.name.to_ascii_lowercase();
-        let at = self
-            .modules
-            .partition_point(|m| m.name().to_ascii_lowercase() < name);
-        self.modules.insert(at, inner.clone());
         ModuleHandle(inner)
     }
 
+    /// The module of type `M`.
     pub fn get<M: Module>(&self) -> Option<ModuleHandle<M>> {
-        self.modules
-            .iter()
-            .find_map(|m| ModuleHandle::from_dyn(m.clone()))
+        let module = self
+            .0
+            .registry
+            .read()
+            .by_type
+            .get(&TypeId::of::<M>())?
+            .clone();
+        ModuleHandle::from_dyn(module)
+    }
+
+    /// Locks the module of type `M`; see [`ModuleHandle::with`].
+    pub fn with<M: Module, R>(&self, f: impl FnOnce(&mut M) -> R) -> Option<R> {
+        self.get::<M>()?.with(f)
     }
 
     /// Finds a module by name or alias, ignoring ASCII case.
-    pub fn find(&self, name: &str) -> Option<&Arc<dyn DynModule>> {
-        self.modules
-            .iter()
-            .find(|m| m.name().eq_ignore_ascii_case(name))
-            .or_else(|| self.modules.iter().find(|m| m.info().is_named(name)))
+    pub fn find(&self, name: &str) -> Option<Arc<dyn DynModule>> {
+        find_in(&self.modules(), name).cloned()
     }
 
-    /// All modules, sorted by name.
-    pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn DynModule>> {
-        self.modules.iter()
+    /// The registered modules, sorted by name. A snapshot: modules registered later are
+    /// not in it.
+    pub fn modules(&self) -> ModuleList {
+        self.0.registry.read().list.clone()
     }
 
-    pub fn by_category(
-        &self,
-        category: crate::Category,
-    ) -> impl Iterator<Item = &Arc<dyn DynModule>> {
-        self.modules
-            .iter()
-            .filter(move |m| m.info().category == category)
+    /// Iterates over a [snapshot](Self::modules) of the modules.
+    pub fn iter(&self) -> impl Iterator<Item = Arc<dyn DynModule>> + use<> {
+        let list = self.modules();
+        (0..list.len()).map(move |i| list[i].clone())
     }
 
-    pub fn enabled(&self) -> impl Iterator<Item = &Arc<dyn DynModule>> {
-        self.modules.iter().filter(|m| m.is_enabled())
+    pub fn by_category(&self, category: Category) -> impl Iterator<Item = Arc<dyn DynModule>> {
+        self.iter().filter(move |m| m.info().category == category)
+    }
+
+    pub fn enabled(&self) -> impl Iterator<Item = Arc<dyn DynModule>> {
+        self.iter().filter(|m| m.is_enabled())
+    }
+
+    /// Number of registered modules.
+    pub fn len(&self) -> usize {
+        self.0.registry.read().list.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Disables and unregisters the module of type `M`; LiquidBounce's `removeModule`.
+    /// Returns whether it was registered.
+    pub fn unregister<M: Module>(&self) -> bool {
+        let removed = {
+            let mut registry = self.0.registry.write();
+            let Some(module) = registry.by_type.remove(&TypeId::of::<M>()) else {
+                return false;
+            };
+            registry.list = registry
+                .list
+                .iter()
+                .filter(|m| !Arc::ptr_eq(m, &module))
+                .cloned()
+                .collect();
+            module
+        };
+        self.drop_module(&removed);
+        true
     }
 
     /// Disables and unregisters every module.
-    pub fn unregister_all(&mut self) {
-        for module in self.modules.drain(..) {
+    pub fn unregister_all(&self) {
+        let list = std::mem::take(&mut *self.0.registry.write()).list;
+        for module in list.iter() {
+            self.drop_module(module);
+        }
+    }
+
+    fn drop_module(&self, module: &Arc<dyn DynModule>) {
+        module.disable();
+        self.0.smart.lock().remove(module.name());
+        self.0.bus.unsubscribe_listener(module.listener_id());
+    }
+
+    /// Applies a key or mouse button event to the module binds; LiquidBounce's
+    /// keyboard and mouse handlers.
+    ///
+    /// * [`Toggle`](BindAction::Toggle): a press toggles.
+    /// * [`Hold`](BindAction::Hold): a press enables, the release disables.
+    /// * [`Smart`](BindAction::Smart): a tap toggles; holding (keyboard repeats, or a
+    ///   mouse button held for [`SMART_MOUSE_HOLD`]) enables until the release.
+    ///
+    /// Pass presses only while no screen is open, but always pass releases, so held
+    /// modules get disabled again.
+    pub fn handle_input(&self, input: Input) {
+        let modules = self.modules();
+        let bound = modules
+            .iter()
+            .filter(|m| !m.info().not_activatable)
+            .filter_map(|m| {
+                let bind = m.bind();
+                bind.matches(&input).then_some((m, bind.action))
+            });
+        for (module, action) in bound {
+            let name = module.name();
+            match (input.action, action) {
+                (InputAction::Press, BindAction::Toggle) => module.toggle(),
+                (InputAction::Press, BindAction::Hold) => module.enable(),
+                (InputAction::Release, BindAction::Hold) => module.disable(),
+                (InputAction::Press, BindAction::Smart) => {
+                    let was_enabled = module.is_enabled();
+                    let state = match input.device {
+                        InputDevice::Keyboard => Smart::Pending { was_enabled },
+                        InputDevice::Mouse => Smart::Mouse {
+                            was_enabled,
+                            since: Instant::now(),
+                        },
+                    };
+                    self.0.smart.lock().insert(name, state);
+                    module.enable();
+                }
+                (InputAction::Repeat, BindAction::Smart) => {
+                    if let Some(state) = self.0.smart.lock().get_mut(name) {
+                        *state = Smart::Holding;
+                    }
+                }
+                (InputAction::Release, BindAction::Smart) => {
+                    let state = self.0.smart.lock().remove(name);
+                    match state {
+                        Some(Smart::Pending { was_enabled }) => module.set_enabled(!was_enabled),
+                        Some(Smart::Holding) => module.disable(),
+                        Some(Smart::Mouse { was_enabled, since }) => {
+                            let held = since.elapsed() >= SMART_MOUSE_HOLD;
+                            module.set_enabled(!held && !was_enabled);
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Disables every module marked `#[module(disable_on_quit)]`; call it when the
+    /// player leaves a world (LiquidBounce's `DisconnectEvent` handler).
+    pub fn on_disconnect(&self) {
+        for module in self.iter().filter(|m| m.info().disable_on_quit) {
             module.disable();
-            self.bus.unsubscribe_listener(module.listener_id());
         }
     }
 
     /// Every module's state and settings with [postbag](configuration::binary): a map
     /// from module name to `{enabled, bind, hidden, settings}`.
     pub fn save(&self) -> Result<Vec<u8>, Error> {
-        binary::to_bytes(&ModulesSer(&self.modules))
+        binary::to_bytes(&ModulesSer(&self.modules()))
     }
 
     /// Loads what [`save`](Self::save) wrote, in place. Unknown modules and fields are
     /// skipped, missing ones are left alone.
     pub fn load(&self, bytes: &[u8]) -> Result<(), Error> {
-        binary::load_with(bytes, self.modules.clone(), deserialize_modules).1
-    }
-
-    /// Serializes like [`save`](Self::save) into any serde format (e.g. JSON).
-    pub fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ModulesSer(&self.modules).serialize(serializer)
+        binary::load_with(bytes, self.modules().to_vec(), deserialize_modules).1
     }
 
     /// Applies a map of module name to values from any serde input (e.g. a partial
     /// JSON document from an API); settings may be nested under `settings` or inline.
     pub fn update<'de, D: Deserializer<'de>>(&self, deserializer: D) -> Result<(), Error> {
         configuration::track_path(deserializer, |de| {
-            deserialize_modules(&mut self.modules.clone(), de)
+            deserialize_modules(&mut self.modules().to_vec(), de)
         })
     }
 
     /// The schema of every module, for an API.
     pub fn export(&self) -> Vec<Node> {
-        self.modules.iter().map(|m| m.export()).collect()
+        self.iter().map(|m| m.export()).collect()
     }
 
     /// Applies module nodes by name (or alias).
@@ -613,5 +811,12 @@ impl ModuleManager {
             })?;
         }
         Ok(())
+    }
+}
+
+/// Serializes like [`save`](ModuleManager::save), into any serde format (e.g. JSON).
+impl Serialize for ModuleManager {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ModulesSer(&self.modules()).serialize(serializer)
     }
 }

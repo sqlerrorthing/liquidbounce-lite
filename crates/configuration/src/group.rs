@@ -27,6 +27,91 @@ pub trait Group {
             .into_iter()
             .find(|f| f.field().matches(name))
     }
+
+    /// Called after `field` was changed through [`change`] (or [`Config::set`]) or by
+    /// deserialization (loading, [`Config::update`], schema import); LiquidBounce's
+    /// `onChanged`. Also called for a field holding a nested group when something inside
+    /// it changed. `#[derive(Config)]` dispatches it to `#[config(on_changed = ...)]`.
+    ///
+    /// Writes through a bare [`FieldMut`] do not call it.
+    ///
+    /// [`Config::set`]: crate::Config::set
+    /// [`Config::update`]: crate::Config::update
+    fn changed(&mut self, field: &'static Field) {
+        let _ = field;
+    }
+
+    /// Whether a GUI should show `field` right now; LiquidBounce's `visibleWhen`.
+    /// `#[derive(Config)]` takes it from `#[config(visible = ...)]`.
+    fn is_visible(&self, field: &'static Field) -> bool {
+        let _ = field;
+        true
+    }
+}
+
+impl dyn Group + '_ {
+    /// The value at a dotted `path`, downcast to `T`.
+    pub fn get<T: Value>(&self, path: &str) -> Option<&T> {
+        find(self, path)?.get()
+    }
+
+    /// Sets the value at a dotted `path` like [`FieldMut::set`], then notifies the
+    /// groups on the way (see [`change`]). Gives `value` back if there is no value of
+    /// type `T` at `path`.
+    pub fn set<T: Value>(&mut self, path: &str, value: T) -> Result<(), T> {
+        if self.get::<T>(path).is_none() {
+            return Err(value);
+        }
+        change(self, path, |mut field| field.set(value)).expect("the path exists")
+    }
+}
+
+/// Changes the value at a dotted `path` with `f`, then calls [`Group::changed`] on
+/// every group on the way, innermost first (whatever `f` did). `None` if `path`
+/// leads nowhere.
+///
+/// ```
+/// use configuration::{Config, Group, group};
+///
+/// #[derive(Config)]
+/// struct Speed {
+///     #[config(range = 0.0..=10.0, on_changed = Self::clamp_max)]
+///     min: f32,
+///     #[config(range = 0.0..=10.0, default = 5.0, on_changed = Self::clamp_min)]
+///     max: f32,
+/// }
+///
+/// impl Speed {
+///     fn clamp_max(&mut self) { self.max = self.max.max(self.min); }
+///     fn clamp_min(&mut self) { self.min = self.min.min(self.max); }
+/// }
+///
+/// let mut speed = Speed::default();
+/// group::change(&mut speed, "min", |mut f| f.set(7.0f32)).unwrap().unwrap();
+/// assert_eq!(speed.max, 7.0);
+/// speed.set("max", 2.0f32).unwrap();
+/// assert_eq!((speed.min, speed.max), (2.0, 2.0));
+/// ```
+pub fn change<R>(
+    group: &mut dyn Group,
+    path: &str,
+    f: impl FnOnce(FieldMut<'_>) -> R,
+) -> Option<R> {
+    let (head, rest) = split(path);
+    let (meta, out) = {
+        let field = group
+            .fields_mut()
+            .into_iter()
+            .find(|f| f.field().matches(head))?;
+        let meta = field.field();
+        let out = match rest {
+            None => f(field),
+            Some(rest) => change(field.into_group()?, rest, f)?,
+        };
+        (meta, out)
+    };
+    group.changed(meta);
+    Some(out)
 }
 
 impl fmt::Debug for dyn Group + '_ {
@@ -195,52 +280,91 @@ impl<'de> Visitor<'de> for GroupVisitor<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        let mut fields = self.group.fields_mut();
-        while let Some(ident) = map.next_key_seed(IdentSeed)? {
-            let index = match &ident {
-                Ident::Name(name) => fields
-                    .iter()
-                    .position(|f| f.field().key == name || f.field().binary_key == name)
-                    .or_else(|| fields.iter().position(|f| f.field().matches(name))),
-                Ident::Index(i) => usize::try_from(*i).ok().filter(|i| *i < fields.len()),
-            };
-            match index {
-                Some(index) => {
-                    let field = &mut fields[index];
-                    let meta = field.field();
-                    map.next_value_seed(InPlace {
-                        value: field.value_mut(),
-                        field: meta,
-                    })?;
-                }
-                None => {
-                    map.next_value::<IgnoredAny>()?;
-                }
-            }
+        let mut changed = Vec::new();
+        let result = read_map(self.group, &mut map, &mut changed);
+        for field in changed {
+            self.group.changed(field);
         }
-        Ok(())
+        result
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        for mut field in self.group.fields_mut() {
-            let meta = field.field();
-            if seq
-                .next_element_seed(InPlace {
-                    value: field.value_mut(),
-                    field: meta,
-                })?
-                .is_none()
-            {
-                break;
-            }
+        let mut changed = Vec::new();
+        let result = read_seq(self.group, &mut seq, &mut changed);
+        for field in changed {
+            self.group.changed(field);
         }
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(())
+        result
     }
 }
 
+fn read_map<'de, A: MapAccess<'de>>(
+    group: &mut dyn Group,
+    map: &mut A,
+    changed: &mut Vec<&'static Field>,
+) -> Result<(), A::Error> {
+    let mut fields = group.fields_mut();
+    while let Some(ident) = map.next_key_seed(IdentSeed)? {
+        let index = match &ident {
+            Ident::Name(name) => fields
+                .iter()
+                .position(|f| f.field().key == name || f.field().binary_key == name)
+                .or_else(|| fields.iter().position(|f| f.field().matches(name))),
+            Ident::Index(i) => usize::try_from(*i).ok().filter(|i| *i < fields.len()),
+        };
+        match index {
+            Some(index) => {
+                let field = &mut fields[index];
+                let meta = field.field();
+                let result = map.next_value_seed(InPlace {
+                    value: field.value_mut(),
+                    field: meta,
+                });
+                // Also when it failed halfway: part of it may have changed.
+                changed.push(meta);
+                result?;
+            }
+            None => {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_seq<'de, A: SeqAccess<'de>>(
+    group: &mut dyn Group,
+    seq: &mut A,
+    changed: &mut Vec<&'static Field>,
+) -> Result<(), A::Error> {
+    for mut field in group.fields_mut() {
+        let meta = field.field();
+        let read = seq.next_element_seed(InPlace {
+            value: field.value_mut(),
+            field: meta,
+        });
+        match read {
+            Ok(Some(())) => changed.push(meta),
+            Ok(None) => break,
+            Err(e) => {
+                changed.push(meta);
+                return Err(e);
+            }
+        }
+    }
+    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
 pub fn export(group: &dyn Group) -> Vec<Node> {
-    group.fields().iter().map(FieldRef::export).collect()
+    group
+        .fields()
+        .iter()
+        .map(|field| Node {
+            visible: group.is_visible(field.field()),
+            ..field.export()
+        })
+        .collect()
 }
 
 /// The fields of a value if it is a group, nothing otherwise.

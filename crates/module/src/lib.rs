@@ -46,6 +46,7 @@
 
 extern crate self as module;
 
+mod input;
 mod manager;
 
 use std::any::Any;
@@ -56,7 +57,8 @@ use configuration::{Config, Error, Group, Node};
 pub use events;
 use events::{Ctx, Event, ListenerId};
 
-pub use manager::{ModuleHandle, ModuleManager, Registrar};
+pub use input::{Input, InputAction, InputDevice};
+pub use manager::{ModuleHandle, ModuleList, ModuleManager, Registrar, SMART_MOUSE_HOLD};
 
 /// Marks a struct as a module and registers it.
 ///
@@ -70,6 +72,8 @@ pub use manager::{ModuleHandle, ModuleManager, Registrar};
 ///     hidden,                         // hidden from the array list by default
 ///     bind = Bind::key(70),           // default key bind
 ///     not_activatable,                // a settings-only module that cannot be toggled
+///     disable_on_quit,                // disabled by `ModuleManager::on_disconnect`
+///     tag = "mode",                   // array-list tag: the value at this path
 ///     listen(Tick, Packet),           // subscribe these `Handler<E>` impls
 /// )]
 /// ```
@@ -128,43 +132,70 @@ impl Category {
     }
 }
 
-/// What a bind does when its key is pressed.
+/// What a bind does with its module; LiquidBounce's `InputBind.BindAction`.
 #[derive(configuration::Config, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindAction {
+    /// Every press toggles the module.
     Toggle,
+    /// Enabled while the key is held.
     Hold,
+    /// A tap toggles, holding enables until the key is released.
+    Smart,
 }
 
-/// A key bind; `key` is a GLFW key code, `-1` for none.
+/// A key or mouse button bound to a module. `key` is a GLFW key or mouse button code,
+/// `-1` for none.
 #[derive(configuration::Config, Debug, Clone, Copy, PartialEq, Eq)]
 #[config(no_default)]
 pub struct Bind {
+    pub device: InputDevice,
     pub key: i32,
     pub action: BindAction,
 }
 
 impl Bind {
-    pub const NONE: Bind = Bind {
-        key: -1,
-        action: BindAction::Toggle,
-    };
+    pub const NONE: Bind = Bind::key(-1);
 
+    /// A keyboard key that toggles.
     pub const fn key(key: i32) -> Self {
         Self {
+            device: InputDevice::Keyboard,
             key,
             action: BindAction::Toggle,
         }
     }
 
-    pub const fn hold(key: i32) -> Self {
+    /// A mouse button that toggles.
+    pub const fn mouse(button: i32) -> Self {
         Self {
-            key,
-            action: BindAction::Hold,
+            device: InputDevice::Mouse,
+            key: button,
+            action: BindAction::Toggle,
         }
+    }
+
+    /// A keyboard key that enables while held.
+    pub const fn hold(key: i32) -> Self {
+        Self::key(key).with_action(BindAction::Hold)
+    }
+
+    /// A keyboard key with [`BindAction::Smart`].
+    pub const fn smart(key: i32) -> Self {
+        Self::key(key).with_action(BindAction::Smart)
+    }
+
+    pub const fn with_action(mut self, action: BindAction) -> Self {
+        self.action = action;
+        self
     }
 
     pub const fn is_bound(&self) -> bool {
         self.key >= 0
+    }
+
+    /// Whether `input` is about this bind's key.
+    pub fn matches(&self, input: &Input) -> bool {
+        self.is_bound() && self.device == input.device && self.key == input.key
     }
 }
 
@@ -187,6 +218,8 @@ pub struct ModuleInfo {
     pub bind: Bind,
     /// Cannot be enabled; its settings are used by something else.
     pub not_activatable: bool,
+    /// Disabled by [`ModuleManager::on_disconnect`].
+    pub disable_on_quit: bool,
 }
 
 impl ModuleInfo {
@@ -200,6 +233,11 @@ impl ModuleInfo {
 /// Implemented by [`#[module]`](macro@module).
 pub trait ModuleMeta {
     const INFO: ModuleInfo;
+
+    /// The tag from `#[module(tag = "path")]`.
+    fn default_tag(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Lifecycle of a module; every method has a default, override what you need.
@@ -227,9 +265,10 @@ pub trait Module: ModuleMeta + Config + Default + Send + 'static {
         true
     }
 
-    /// Text shown next to the name in the array list.
+    /// Text shown next to the name in the array list; by default the value named by
+    /// `#[module(tag = "...")]`.
     fn tag(&self) -> Option<String> {
-        None
+        self.default_tag()
     }
 }
 
@@ -238,6 +277,8 @@ pub trait Module: ModuleMeta + Config + Default + Send + 'static {
 pub struct ModuleToggled {
     pub name: &'static str,
     pub enabled: bool,
+    /// Whether the module is hidden from the array list.
+    pub hidden: bool,
 }
 
 /// A module of any type; what [`ModuleManager`] stores and GUIs work with.
@@ -251,6 +292,10 @@ pub trait DynModule: Any + Send + Sync {
     fn listener_id(&self) -> ListenerId;
 
     fn is_enabled(&self) -> bool;
+
+    /// Whether its handlers run right now: enabled (or not activatable) and
+    /// [`should_run`](Module::should_run). LiquidBounce's `running`.
+    fn is_running(&self) -> bool;
 
     /// Enables or disables the module, calling its hooks. When called from one of the
     /// module's own handlers it is applied right after that handler returns.
@@ -314,11 +359,20 @@ pub trait ModuleCtx {
     fn module<M: Module>(&self) -> Option<ModuleHandle<M>> {
         ModuleHandle::from_dyn(self.current_module()?)
     }
+
+    /// The manager of the current module, to reach other modules from a handler (like
+    /// `ModuleScaffold.running` in LiquidBounce).
+    fn modules(&self) -> Option<ModuleManager>;
 }
 
 impl<T: 'static> ModuleCtx for Ctx<'_, T> {
     fn current_module(&self) -> Option<Arc<dyn DynModule>> {
         let data = self.owner_data()?;
         data.downcast_ref::<manager::ModuleRef>()?.get()
+    }
+
+    fn modules(&self) -> Option<ModuleManager> {
+        let data = self.owner_data()?;
+        data.downcast_ref::<manager::ModuleRef>()?.manager()
     }
 }

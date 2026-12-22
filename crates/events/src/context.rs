@@ -15,7 +15,7 @@ use crate::{
 
 /// What hooks know about the root listener they belong to.
 pub(crate) struct Owner {
-    id: ListenerId,
+    pub(crate) id: ListenerId,
     data: OnceLock<Weak<dyn Any + Send + Sync>>,
 }
 
@@ -114,6 +114,47 @@ macro_rules! hook_sugar {
             f: impl FnMut(&mut T, &mut E, &mut Ctx<'_, T>) + Send + 'static,
         ) -> HookId {
             self.hook::<E, _>(Repeated::new(times, f))
+        }
+
+        /// Runs `f` once, on the `events`-th `E` from now (on the next one for `0`);
+        /// LiquidBounce's `after(ticks)` with any event as the clock.
+        pub fn after<E: Event>(
+            &self,
+            events: u32,
+            f: impl FnOnce(&mut T, &mut Ctx<'_, T>) + Send + 'static,
+        ) -> HookId {
+            let mut left = events.max(1);
+            let mut f = Some(f);
+            self.until::<E>(move |this, _, cx| {
+                left -= 1;
+                if left > 0 {
+                    return false;
+                }
+                if let Some(f) = f.take() {
+                    f(this, cx);
+                }
+                true
+            })
+        }
+
+        /// Runs `f` on every `events`-th `E`; LiquidBounce's `every(ticks)`.
+        ///
+        /// # Panics
+        /// If `events` is zero.
+        pub fn every<E: Event>(
+            &self,
+            events: u32,
+            mut f: impl FnMut(&mut T, &mut Ctx<'_, T>) + Send + 'static,
+        ) -> HookId {
+            assert!(events > 0, "`every` needs a period of at least one event");
+            let mut count = 0;
+            self.on::<E>(move |this, _, cx| {
+                count += 1;
+                if count == events {
+                    count = 0;
+                    f(this, cx);
+                }
+            })
         }
     };
 }
@@ -242,12 +283,12 @@ impl<T> fmt::Debug for Subscriber<'_, T> {
 /// Hooks added through a `Ctx` are *transient*: a module drops them when it gets
 /// disabled (see [`EventBus::remove_transient`]).
 pub struct Ctx<'a, T> {
-    bus: &'a EventBus,
-    owner: &'a Arc<Owner>,
-    access: &'a Arc<dyn Access<T>>,
-    current: Option<HookId>,
-    remove_current: bool,
-    transient: bool,
+    pub(crate) bus: &'a EventBus,
+    pub(crate) owner: &'a Arc<Owner>,
+    pub(crate) access: &'a Arc<dyn Access<T>>,
+    pub(crate) current: Option<HookId>,
+    pub(crate) remove_current: bool,
+    pub(crate) transient: bool,
 }
 
 impl<T: 'static> Ctx<'_, T> {
@@ -296,6 +337,43 @@ impl<T: 'static> Ctx<'_, T> {
     }
 
     hook_sugar!();
+
+    /// Starts a [sequence](crate::Seq): an `async` block that can wait for events
+    /// between steps, LiquidBounce's `sequenceHandler`. It first runs once no listener
+    /// is locked on this thread (right after the current handler), and is dropped with
+    /// the other transient hooks when a module is disabled.
+    ///
+    /// ```
+    /// # use events::{Ctx, Event, EventBus, EventListener, Seq};
+    /// #[derive(Event)]
+    /// struct Tick;
+    ///
+    /// #[derive(Default)]
+    /// struct Jumper { jumps: u32 }
+    /// impl EventListener for Jumper {}
+    ///
+    /// let bus = EventBus::new();
+    /// let jumper = bus.register(Jumper::default());
+    /// jumper.with(|_, cx| {
+    ///     cx.sequence(|seq: Seq<Jumper>| async move {
+    ///         seq.wait::<Tick>(2).await;
+    ///         seq.with(|this, _| this.jumps += 1);
+    ///         seq.until::<Tick>(|this| this.jumps >= 3).await;
+    ///     });
+    /// });
+    /// bus.emit(&mut Tick);
+    /// assert_eq!(jumper.with(|j, _| j.jumps), Some(0));
+    /// bus.emit(&mut Tick);
+    /// assert_eq!(jumper.with(|j, _| j.jumps), Some(1));
+    /// ```
+    pub fn sequence<F, Fut>(&self, f: F)
+    where
+        T: Send,
+        F: FnOnce(crate::Seq<T>) -> Fut,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        crate::sequence::start(self, f);
+    }
 }
 
 impl<T> fmt::Debug for Ctx<'_, T> {

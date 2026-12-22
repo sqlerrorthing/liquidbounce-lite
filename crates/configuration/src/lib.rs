@@ -14,7 +14,8 @@
 //!   mode is selected, handlers inside a [`Toggleable`] only while it is enabled.
 //! * GUIs walk the tree through [`Group::fields_mut`], downcast with
 //!   [`FieldMut::get`]/[`FieldMut::downcast_mut`] and write with [`FieldMut::set`]
-//!   (ranges are enforced).
+//!   (ranges are enforced), or by path with [`Config::get`]/[`Config::set`], which also
+//!   run the `on_changed` hooks of the groups on the way.
 //! * Per-type settings (a slider's `range`, a text's `max_chars`, ...) are defined by the
 //!   value type through [`Setting`]; see [`options`].
 //! * Configs implement serde's `Serialize`/`Deserialize`, and every value deserializes
@@ -99,7 +100,7 @@ mod value;
 pub use choice::{Choice, Variant};
 pub use error::Error;
 pub use field::{Field, FieldMut, FieldRef};
-pub use group::{Group, Identifier, find, find_mut, visit, visit_mut};
+pub use group::{Group, Identifier, change, find, find_mut, visit, visit_mut};
 pub use options::{NumberOptions, Setting, TextOptions};
 pub use schema::{Node, NodeValue, Values};
 pub use seed::InPlace;
@@ -117,6 +118,8 @@ pub mod choices {
 /// * `listen(EventA, EventB)`: subscribe the struct's `Handler<EventA>`... impls
 /// * `subscribe = path`: call `path(&mut Subscriber<Self>)` to add closure hooks
 /// * `running = path`: `fn(&Self) -> bool`, an extra condition for the struct's hooks
+/// * `on_changed = path`: `fn(&mut Self, &'static Field)`, called after any field
+///   changed (see [`Group::changed`])
 /// * `no_default`: don't generate `Default` (implement it yourself)
 /// * `crate = path`: path to this crate if it is renamed
 ///
@@ -130,6 +133,11 @@ pub mod choices {
 /// * `skip`: not a value (not persisted, shown or subscribed)
 /// * `listener`: not a value, but subscribed as a child listener (e.g. a
 ///   [`ComputedOn`](events::ComputedOn))
+/// * `on_changed = path`: `fn(&mut Self)`, called after this field changed through
+///   [`Config::set`], [`change`], loading or an update (LiquidBounce's `onChanged`;
+///   fix up dependent values here)
+/// * `visible = path`: `fn(&Self) -> bool`, whether a GUI shows the field right now
+///   (LiquidBounce's `visibleWhen`; exported as [`Node::visible`])
 /// * anything else sets the value type's [options]: `range = 0.0..=1.0`,
 ///   `step = 0.1`, `suffix = "ms"`, `max_chars = 16`, `multiline`, ...
 ///
@@ -202,11 +210,19 @@ pub trait Config: Value + Group + Sized {
 
     /// The schema of this config with its current values, for an API or a GUI.
     fn export_schema(&self, name: &str) -> Node {
-        Node {
-            name: name.to_owned(),
-            description: None,
-            value: self.export(&Field::ROOT),
-        }
+        Node::new(name, None, self.export(&Field::ROOT))
+    }
+
+    /// The value at a dotted `path` (`"mode.speed"`), downcast to `T`.
+    fn get<T: Value>(&self, path: &str) -> Option<&T> {
+        (self as &dyn Group).get(path)
+    }
+
+    /// Sets the value at a dotted `path`, applies its options and runs the
+    /// [`on_changed`](Group::changed) hooks on the way. Gives `value` back if there is
+    /// no value of type `T` at `path`.
+    fn set<T: Value>(&mut self, path: &str, value: T) -> Result<(), T> {
+        (self as &mut dyn Group).set(path, value)
     }
 
     /// Applies the values of a schema tree (see [`Node::values`]).

@@ -16,8 +16,31 @@ pub struct Node {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Whether a GUI should show it right now (see [`Group::is_visible`](crate::Group::is_visible)).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub visible: bool,
     #[serde(flatten)]
     pub value: NodeValue,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl Node {
+    /// A visible node.
+    pub fn new(name: impl Into<String>, description: Option<String>, value: NodeValue) -> Self {
+        Self {
+            name: name.into(),
+            description,
+            visible: true,
+            value,
+        }
+    }
 }
 
 /// The schema of a value: its current value plus the metadata a GUI needs.

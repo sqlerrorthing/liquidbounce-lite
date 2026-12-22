@@ -15,6 +15,7 @@ struct ContainerOpts {
     listen: Vec<Type>,
     subscribe: Vec<Path>,
     running: Option<Path>,
+    on_changed: Option<Path>,
     no_default: bool,
 }
 
@@ -25,6 +26,7 @@ impl ContainerOpts {
             listen: Vec::new(),
             subscribe: Vec::new(),
             running: None,
+            on_changed: None,
             no_default: false,
         };
         for attr in attrs.iter().filter(|a| a.path().is_ident("config")) {
@@ -39,11 +41,13 @@ impl ContainerOpts {
                     opts.subscribe.push(meta.value()?.parse()?);
                 } else if meta.path.is_ident("running") {
                     opts.running = Some(meta.value()?.parse()?);
+                } else if meta.path.is_ident("on_changed") {
+                    opts.on_changed = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("no_default") {
                     opts.no_default = true;
                 } else {
                     return Err(meta.error(
-                        "expected one of `crate`, `listen(..)`, `subscribe`, `running`, `no_default`",
+                        "expected one of `crate`, `listen(..)`, `subscribe`, `running`, `on_changed`, `no_default`",
                     ));
                 }
                 Ok(())
@@ -68,6 +72,8 @@ struct FieldOpts {
     default: Option<Expr>,
     skip: bool,
     listener: bool,
+    on_changed: Option<Path>,
+    visible: Option<Path>,
     is_default_variant: bool,
     options: Vec<OptionSet>,
 }
@@ -106,6 +112,10 @@ impl FieldOpts {
                     opts.skip = true;
                 } else if meta.path.is_ident("listener") {
                     opts.listener = true;
+                } else if meta.path.is_ident("on_changed") {
+                    opts.on_changed = Some(meta.value()?.parse()?);
+                } else if meta.path.is_ident("visible") {
+                    opts.visible = Some(meta.value()?.parse()?);
                 } else if let Some(ident) = meta.path.get_ident() {
                     let value = if meta.input.peek(Token![=]) {
                         Some(meta.value()?.parse()?)
@@ -223,6 +233,8 @@ fn derive_struct(
     let mut muts = Vec::new();
     let mut children = Vec::new();
     let mut defaults = Vec::new();
+    let mut on_changed = Vec::new();
+    let mut visible = Vec::new();
 
     for (index, field) in fields.named.iter().enumerate() {
         let fopts = FieldOpts::parse(&field.attrs, false)?;
@@ -283,6 +295,20 @@ fn derive_struct(
             meta.extend(quote!(.with_description(#description)));
         }
         statics.push(quote!(static #field_static: #c::Field = #meta;));
+        if let Some(path) = &fopts.on_changed {
+            on_changed.push(quote! {
+                if ::core::ptr::eq(field, &#field_static) {
+                    #path(self);
+                }
+            });
+        }
+        if let Some(path) = &fopts.visible {
+            visible.push(quote! {
+                if ::core::ptr::eq(field, &#field_static) {
+                    return #path(self);
+                }
+            });
+        }
         keys.push(binary_key.unwrap_or(key));
         refs.push(quote!(#c::FieldRef::new(&#field_static, &self.#field_ident)));
         muts.push(quote!(#c::FieldMut::new(&#field_static, &mut self.#field_ident)));
@@ -296,6 +322,10 @@ fn derive_struct(
         None => quote!(true),
     };
     let common = common_impls(c, ident, opts, quote!(Self { #(#defaults),* }));
+    let container_changed = opts
+        .on_changed
+        .as_ref()
+        .map(|path| quote!(#path(self, field);));
 
     Ok(quote! {
         #[allow(non_upper_case_globals, unused_variables, clippy::all)]
@@ -311,6 +341,16 @@ fn derive_struct(
 
                 fn fields_mut(&mut self) -> ::std::vec::Vec<#c::FieldMut<'_>> {
                     ::std::vec![#(#muts),*]
+                }
+
+                fn changed(&mut self, field: &'static #c::Field) {
+                    #(#on_changed)*
+                    #container_changed
+                }
+
+                fn is_visible(&self, field: &'static #c::Field) -> bool {
+                    #(#visible)*
+                    true
                 }
             }
 
@@ -532,6 +572,10 @@ fn derive_enum(
 
                 fn export(&self, _: &#c::Field) -> #c::NodeValue {
                     #c::choices::export(self, #is_mode)
+                }
+
+                fn to_tag(&self) -> ::core::option::Option<::std::string::String> {
+                    ::core::option::Option::Some(#c::Choice::selected_name(self).into())
                 }
 
                 fn as_choice(&self) -> ::core::option::Option<&dyn #c::Choice> {

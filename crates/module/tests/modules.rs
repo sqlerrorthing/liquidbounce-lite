@@ -1,4 +1,6 @@
 use std::sync::Arc;
+
+use serde::Serialize;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use module::configuration::{Config, Group, Toggleable};
@@ -237,7 +239,7 @@ fn schema_api() {
 
 #[test]
 fn manual_registration_and_unregister() {
-    let mut manager = ModuleManager::new(EventBus::new());
+    let manager = ModuleManager::new(EventBus::new());
     let fly = manager.register(Fly {
         speed: 3.0,
         ..Fly::default()
@@ -261,7 +263,7 @@ fn json_values_and_partial_updates() {
         json["Fly"],
         serde_json::json!({
             "enabled": false,
-            "bind": { "key": 70, "action": "Toggle" },
+            "bind": { "device": "Keyboard", "key": 70, "action": "Toggle" },
             "hidden": false,
             "settings": { "mode": { "Vanilla": {} }, "speed": 1.0 },
         })

@@ -68,11 +68,11 @@ impl Field {
     }
 
     pub(crate) fn node(&self, value: &dyn Value) -> Node {
-        Node {
-            name: self.name.to_owned(),
-            description: self.description.map(str::to_owned),
-            value: value.export(self),
-        }
+        Node::new(
+            self.name,
+            self.description.map(str::to_owned),
+            value.export(self),
+        )
     }
 }
 

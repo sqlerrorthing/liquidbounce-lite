@@ -11,6 +11,10 @@
 //! * Child listeners (nested configs, the active mode of a mode group, a
 //!   [`ComputedOn`] field...) are subscribed through [`Subscriber::child`]: their
 //!   handlers only run while every listener on the path to the root is running.
+//! * Timed work: [`Ctx::after`] / [`Ctx::every`] count events of any type (LiquidBounce's
+//!   `after(ticks)` / `every(ticks)`), and [`Ctx::sequence`] runs an `async` block that
+//!   awaits events between steps ([`Seq::wait`], [`Seq::until`], [`Seq::event`]),
+//!   LiquidBounce's `sequenceHandler`.
 //!
 //! ```
 //! use events::{Ctx, Event, EventBus, EventListener, Handler, Priority, Subscriber};
@@ -64,6 +68,7 @@ mod handler;
 mod listener;
 mod priority;
 mod reentry;
+mod sequence;
 
 pub use bus::{EventBus, HookId, ListenerId};
 pub use computed::ComputedOn;
@@ -73,6 +78,7 @@ pub use handler::{EventHandler, FnHandler, Handler, Once, Repeated, Until};
 pub use listener::EventListener;
 pub use priority::Priority;
 pub use reentry::defer;
+pub use sequence::Seq;
 
 /// `#[derive(Event)]`: implements [`Event`], and [`Cancellable`] when a `bool` field is
 /// marked `#[event(cancel)]`. `#[event(crate = path)]` overrides the path to this crate.
