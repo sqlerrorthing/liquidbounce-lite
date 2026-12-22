@@ -1,0 +1,13 @@
+/** Loads the classes given as arguments, then runs a patched method that needs no libraries. */
+public class LoadTargets {
+    public static void main(String[] classes) throws Exception {
+        for (String name : classes) {
+            Class.forName(name, false, LoadTargets.class.getClassLoader());
+        }
+        var food = new net.minecraft.world.food.FoodData();
+        food.setFoodLevel(20);
+        System.out.println("fed " + food.hasEnoughFood());
+        food.setFoodLevel(2);
+        System.out.println("hungry " + food.hasEnoughFood());
+    }
+}

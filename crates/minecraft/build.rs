@@ -1,0 +1,87 @@
+//! Generates bindings to the game's classes from the official client jar.
+//!
+//! Minecraft ships without obfuscation since 26.1, so the names in the jar are Mojang's
+//! own and no mappings are involved. The jar is taken from `MINECRAFT_JAR`, or downloaded
+//! once into `libs/` (ignored by git: it must not be redistributed).
+
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fs};
+
+use patchit_bindgen::Builder;
+
+/// `downloads.client` of 26.3 in Mojang's version manifest.
+const VERSION: &str = "26.3";
+const CLIENT_SHA1: &str = "e877b6a07acd633fb3bb475002175cec036e7b87";
+
+const CLASSES: &[&str] = &[
+    "net.minecraft.client.Minecraft",
+    "net.minecraft.client.player.AbstractClientPlayer",
+    "net.minecraft.client.player.ClientInput",
+    "net.minecraft.client.player.KeyboardInput",
+    "net.minecraft.client.player.LocalPlayer",
+    "net.minecraft.world.entity.Entity",
+    "net.minecraft.world.entity.LivingEntity",
+    "net.minecraft.world.entity.player.Input",
+    "net.minecraft.world.entity.player.Player",
+    "net.minecraft.world.food.FoodData",
+    "net.minecraft.world.phys.Vec2",
+];
+
+fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=MINECRAFT_JAR");
+    let jar = match env::var_os("MINECRAFT_JAR") {
+        Some(jar) => PathBuf::from(jar),
+        None => download()?,
+    };
+    // For the tests, which run the game's classes.
+    println!("cargo:rustc-env=MINECRAFT_CLIENT_JAR={}", jar.display());
+    let mut builder = Builder::new().jar(jar).private_members(true);
+    for class in CLASSES {
+        builder = builder.allow(*class);
+    }
+    let bindings = builder.write_to_out_dir("bindings.rs")?;
+    if bindings.len() != CLASSES.len() {
+        return Err(format!(
+            "the jar has {} of the {} classes to bind; is it Minecraft {VERSION}?",
+            bindings.len(),
+            CLASSES.len()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn download() -> Result<PathBuf, Box<dyn Error>> {
+    let dir = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("libs");
+    let jar = dir.join(format!("minecraft-{VERSION}-client.jar"));
+    if jar.exists() {
+        return Ok(jar);
+    }
+    fs::create_dir_all(&dir)?;
+    let part = jar.with_extension("part");
+    let url = format!("https://piston-data.mojang.com/v1/objects/{CLIENT_SHA1}/client.jar");
+    let status = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--output",
+        ])
+        .arg(&part)
+        .arg(&url)
+        .status()
+        .map_err(|e| format!("cannot run curl ({e}); set MINECRAFT_JAR to the client jar"))?;
+    if !status.success() {
+        return Err(format!("cannot download {url}; set MINECRAFT_JAR to the client jar").into());
+    }
+    let sha1 = sha1_smol::Sha1::from(fs::read(&part)?).digest().to_string();
+    if sha1 != CLIENT_SHA1 {
+        return Err(format!("{url} has SHA-1 {sha1}, expected {CLIENT_SHA1}").into());
+    }
+    fs::rename(&part, &jar)?;
+    Ok(jar)
+}

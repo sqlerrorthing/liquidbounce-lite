@@ -1,0 +1,29 @@
+[package]
+name = "minecraft"
+description = "Minecraft 26.3 bindings, the mixins that emit the client's events, and the JVMTI agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+client.workspace = true
+module.workspace = true
+patchit.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+patchit-bindgen.workspace = true
+sha1_smol = "1"
+
+# Mixins expand to JNI glue, so this crate does not inherit the workspace's
+# `unsafe_code = "forbid"`.
+[lints.rust]
+missing_debug_implementations = "warn"
+# `inventory`, inside the mixin macros, checks for a target this compiler may not know.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

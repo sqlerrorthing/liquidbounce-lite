@@ -25,8 +25,11 @@ quote = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"
+patchit = { git = "https://github.com/sqlerrorthing/patchit", rev = "6a104066176ee0d12a9858911858e108b856a409" }
+patchit-bindgen = { git = "https://github.com/sqlerrorthing/patchit", rev = "6a104066176ee0d12a9858911858e108b856a409" }
 syn = { version = "2", features = ["full"] }
 
+client.path = "crates/client"
 configuration.path = "crates/configuration"
 events.path = "crates/events"
 macros.path = "crates/macros"

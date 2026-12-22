@@ -1,0 +1,17 @@
+[package]
+name = "client"
+description = "The client itself, independent of the game: game events, modules and the shared instance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+configuration.workspace = true
+events.workspace = true
+module.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
