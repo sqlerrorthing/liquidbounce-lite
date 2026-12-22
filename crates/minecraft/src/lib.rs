@@ -5,13 +5,15 @@
 //! * The agent that installs them:
 //!
 //! ```text
-//! java -agentpath:libminecraft.so=enable=Sprint ...      # when the game starts
-//! jcmd <pid> JVMTI.agent_load libminecraft.so enable=Sprint
+//! java -agentpath:libminecraft.so ...      # when the game starts
+//! jcmd <pid> JVMTI.agent_load libminecraft.so
 //! ```
 //!
-//! `enable` lists the modules to turn on, separated by `+`. `config` is the path of a JSON
-//! file with settings, like `{"Sprint": {"enabled": true, "settings": {"mode":
-//! "Omnidirectional"}}}`. patchit's own options (`verbose`, `quiet`) work too.
+//! To load it into a running game without `jcmd`, see the `inject` crate.
+//!
+//! Options: `enable` lists the modules to turn on besides those enabled by default,
+//! separated by `+`. `config` is the path of a JSON file with settings, like
+//! `{"Sprint": {"settings": {"mode": "Omnidirectional"}}}`. patchit's own options (`verbose`, `quiet`) work too.
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
@@ -23,7 +25,12 @@ use module::ModuleManager;
 use patchit::agent::AgentBuilder;
 use patchit::{Error, Result};
 
-fn setup(agent: &mut AgentBuilder) -> Result<()> {
+/// The game's jar the bindings were generated from; for tests that run its classes.
+#[doc(hidden)]
+pub const CLIENT_JAR: &str = env!("MINECRAFT_CLIENT_JAR");
+
+/// Registers the modules and the mixins, and applies the agent's options.
+pub fn setup(agent: &mut AgentBuilder) -> Result<()> {
     agent.add_all()?;
     let modules = Client::get().modules();
     if let Some(path) = agent.option("config") {

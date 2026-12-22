@@ -28,7 +28,7 @@ pub enum StopOn {
 }
 
 /// Sprints automatically.
-#[module(category = Movement, tag = "mode")]
+#[module(category = Movement, enabled, tag = "mode")]
 #[derive(Debug)]
 pub struct Sprint {
     pub mode: SprintMode,

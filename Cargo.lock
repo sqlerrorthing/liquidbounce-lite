@@ -114,6 +114,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inject"
+version = "0.1.0"
+dependencies = [
+ "minecraft",
+ "patchit",
+ "windows-sys",
+]
+
+[[package]]
 name = "inventory"
 version = "0.3.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"

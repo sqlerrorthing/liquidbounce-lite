@@ -46,9 +46,7 @@ fn sprints_while_moving() {
     use SprintSource::{Input, MovementTick, Network};
     let client = Client::new();
     let sprint = client.modules().find("sprint").unwrap();
-    assert!(!sprints(&client, Input, moving(FORWARDS)), "disabled");
-
-    sprint.enable();
+    assert!(sprint.is_enabled(), "enabled by default");
     assert!(sprints(&client, Input, moving(FORWARDS)));
     assert!(sprints(&client, MovementTick, moving(FORWARDS)));
     assert!(!sprints(&client, Network, moving(FORWARDS)));
@@ -108,6 +106,7 @@ fn ignored_conditions() {
     let client = Client::new();
     let sprint = client.modules().get::<Sprint>().unwrap();
     sprint.write().unwrap().ignore.insert(Ignore::Hunger);
+    sprint.disable();
     assert!(
         !client
             .modules()
