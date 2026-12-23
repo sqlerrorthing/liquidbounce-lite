@@ -74,6 +74,29 @@ impl LocalPlayerMixin {
         rotation.map_or(original, |rotation| rotation.pitch)
     }
 
+    /// Accepting a teleport also tells the server a rotation, the camera's. The game does
+    /// not count it as the last one it sent, so a rotation that stays the same would not be
+    /// sent again.
+    #[modify_expression_value(
+        method = "sendPosition",
+        at = field("Lnet/minecraft/client/player/LocalPlayer;yRotLast:F", get)
+    )]
+    fn last_sent_yaw(original: f32) -> f32 {
+        let rotations = Client::get().rotations();
+        let rotation = rotations.current().map(|_| rotations.server());
+        rotation.map_or(original, |rotation| rotation.yaw)
+    }
+
+    #[modify_expression_value(
+        method = "sendPosition",
+        at = field("Lnet/minecraft/client/player/LocalPlayer;xRotLast:F", get)
+    )]
+    fn last_sent_pitch(original: f32) -> f32 {
+        let rotations = Client::get().rotations();
+        let rotation = rotations.current().map(|_| rotations.server());
+        rotation.map_or(original, |rotation| rotation.pitch)
+    }
+
     /// The block that the rotation looks at instead of the camera.
     #[modify_expression_value(
         method = "pick",

@@ -13,7 +13,7 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.multiplayer.MultiPlayerGameMode", 2),
     ("net.minecraft.client.player.ClientInput", 1),
     ("net.minecraft.client.player.KeyboardInput", 1),
-    ("net.minecraft.client.player.LocalPlayer", 17),
+    ("net.minecraft.client.player.LocalPlayer", 19),
     ("net.minecraft.client.renderer.GameRenderer", 1),
     (
         "net.minecraft.client.renderer.entity.LivingEntityRenderer",
