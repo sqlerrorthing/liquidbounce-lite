@@ -1,12 +1,15 @@
 use module::ModuleManager;
 
 use crate::combat::{CombatManager, CriticalHits};
+use crate::hotbar::SilentHotbar;
 use crate::inventory::InventoryManager;
+use crate::modules::combat::AutoWeapon;
 use crate::rotation::{Reachable, can_see_box};
 use crate::server::ServerObserver;
 use crate::timer::Timer;
+use crate::weapon::Weapons;
 use crate::world::{
-    Crosshair, Entity, LocalPlayer, Shapes, World, WorldAccess, entity_in_crosshair,
+    Crosshair, Entity, LocalPlayer, Shapes, WeaponKind, World, WorldAccess, entity_in_crosshair,
 };
 use crate::{DVec3, Rotation};
 
@@ -22,6 +25,13 @@ pub(super) struct Scene {
     pub reach: Reachable,
     /// Whether the survival inventory is open, on the screen or for the server.
     pub inventory_open: bool,
+    /// Whether the next hit breaks a shield, with the item in the hand or the one that
+    /// [`AutoWeapon`] takes for it.
+    pub breaks_shields: bool,
+    /// Whether it is the smash attack of a mace, in the same way.
+    pub smashes: bool,
+    /// What [`AutoWeapon`] chooses from, if it runs.
+    weapons: Option<Weapons>,
     pub world: WorldAccess,
     pub modules: ModuleManager,
     combat: CombatManager,
@@ -39,18 +49,49 @@ impl Scene {
     ) -> Self {
         let bus = modules.bus();
         let world = bus.shared::<WorldAccess>();
+        let mut breaks_shields = player.weapon.kind == WeaponKind::Axe;
+        let mut smashes = player.weapon.smashes;
+        let mut weapons = None;
+        modules.is_running_and(|auto_weapon: &AutoWeapon| {
+            let weapons = weapons.insert(world.weapons());
+            breaks_shields |= auto_weapon.breaks_shields(weapons);
+            smashes |= auto_weapon.smashes(weapons);
+            true
+        });
         Self {
             entities: world.entities(distance),
             target: None,
             reach,
             inventory_open: player.inventory_open
                 || bus.shared::<InventoryManager>().is_open_on_server(),
+            breaks_shields,
+            smashes,
+            weapons,
             player,
             world,
             combat: bus.shared(),
             timer: bus.shared(),
             server: bus.shared(),
             modules,
+        }
+    }
+
+    /// Lets [`AutoWeapon`] change the weapon for the target.
+    pub fn prepare_weapon(&mut self) {
+        let (Some(target), Some(weapons)) = (self.target, &self.weapons) else {
+            return;
+        };
+        let hotbar = self.modules.bus().shared::<SilentHotbar>();
+        let previous = hotbar.slot();
+        self.modules.is_running_and(|auto_weapon: &AutoWeapon| {
+            auto_weapon.prepare(target, weapons, &self.world, &hotbar);
+            true
+        });
+        // The player has another item in the hand now.
+        if hotbar.slot() != previous
+            && let Some(player) = self.world.player()
+        {
+            self.player = player;
         }
     }
 

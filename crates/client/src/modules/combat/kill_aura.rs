@@ -223,6 +223,7 @@ impl KillAura {
             {
                 scene.target = previous;
                 scene.target = self.find_target(&scene, cx);
+                scene.prepare_weapon();
             }
             self.scene = Some(scene);
         }
@@ -343,7 +344,10 @@ impl KillAura {
                 player.attack_key || input().pressed_attack_within(Duration::from_millis(250))
             }
             Requirement::MouseMovement => input().moved_mouse_within(Duration::from_millis(100)),
-            Requirement::Weapon => weapon.kind != WeaponKind::Other || weapon.has_knockback,
+            Requirement::Weapon => {
+                let kinds = [WeaponKind::Sword, WeaponKind::Axe, WeaponKind::Mace];
+                kinds.contains(&weapon.kind) || weapon.has_knockback
+            }
             Requirement::EmptyHand => weapon.empty,
             Requirement::VanillaName => !weapon.has_custom_name,
             Requirement::NotBreaking => !player.breaking,
@@ -355,7 +359,7 @@ impl KillAura {
         let player = &scene.player;
         let selector = &self.target.selector;
         let mut enemies = selector.select(player, &scene.entities, &scene.modules);
-        if !self.target.ignore_shield && player.weapon.kind != WeaponKind::Axe {
+        if !self.target.ignore_shield && !scene.breaks_shields {
             enemies.retain(|enemy| {
                 enemy.status.category != Some(TargetCategory::Players)
                     || !scene.world.blocks_hits(enemy.id)

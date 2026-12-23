@@ -7,16 +7,20 @@ use std::time::Duration;
 use client::action::{Block, Interact, PlayerAction};
 use client::clicking::ClickTechnique;
 use client::event::{
-    BlockingEvent, GameTickEvent, MovementInputEvent, PlayerUpdateEvent, SprintEvent, SprintSource,
-    WorldRenderEvent,
+    AttackEntityEvent, BlockingEvent, GameTickEvent, MovementInputEvent, PlayerUpdateEvent,
+    SprintEvent, SprintSource, WorldRenderEvent,
 };
 use client::item::Hand;
-use client::modules::combat::KillAura;
+use client::modules::combat::auto_weapon::{ChangeOn, WeaponPriority};
 use client::modules::combat::kill_aura::{RotationTiming, UnblockMode};
+use client::modules::combat::{AutoWeapon, KillAura};
 use client::render::{Camera, Shape};
 use client::rotation::PlayerLook;
 use client::target::{EntityStatus, TargetCategory};
-use client::world::{AttackRange, Crosshair, Entity, LocalPlayer, Shapes, Weapon, World};
+use client::weapon::{WeaponEnchantments, WeaponItem, Weapons};
+use client::world::{
+    AttackRange, Crosshair, Entity, LocalPlayer, Shapes, Weapon, WeaponKind, World,
+};
 use client::{Aabb, Client, DVec3, DirectionalInput, MovementKeys, PlayerState, PlayerView};
 use module::ModuleHandle;
 use module::configuration::Config;
@@ -34,6 +38,9 @@ struct Scenery {
     player: LocalPlayer,
     entities: Vec<Entity>,
     wall: Option<Aabb>,
+    weapons: Weapons,
+    /// Whether the entities hold up shields.
+    shields: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -42,6 +49,10 @@ struct Arena(Arc<Mutex<Scenery>>);
 impl World for Arena {
     fn player(&self) -> Option<LocalPlayer> {
         Some(self.0.lock().player)
+    }
+
+    fn weapons(&self) -> Weapons {
+        self.0.lock().weapons
     }
 
     fn entities(&self, distance: f64) -> Vec<Entity> {
@@ -82,7 +93,7 @@ impl World for Arena {
     }
 
     fn blocks_hits(&self, _: i32) -> bool {
-        false
+        self.0.lock().shields
     }
 }
 
@@ -148,7 +159,7 @@ impl Fight {
         let arena = Arena(Arc::new(Mutex::new(Scenery {
             player,
             entities,
-            wall: None,
+            ..Scenery::default()
         })));
         let client = Client::new();
         client.set_world(arena.clone());
@@ -414,4 +425,98 @@ fn marks_its_target_where_it_is_between_two_ticks() {
     assert_eq!(marks(), []);
     fight.tick();
     assert_eq!(marks(), [DVec3::new(0.0, 0.0, 2.5)]);
+}
+
+const SWORD: WeaponItem = weapon(WeaponKind::Sword, 7.0, 1.6);
+const AXE: WeaponItem = weapon(WeaponKind::Axe, 9.0, 1.0);
+const MACE: WeaponItem = weapon(WeaponKind::Mace, 6.0, 0.6);
+
+const fn weapon(kind: WeaponKind, base_damage: f64, attack_speed: f64) -> WeaponItem {
+    WeaponItem {
+        kind,
+        base_damage,
+        attack_speed,
+        enchantments: WeaponEnchantments {
+            sharpness: 0,
+            smite: 0,
+            bane_of_arthropods: 0,
+            knockback: 0,
+            fire_aspect: 0,
+            sweeping_edge: 0,
+            looting: 0,
+            unbreaking: 0,
+            mending: 0,
+            vanishing_curse: 0,
+        },
+        durability: 100,
+        enchantability: 10,
+    }
+}
+
+/// A fight with such items in the hotbar, and [`AutoWeapon`].
+fn armed(delay: f32, items: &[WeaponItem]) -> (Fight, ModuleHandle<AutoWeapon>) {
+    let fight = Fight::new(delay, vec![zombie(TARGET, DVec3::new(0.0, 0.0, 2.0))]);
+    let mut weapons = Weapons {
+        hand: weapon(WeaponKind::Other, 1.0, 4.0),
+        ..Weapons::default()
+    };
+    for (slot, item) in weapons.hotbar.iter_mut().zip(items) {
+        *slot = Some(*item);
+    }
+    fight.arena.0.lock().weapons = weapons;
+    let auto_weapon = fight.client.modules().get::<AutoWeapon>().unwrap();
+    auto_weapon.enable();
+    (fight, auto_weapon)
+}
+
+#[test]
+fn takes_the_best_weapon_for_a_hit() {
+    let sharp = WeaponItem {
+        enchantments: WeaponEnchantments {
+            sharpness: 3,
+            ..WeaponEnchantments::default()
+        },
+        ..SWORD
+    };
+    let pushing = WeaponItem {
+        base_damage: 4.0,
+        enchantments: WeaponEnchantments {
+            knockback: 2,
+            ..WeaponEnchantments::default()
+        },
+        ..SWORD
+    };
+    let (fight, auto_weapon) = armed(5.0, &[AXE, SWORD, sharp, pushing, MACE]);
+    let taken = || {
+        fight.client.hotbar().reset();
+        fight.client.bus().post(AttackEntityEvent {
+            entity: TARGET,
+            cancelled: false,
+        });
+        fight.client.hotbar().slot()
+    };
+    assert_eq!(taken(), Some(2));
+    auto_weapon.write().unwrap().priority = WeaponPriority::Knockback;
+    assert_eq!(taken(), Some(3));
+    fight.arena.0.lock().shields = true;
+    assert_eq!(taken(), Some(0));
+    fight.arena.0.lock().weapons.can_smash = true;
+    assert_eq!(taken(), Some(4));
+    fight.arena.0.lock().weapons.consumes_main_hand = true;
+    assert_eq!(taken(), None);
+}
+
+#[test]
+fn does_not_wait_to_break_a_shield_with_another_weapon() {
+    let (fight, auto_weapon) = armed(1000.0, &[SWORD, AXE]);
+    auto_weapon.write().unwrap().change_on = [ChangeOn::Target].into_iter().collect();
+    let hits = || fight.real_ticks(10).concat().contains(&HIT);
+    assert!(!hits());
+    assert_eq!(fight.client.hotbar().slot(), Some(0));
+    fight.arena.0.lock().shields = true;
+    assert!(hits());
+    assert_eq!(fight.client.hotbar().slot(), Some(1));
+    auto_weapon.disable();
+    assert_eq!(fight.client.hotbar().slot(), None);
+    assert!(!hits(), "the sword breaks no shield");
 }
