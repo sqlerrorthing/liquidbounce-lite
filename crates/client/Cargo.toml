@@ -8,7 +8,10 @@ rust-version.workspace = true
 [dependencies]
 configuration.workspace = true
 events.workspace = true
+fastrand = "2"
+glam = "0.34"
 module.workspace = true
+parking_lot.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

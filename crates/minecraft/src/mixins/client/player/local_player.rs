@@ -5,7 +5,9 @@ use patchit::Result;
 use patchit::prelude::*;
 
 use crate::net::minecraft::client::player::LocalPlayer;
-use crate::player::player_state;
+use crate::net::minecraft::world::entity::Entity;
+use crate::net::minecraft::world::phys::{HitResult, Vec3};
+use crate::player::{is_local_player, pick_block, player_state, view_vector};
 
 #[mixin(target = LocalPlayer)]
 pub struct LocalPlayerMixin;
@@ -51,6 +53,89 @@ impl LocalPlayerMixin {
     )]
     fn network_sprint(&self, env: &mut Env, original: bool) -> Result<bool> {
         post(env, self, SprintSource::Network, original)
+    }
+
+    /// What the server gets to know, on foot and in a vehicle.
+    #[modify_expression_value(
+        method = ["sendPosition", "sendChanges"],
+        at = invoke("Lnet/minecraft/client/player/LocalPlayer;getYRot()F")
+    )]
+    fn sent_yaw(original: f32) -> f32 {
+        let rotation = Client::get().rotations().current();
+        rotation.map_or(original, |rotation| rotation.yaw)
+    }
+
+    #[modify_expression_value(
+        method = ["sendPosition", "sendChanges"],
+        at = invoke("Lnet/minecraft/client/player/LocalPlayer;getXRot()F")
+    )]
+    fn sent_pitch(original: f32) -> f32 {
+        let rotation = Client::get().rotations().current();
+        rotation.map_or(original, |rotation| rotation.pitch)
+    }
+
+    /// Accepting a teleport also tells the server a rotation, the camera's. The game does
+    /// not count it as the last one it sent, so a rotation that stays the same would not be
+    /// sent again.
+    #[modify_expression_value(
+        method = "sendPosition",
+        at = field("Lnet/minecraft/client/player/LocalPlayer;yRotLast:F", get)
+    )]
+    fn last_sent_yaw(original: f32) -> f32 {
+        let rotations = Client::get().rotations();
+        let rotation = rotations.current().map(|_| rotations.server());
+        rotation.map_or(original, |rotation| rotation.yaw)
+    }
+
+    #[modify_expression_value(
+        method = "sendPosition",
+        at = field("Lnet/minecraft/client/player/LocalPlayer;xRotLast:F", get)
+    )]
+    fn last_sent_pitch(original: f32) -> f32 {
+        let rotations = Client::get().rotations();
+        let rotation = rotations.current().map(|_| rotations.server());
+        rotation.map_or(original, |rotation| rotation.pitch)
+    }
+
+    /// The block that the rotation looks at instead of the camera.
+    #[modify_expression_value(
+        method = "pick",
+        at = invoke("Lnet/minecraft/world/entity/Entity;pick(DFZ)Lnet/minecraft/world/phys/HitResult;")
+    )]
+    fn picked_block<'env>(
+        env: &mut Env<'env>,
+        original: HitResult<'env>,
+        camera: Entity<'env>,
+        block_range: f64,
+        entity_range: f64,
+        partial_ticks: f32,
+    ) -> Result<HitResult<'env>> {
+        match Client::get().rotations().current() {
+            Some(rotation) if is_local_player(env, &camera)? => {
+                let range = block_range.max(entity_range);
+                pick_block(env, &camera, rotation, range, partial_ticks)
+            }
+            _ => Ok(original),
+        }
+    }
+
+    /// Where to look for entities.
+    #[modify_expression_value(
+        method = "pick",
+        at = invoke("Lnet/minecraft/world/entity/Entity;getViewVector(F)Lnet/minecraft/world/phys/Vec3;")
+    )]
+    fn pick_direction<'env>(
+        env: &mut Env<'env>,
+        original: Vec3<'env>,
+        camera: Entity<'env>,
+        _block_range: f64,
+        _entity_range: f64,
+        _partial_ticks: f32,
+    ) -> Result<Vec3<'env>> {
+        match Client::get().rotations().current() {
+            Some(rotation) if is_local_player(env, &camera)? => view_vector(env, rotation),
+            _ => Ok(original),
+        }
     }
 }
 
