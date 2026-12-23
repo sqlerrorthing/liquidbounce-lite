@@ -150,7 +150,7 @@ impl ClickGui {
             .collect()
     }
 
-    /// The settings of the client, all of them unfolded.
+    /// The settings of the client.
     fn client(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let screen = window.viewport_size();
         let width = px(WIDTH).min(screen.width - px(2.0 * GAP));

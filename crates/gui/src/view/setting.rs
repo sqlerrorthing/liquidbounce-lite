@@ -59,8 +59,10 @@ impl ClickGui {
             }
             NodeValue::Toggle { enabled, fields } => {
                 let switch = self.switch(id.clone(), *enabled, module, join(path, "enabled"), cx);
+                // They can be looked at while it is off, too.
+                let has_fields = fields.iter().any(|field| field.visible);
                 let (row, open) =
-                    self.fold_row(&id, &label, description, *enabled, switch, window, cx);
+                    self.fold_row(&id, &label, description, has_fields, switch, window, cx);
                 self.fold(&id, row, open, window, || {
                     self.nested(self.settings(module, path, fields, window, cx))
                 })
@@ -111,7 +113,9 @@ impl ClickGui {
                         gui.actions.set(&module, &path, json!(changed));
                     }))
                 });
-                self.stacked(&id, &label, description, None, self.options(options))
+                let options = self.options(options);
+                let (row, open) = self.fold_row(&id, &label, description, true, div(), window, cx);
+                self.fold(&id, row, open, window, || div().pb_1p5().child(options))
             }
             NodeValue::List { items } => {
                 let list = self.list(&id, module, path, items, window, cx);
@@ -135,8 +139,8 @@ impl ClickGui {
         }
     }
 
-    /// The row of something with settings of its own. While `has_settings`, a click on its
-    /// name folds them. Returns whether they show, too.
+    /// The row of something with settings or options of its own, which are folded up at first.
+    /// While `has_settings`, a click on its name folds them. Returns whether they show, too.
     #[allow(clippy::too_many_arguments)]
     fn fold_row(
         &self,
@@ -149,7 +153,7 @@ impl ClickGui {
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool) {
         let palette = self.palette;
-        let is_open = !self.folded.contains(id);
+        let is_open = self.opened.contains(id);
         let name = format!("name-{id}");
         let hovered = self.motion.hover(&name, window);
         let foldable = self
@@ -176,8 +180,8 @@ impl ClickGui {
             .when(has_settings, |name| {
                 name.cursor_pointer()
                     .on_click(cx.listener(move |gui, _, _, cx| {
-                        if !gui.folded.remove(&fold) {
-                            gui.folded.insert(fold.clone());
+                        if !gui.opened.remove(&fold) {
+                            gui.opened.insert(fold.clone());
                         }
                         cx.notify();
                     }))

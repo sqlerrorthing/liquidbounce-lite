@@ -96,8 +96,8 @@ pub(crate) struct ClickGui {
     moved: Vec<Category>,
     /// The modules whose settings show.
     unfolded: HashSet<&'static str>,
-    /// The names of the groups of settings that are folded up.
-    folded: HashSet<String>,
+    /// The names of the settings whose own settings or options show.
+    opened: HashSet<String>,
     dropdown: Option<Dropdown>,
     typing: Option<Typing>,
     motion: Motion,
@@ -142,7 +142,7 @@ impl ClickGui {
             panels: HashMap::new(),
             moved: Vec::new(),
             unfolded: HashSet::new(),
-            folded: HashSet::new(),
+            opened: HashSet::new(),
             dropdown: None,
             typing: None,
             motion: Motion::default(),

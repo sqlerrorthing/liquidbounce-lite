@@ -193,6 +193,10 @@ const FLY: (f64, f64) = (920.0, 148.0);
 const FLY_BIND: (f64, f64) = (985.0, 184.0);
 const FLY_BIND_ACTION: (f64, f64) = (1034.0, 184.0);
 
+// In the settings of KillAura, while everything is folded up.
+const TARGETS: (f64, f64) = (640.0, 405.0);
+const ROTATIONS: (f64, f64) = (640.0, 437.0);
+
 impl Game {
     fn left(&mut self, (x, y): (f64, f64)) {
         self.click(keys::MOUSE_LEFT, x, y);
@@ -477,10 +481,10 @@ fn settings_are_changed() {
     // A second click closes it, too.
     game.left(field);
     game.left(field);
+    game.left(TARGETS);
     game.left((695.0, 432.0));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Mobs)));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Players)));
-    // Its settings fold up with it.
     game.left((803.0, 464.0));
     assert!(!game.aura(|aura| aura.rotations.enabled));
 
@@ -526,38 +530,53 @@ fn numbers_are_typed() {
 fn a_group_folds_up() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    // How far down the panel goes.
+    // How far down the panel goes. All groups are folded up.
     let bottom = |game: &Game| {
         let mut rows = (200..HEIGHT).step_by(2).map(|y| y as f32);
         rows.find(|y| game.pixel(610.0, *y)[3] < 0.5)
     };
-    let before = bottom(&game).expect("the panel ends");
-    // The name, not the switch next to it.
-    let name = (640.0, 464.0);
-    game.left(name);
     let folded = bottom(&game).expect("the panel ends");
-    assert!(folded < before - 60.0, "{before} -> {folded}");
-    assert!(game.aura(|aura| aura.rotations.enabled));
-    game.left(name);
-    assert_eq!(bottom(&game), Some(before));
+    let is_enabled = |game: &Game| game.aura(|aura| aura.rotations.enabled);
+    // The name, not the switch next to it.
+    game.left(ROTATIONS);
+    let unfolded = bottom(&game).expect("the panel ends");
+    assert!(unfolded > folded + 60.0, "{folded} -> {unfolded}");
+    assert!(is_enabled(&game));
+
+    // The switch does not fold it, and it folds while it is off.
+    game.left((803.0, ROTATIONS.1));
+    assert!(!is_enabled(&game));
+    assert_eq!(bottom(&game), Some(unfolded));
+    game.left(ROTATIONS);
+    assert_eq!(bottom(&game), Some(folded));
+    game.left(ROTATIONS);
+    assert_eq!(bottom(&game), Some(unfolded));
+    assert!(!is_enabled(&game));
+    game.left(ROTATIONS);
+
+    // So does a multiple choice.
+    game.left(TARGETS);
+    assert!(bottom(&game) > Some(folded + 20.0));
+    game.left(TARGETS);
+    assert_eq!(bottom(&game), Some(folded));
 }
 
 #[test]
 fn texts_and_colors_are_edited() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    game.left((760.0, 648.0));
+    game.left((760.0, 528.0));
     game.key(keys::END);
     game.key(keys::BACKSPACE);
     game.gui.text("!".into());
     game.settle();
     assert_eq!(game.aura(|aura| aura.message.clone()), "Hell!");
 
-    game.left((720.0, 737.0));
+    game.left((720.0, 617.0));
     game.gui.text("Alex".into());
     game.settle();
     game.key(keys::ENTER);
     assert_eq!(game.aura(|aura| aura.friends.clone()), ["Steve", "Alex"]);
 
-    game.left((809.0, 589.0));
+    game.left((809.0, 469.0));
 }
