@@ -2,7 +2,7 @@
 
 use events::Event;
 
-use crate::PlayerState;
+use crate::{MovementKeys, PlayerState, PlayerView, Vec3};
 
 /// Which part of the game asks whether the player sprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,4 +33,71 @@ pub struct PlayerJumpEvent {
     pub yaw: f32,
     #[event(cancel)]
     pub cancelled: bool,
+}
+
+/// The game starts a tick.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct GameTickEvent {
+    /// `None` outside of a world.
+    pub player: Option<PlayerView>,
+    /// The keys that are down, whatever handlers of [`MovementInputEvent`] make of them.
+    pub keys: MovementKeys,
+}
+
+/// The local player ticks.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerTickEvent {
+    /// Whether the player is in water or lava.
+    pub in_liquid: bool,
+}
+
+/// The keys that move the player this tick; handlers change [`keys`](Self::keys).
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MovementInputEvent {
+    pub keys: MovementKeys,
+}
+
+/// The local player is moved, by itself or by something else.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct PlayerMoveEvent {
+    pub movement: Vec3,
+}
+
+/// The server puts the local player somewhere else.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerTeleportEvent;
+
+/// The server sets the health of the local player.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct HealthUpdateEvent {
+    pub health: f32,
+    pub previous_health: f32,
+}
+
+/// The player leaves the world, or enters another one.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldChangeEvent;
+
+/// The mouse turns the local player.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct MouseRotationEvent {
+    pub delta_x: f64,
+    pub delta_y: f64,
+    #[event(cancel)]
+    pub cancelled: bool,
+}
+
+/// How the camera shows the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Perspective {
+    FirstPerson,
+    ThirdPersonBack,
+    ThirdPersonFront,
+}
+
+/// Decides the perspective for the next tick; handlers change
+/// [`perspective`](Self::perspective).
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PerspectiveEvent {
+    pub perspective: Perspective,
 }

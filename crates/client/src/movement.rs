@@ -1,3 +1,5 @@
+use crate::{Rotation, Vec3};
+
 /// The movement keys that are down; LiquidBounce's `DirectionalInput`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DirectionalInput {
@@ -37,4 +39,19 @@ pub struct PlayerState {
     pub sneaking: bool,
     /// Slowed down by the item in use (eating, blocking, ...).
     pub slowed_by_item: bool,
+}
+
+/// The keys that move the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MovementKeys {
+    pub input: DirectionalInput,
+    pub jump: bool,
+    pub sneak: bool,
+}
+
+/// What the local player sees from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlayerView {
+    pub eyes: Vec3,
+    pub rotation: Rotation,
 }

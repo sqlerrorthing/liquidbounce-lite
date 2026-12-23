@@ -5,6 +5,7 @@
 //! crate patches the game and emits these events from it.
 
 pub mod event;
+mod math;
 pub mod modules;
 mod movement;
 
@@ -13,7 +14,8 @@ use std::sync::OnceLock;
 use events::EventBus;
 use module::ModuleManager;
 
-pub use movement::{DirectionalInput, PlayerState};
+pub use math::{Rotation, Vec3};
+pub use movement::{DirectionalInput, MovementKeys, PlayerState, PlayerView};
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
