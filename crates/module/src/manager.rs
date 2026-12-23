@@ -247,6 +247,10 @@ impl<M: Module> DynModule for ModuleInner<M> {
         }))
     }
 
+    fn default_value(&self, path: &str) -> Option<NodeValue> {
+        self.reg.read()?.module.default_value(path)
+    }
+
     fn export(&self) -> Node {
         let (bind, hidden) = {
             let state = self.state.lock();

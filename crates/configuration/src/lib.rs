@@ -242,6 +242,17 @@ pub trait Config: Value + Group + Sized {
         (self as &mut dyn Group).set(path, value)
     }
 
+    /// What the value at a dotted `path` is at first, before anything changes it;
+    /// LiquidBounce's `Value.defaultValue`. In a mode, that is a value of the selected one.
+    fn default_value(&self, path: &str) -> Option<NodeValue>
+    where
+        Self: Default,
+    {
+        let mut defaults = Self::default();
+        let default = group::find_default(&mut defaults, self, path)?;
+        Some(default.export().value)
+    }
+
     /// Applies the values of a schema tree (see [`Node::values`]).
     fn import_schema(&mut self, node: &Node) -> Result<(), Error> {
         let values = serde_json::to_value(node.values()).map_err(|e| Error::new("", e))?;

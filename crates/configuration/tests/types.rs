@@ -229,6 +229,24 @@ fn modes_keep_every_mode() {
 }
 
 #[test]
+fn defaults_are_those_of_the_selected_mode() {
+    let mut aura = Aura::default();
+    aura.mode.select_name("Motion");
+    aura.set("mode.speed", 4.0f32).unwrap();
+    let changed = aura.export_schema("Aura");
+
+    let default = aura.default_value("mode.speed").unwrap();
+    assert!(
+        matches!(default, NodeValue::Float { value: 1.0, .. }),
+        "{default:?}"
+    );
+    let default = aura.default_value("mode").unwrap();
+    assert!(matches!(default, NodeValue::Mode { ref value, .. } if value == "Vanilla"));
+    assert_eq!(aura.default_value("mode.glide"), None);
+    assert_eq!(aura.export_schema("Aura"), changed);
+}
+
+#[test]
 fn configs_listen_through_handlers_methods() {
     let bus = EventBus::new();
     let aura = bus.register(Aura::default());
