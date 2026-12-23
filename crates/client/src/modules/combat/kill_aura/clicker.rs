@@ -7,7 +7,7 @@ use configuration::Config;
 use super::scene::Scene;
 use crate::clicking::{ClickPlan, ClickRate, ClickTechnique};
 use crate::math::random;
-use crate::world::{WeaponKind, World};
+use crate::world::World;
 
 /// How long to wait for the attack cooldown.
 #[derive(Config, Debug)]
@@ -37,15 +37,14 @@ impl ItemCooldown {
     /// Whether the player may attack in so many ticks.
     fn is_over_in(&mut self, ticks: i32, scene: &Scene) -> bool {
         let next = *self.next.get_or_insert_with(|| random(&self.minimum));
-        let weapon = &scene.player.weapon;
         let breaks_shield = || {
             let target = scene.target();
-            weapon.kind == WeaponKind::Axe && target.is_some_and(|t| scene.world.blocks_hits(t.id))
+            scene.breaks_shields && target.is_some_and(|t| scene.world.blocks_hits(t.id))
         };
         let loses_target = || u32::try_from(ticks).is_ok_and(|t| scene.loses_target_in(t + 1));
         scene.cooldown_progress(ticks) >= next
             || self.ignore_on_shield_break && breaks_shield()
-            || self.ignore_on_mace_smash && weapon.smashes
+            || self.ignore_on_mace_smash && scene.smashes
             || self.ignore_when_exiting_range && loses_target()
     }
 }

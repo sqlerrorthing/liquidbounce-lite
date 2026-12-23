@@ -3,6 +3,7 @@
 //! They ask on the game's thread, while a hook emits an event.
 
 use client::item::Hand;
+use client::weapon::Weapons;
 use client::world::{self, AttackRange, Crosshair, Shapes, Weapon, WeaponKind, World};
 use client::{Aabb, DVec3, Rotation};
 use patchit::jni::JavaVM;
@@ -17,8 +18,7 @@ use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::component::{
     DataComponentGetter, DataComponentHolder, DataComponents,
 };
-use crate::net::minecraft::core::{BlockPos, HolderSet, TypedInstance};
-use crate::net::minecraft::tags::ItemTags;
+use crate::net::minecraft::core::{BlockPos, HolderSet};
 use crate::net::minecraft::world::InteractionHand;
 use crate::net::minecraft::world::effect::MobEffects;
 use crate::net::minecraft::world::entity::ai::attributes::Attributes;
@@ -36,11 +36,12 @@ use crate::player::{clip, dvec3, is_chest_open, is_inventory_open, player_view, 
 use crate::simulation;
 use crate::status::{enchantment_level, unsigned};
 use crate::target::{entity_status, is};
+use crate::weapon::{read_weapons, weapon_kind};
 
 /// What a server calls the score under the names of players if it is their health.
 const HEALTH_NAMES: [&str; 5] = ["❤", "HP", "Health", "Здоровья", "Здоровье"];
 /// A weapon that attacks this often has no cooldown.
-const NO_COOLDOWN_SPEED: f64 = 20.0;
+pub const NO_COOLDOWN_SPEED: f64 = 20.0;
 
 /// Whatever world the player is in.
 #[derive(Debug)]
@@ -49,6 +50,10 @@ pub struct GameWorld;
 impl World for GameWorld {
     fn player(&self) -> Option<world::LocalPlayer> {
         ask(|env, game| game.read_player(env))
+    }
+
+    fn weapons(&self) -> Weapons {
+        ask(|env, game| read_weapons(env, &game.player)).unwrap_or_default()
     }
 
     fn entities(&self, distance: f64) -> Vec<world::Entity> {
@@ -278,15 +283,16 @@ impl Game<'_> {
         let knockback = Enchantments::knockback(env)?;
         let features = self.level.enabled_features(env)?;
         let range = living.get_attack_range_with(env, &stack)?;
+        let kind = weapon_kind(env, &stack)?;
         Ok(Weapon {
-            kind: weapon_kind(env, &stack)?,
+            kind,
             empty: stack.is_empty(env)?,
             has_knockback: enchantment_level(env, &stack, &knockback)? > 0,
             has_custom_name: !stack.get_custom_name(env)?.is_null(),
             usable: stack.is_item_enabled(env, &features)?
                 && !player.cannot_attack_with_item(env, &stack, 0)?,
             needs_charge: components.has(env, &charge)?,
-            smashes: MaceItem::can_smash_attack(env, living)?,
+            smashes: kind == WeaponKind::Mace && MaceItem::can_smash_attack(env, living)?,
             blocks: blocks(env, &stack)?,
             range: AttackRange {
                 min: range.effective_min_range(env, &self.player)?.into(),
@@ -478,21 +484,6 @@ impl<'local> HealthScores<'local> {
             Some(score.value(env)? as f32)
         })
     }
-}
-
-fn weapon_kind(env: &mut Env, stack: &ItemStack) -> Result<WeaponKind> {
-    let (swords, axes) = (ItemTags::swords(env)?, ItemTags::axes(env)?);
-    let item = stack.get_item(env)?;
-    let stack: &TypedInstance = stack.as_ref();
-    Ok(if stack.is_tag_key(env, &swords)? {
-        WeaponKind::Sword
-    } else if stack.is_tag_key(env, &axes)? {
-        WeaponKind::Axe
-    } else if env.as_cast::<MaceItem>(&item).is_ok() {
-        WeaponKind::Mace
-    } else {
-        WeaponKind::Other
-    })
 }
 
 /// Whether using the item blocks hits.
