@@ -4,7 +4,8 @@ use std::ops::RangeInclusive;
 
 use configuration::events::{Ctx, Event, EventBus};
 use configuration::{
-    Color, Config, Group, Kind, Modes, MultiChoice, NodeValue, OrderedChoice, Toggleable, handlers,
+    Axis, Color, Config, Curve, Group, Kind, Modes, MultiChoice, NodeValue, OrderedChoice,
+    Toggleable, handlers,
 };
 use serde_json::json;
 
@@ -162,6 +163,35 @@ fn ranges_colors_and_multi_choices() {
 
     assert!("#ABC".parse::<Color>().unwrap() == Color::rgb(0xAA, 0xBB, 0xCC));
     assert!("nope".parse::<Color>().is_err());
+}
+
+#[derive(Config)]
+struct Spin {
+    #[config(y = Axis::new("Degrees", -180.0..=180.0), default = Curve::new([(0.0, 90.0)]))]
+    curve: Curve,
+}
+
+#[test]
+fn curves_stay_within_their_axes() {
+    let mut spin = Spin::default();
+    let points = json!([[1.5, 300.0], [0.0, -45.0], [0.5, 10.0]]);
+    spin.update(json!({ "curve": points })).unwrap();
+    let normalized = json!({ "curve": [[0.0, -45.0], [0.5, 10.0], [1.0, 180.0]] });
+    assert_eq!(serde_json::to_value(&spin).unwrap(), normalized);
+
+    let mut loaded = Spin::default();
+    loaded.load_bytes(&spin.to_bytes().unwrap()).unwrap();
+    assert_eq!(loaded.curve, spin.curve);
+
+    let schema = spin.export_schema("Spin");
+    let NodeValue::Curve { x, y, .. } = &schema.find("curve").unwrap().value else {
+        panic!("{schema:?}");
+    };
+    assert_eq!((x.min, x.max), (0.0, 1.0));
+    assert_eq!((y.label.as_str(), y.min, y.max), ("Degrees", -180.0, 180.0));
+    let mut imported = Spin::default();
+    imported.import_schema(&schema).unwrap();
+    assert_eq!(imported.curve, spin.curve);
 }
 
 #[test]

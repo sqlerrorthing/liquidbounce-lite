@@ -1,9 +1,7 @@
-use configuration::{Color, Config, Modes};
+use configuration::{Axis, Color, Config, Curve, Modes};
 
 use super::HeightMode;
-use crate::Vec2;
 use crate::event::WorldRenderEvent;
-use crate::math::curve_at;
 use crate::render::{Picture, Shape, clock};
 use crate::world::Entity;
 
@@ -55,9 +53,13 @@ pub struct Scale {
 /// Turns the picture.
 #[derive(Config, Debug)]
 pub struct Rotate {
-    /// How far it is turned at which time. In between it turns smoothly.
-    #[config(default = vec![Turn::default(), Turn { progress: 1.0, degrees: 0.0 }])]
-    pub curve: Vec<Turn>,
+    /// How far it is turned at which part of the period.
+    #[config(
+        x = Axis::new("Progress", 0.0..=1.0),
+        y = Axis::new("Degrees", -180.0..=180.0),
+        default = Curve::new([(0.0, 0.0), (1.0, 0.0)])
+    )]
+    pub curve: Curve,
     /// How long it takes to get to the end of the curve.
     #[config(range = 10..=20_000, default = 1000, suffix = "ms")]
     pub period: u32,
@@ -66,32 +68,18 @@ pub struct Rotate {
     pub symmetric: bool,
 }
 
-/// A point of a curve.
-#[derive(Config, Debug)]
-pub struct Turn {
-    /// The part of the period that is over then.
-    #[config(range = 0.0..=1.0)]
-    pub progress: f32,
-    #[config(range = -180.0..=180.0)]
-    pub degrees: f32,
-}
-
 impl Rotate {
     /// The degrees at a time, in milliseconds.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     fn degrees_at(&self, millis: u128) -> f32 {
         let period = u128::from(self.period);
         let progress = |millis: u128| millis as f32 / period as f32;
-        let progress = if self.symmetric {
+        self.curve.at(if self.symmetric {
             let progress = progress(millis % (period * 2));
             progress.min(2.0 - progress)
         } else {
             progress(millis % period)
-        };
-        let point = |turn: &Turn| Vec2::new(turn.progress, turn.degrees);
-        let mut points: Vec<Vec2> = self.curve.iter().map(point).collect();
-        points.sort_by(|a, b| a.x.total_cmp(&b.x));
-        curve_at(&points, progress)
+        })
     }
 }
 

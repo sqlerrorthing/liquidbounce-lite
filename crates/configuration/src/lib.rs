@@ -2,7 +2,7 @@
 //!
 //! * `#[derive(Config)]` on a struct with named fields makes a **group**; every field is
 //!   a value: `bool`, numbers (sliders with a `range`), `RangeInclusive` of numbers
-//!   (`intRange`/`floatRange`), `String`, [`Color`], `Vec<T>`, nested configs,
+//!   (`intRange`/`floatRange`), `String`, [`Color`], [`Curve`], `Vec<T>`, nested configs,
 //!   choice/mode enums, [`MultiChoice<E>`] (`multiEnumChoice`), [`Modes<E>`] (a mode
 //!   group that keeps every mode's settings), [`Toggleable<T>`], or a type of your own
 //!   (implement [`Value`] and [`Setting`]; export it as [`NodeValue::Custom`]). Field settings go in `#[config(...)]`, descriptions come from
@@ -93,6 +93,7 @@ extern crate self as configuration;
 pub mod binary;
 mod choice;
 mod color;
+mod curve;
 mod error;
 mod field;
 pub mod group;
@@ -106,13 +107,14 @@ mod value;
 
 pub use choice::{Choice, Variant};
 pub use color::{Color, ParseColorError};
+pub use curve::{Axis, Curve, CurveOptions};
 pub use error::{Error, SetError, SetErrorReason};
 pub use field::{Field, FieldMut, FieldRef};
 pub use group::{Group, Identifier, change, find, find_mut, visit, visit_mut};
 pub use modes::Modes;
 pub use multi::{MultiChoice, MultiChoiceOptions, OrderedChoice};
 pub use options::{NumberOptions, Setting, TextOptions};
-pub use schema::{Node, NodeValue, Values};
+pub use schema::{AxisNode, Node, NodeValue, Values};
 pub use seed::InPlace;
 pub use toggleable::Toggleable;
 pub use value::{Kind, Value};

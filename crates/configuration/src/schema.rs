@@ -1,3 +1,4 @@
+use glam::Vec2;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -102,6 +103,13 @@ pub enum NodeValue {
     Color {
         value: String,
     },
+    Curve {
+        /// The points, each as `[x, y]`.
+        value: Vec<Vec2>,
+        x: AxisNode,
+        y: AxisNode,
+        tension: f32,
+    },
     MultiChoice {
         value: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -152,6 +160,14 @@ pub enum NodeValue {
     },
 }
 
+/// An [`Axis`](crate::Axis) of a curve.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AxisNode {
+    pub label: String,
+    pub min: f32,
+    pub max: f32,
+}
+
 impl NodeValue {
     pub fn kind(&self) -> Kind {
         match self {
@@ -161,6 +177,7 @@ impl NodeValue {
             Self::IntRange { .. } => Kind::IntRange,
             Self::FloatRange { .. } => Kind::FloatRange,
             Self::Color { .. } => Kind::Color,
+            Self::Curve { .. } => Kind::Curve,
             Self::MultiChoice { .. } => Kind::MultiChoice,
             Self::Text { .. } => Kind::Text,
             Self::Choice { .. } => Kind::Choice,
@@ -231,6 +248,7 @@ impl Serialize for Values<'_> {
             | NodeValue::Color { value } => serializer.serialize_str(value),
             NodeValue::IntRange { value, .. } => (value[0]..=value[1]).serialize(serializer),
             NodeValue::FloatRange { value, .. } => (value[0]..=value[1]).serialize(serializer),
+            NodeValue::Curve { value, .. } => value.serialize(serializer),
             NodeValue::MultiChoice { value, .. } => value.serialize(serializer),
             NodeValue::Custom { value, .. } => value.serialize(serializer),
             NodeValue::Mode { value, fields, .. } => {

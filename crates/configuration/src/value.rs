@@ -22,6 +22,8 @@ pub enum Kind {
     Text,
     /// A [`Color`](crate::Color).
     Color,
+    /// A [`Curve`](crate::Curve).
+    Curve,
     /// Any number of options of a choice ([`MultiChoice`](crate::MultiChoice),
     /// LiquidBounce's `multiEnumChoice`).
     MultiChoice,
