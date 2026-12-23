@@ -1,5 +1,7 @@
 //! What the events at the start of a tick tell about the local player.
 
+use std::cell::Cell;
+
 use client::Client;
 use client::event::{EquipmentEvent, PlayerUpdateEvent};
 use client::item::{Equipment, Hand, ItemKind, Stack};
@@ -12,6 +14,7 @@ use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::Holder;
 use crate::net::minecraft::core::component::{DataComponentHolder, DataComponents};
+use crate::net::minecraft::resources::ResourceKey;
 use crate::net::minecraft::world::InteractionHand;
 use crate::net::minecraft::world::effect::MobEffects;
 use crate::net::minecraft::world::entity::player::Player;
@@ -151,11 +154,23 @@ fn item_kind(env: &mut Env, stack: &ItemStack) -> Result<ItemKind> {
 
 fn has_mending(env: &mut Env, stack: &ItemStack) -> Result<bool> {
     let mending = Enchantments::mending(env)?;
-    let enchantments = stack.get_enchantments(env)?.key_set(env)?;
-    any(env, enchantments, |env, enchantment| {
+    Ok(enchantment_level(env, stack, &mending)? > 0)
+}
+
+/// The level of an enchantment, 0 without it.
+pub fn enchantment_level(env: &mut Env, stack: &ItemStack, kind: &ResourceKey) -> Result<u32> {
+    let enchantments = stack.get_enchantments(env)?;
+    let level = Cell::new(0);
+    let kinds = enchantments.key_set(env)?;
+    any(env, kinds, |env, enchantment| {
         let enchantment = env.cast_local::<Holder>(enchantment)?;
-        Ok(enchantment.is_resource_key(env, &mending)?)
-    })
+        let found = enchantment.is_resource_key(env, kind)?;
+        if found {
+            level.set(unsigned(enchantments.get_level(env, &enchantment)?));
+        }
+        Ok(found)
+    })?;
+    Ok(level.get())
 }
 
 /// Whether an orb flies to the player, faster than the player moves.
@@ -201,6 +216,6 @@ fn any<'local>(
 }
 
 /// A count of the game, which has no unsigned numbers.
-fn unsigned(count: i32) -> u32 {
+pub fn unsigned(count: i32) -> u32 {
     count.try_into().unwrap_or(0)
 }

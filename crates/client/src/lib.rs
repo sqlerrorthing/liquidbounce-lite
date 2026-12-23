@@ -8,12 +8,15 @@ pub mod action;
 pub mod combat;
 pub mod event;
 pub mod hotbar;
+pub mod inventory;
 pub mod item;
 mod math;
 pub mod modules;
 mod movement;
+pub mod registry;
 pub mod request;
 pub mod rotation;
+pub mod target;
 pub mod timer;
 
 use std::sync::OnceLock;
@@ -23,9 +26,10 @@ use combat::CombatManager;
 use event::WorldChangeEvent;
 use events::EventBus;
 use hotbar::SilentHotbar;
+use inventory::InventoryManager;
 use module::ModuleManager;
 
-pub use glam::DVec3;
+pub use glam::{DVec3, Vec2};
 pub use math::Rotation;
 pub use movement::{
     DirectionalInput, MovementKeys, PlayerState, PlayerStatus, PlayerView, UsedItem,
@@ -81,6 +85,11 @@ impl Client {
         self.bus().shared()
     }
 
+    /// What the player does in the inventory.
+    pub fn inventory(&self) -> InventoryManager {
+        self.bus().shared()
+    }
+
     /// What modules want the player to do.
     pub fn actions(&self) -> PlayerActions {
         self.bus().shared()
@@ -92,6 +101,7 @@ impl Client {
         self.hotbar().tick();
         self.timer().tick();
         self.combat().tick();
+        self.inventory().tick();
     }
 
     /// Called by the game when the player leaves a world or enters another one: nothing
@@ -101,6 +111,7 @@ impl Client {
         self.hotbar().reset();
         self.timer().reset();
         self.combat().reset();
+        self.inventory().reset();
         self.actions().take();
         self.bus().post(WorldChangeEvent);
     }

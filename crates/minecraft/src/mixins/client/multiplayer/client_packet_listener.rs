@@ -1,17 +1,21 @@
 use std::cell::Cell;
 
 use client::event::{HealthUpdateEvent, PlayerTeleportEvent, ServerSlotEvent};
+use client::inventory::InventoryPacket;
 use client::{Client, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
 
-use crate::actions;
+use crate::java::JavaList;
 use crate::net::minecraft::client::multiplayer::ClientPacketListener;
 use crate::net::minecraft::network::protocol::game::{
-    ClientboundPlayerPositionPacket, ClientboundPlayerRotationPacket, ClientboundSetHealthPacket,
-    ClientboundSetHeldSlotPacket,
+    ClientboundContainerClosePacket, ClientboundContainerSetContentPacket,
+    ClientboundContainerSetSlotPacket, ClientboundOpenScreenPacket,
+    ClientboundPlayerPositionPacket, ClientboundPlayerRotationPacket,
+    ClientboundSetCursorItemPacket, ClientboundSetHealthPacket, ClientboundSetHeldSlotPacket,
 };
 use crate::player::{keep_camera, local_player, player_view};
+use crate::{actions, inventory};
 
 thread_local! {
     /// Where the camera looked before the packet that is being handled.
@@ -125,5 +129,54 @@ impl ClientPacketListenerMixin {
             }
         }
         Ok(())
+    }
+
+    #[inject(
+        method = "handleOpenScreen",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn container_opened(_packet: ClientboundOpenScreenPacket) {
+        inventory::tell(InventoryPacket::Opened);
+    }
+
+    #[inject(
+        method = "handleContainerClose",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn container_closed(_packet: ClientboundContainerClosePacket) {
+        inventory::tell(InventoryPacket::Closed);
+    }
+
+    #[inject(
+        method = "handleContainerContent",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn container_content(
+        env: &mut Env,
+        packet: ClientboundContainerSetContentPacket,
+    ) -> Result<()> {
+        let (menu, carried) = (packet.container_id(env)?, packet.carried_item(env)?);
+        let items = packet.items(env)?;
+        let items = env.cast_local::<JavaList>(items)?;
+        inventory::received_content(env, menu, &items, &carried)
+    }
+
+    #[inject(
+        method = "handleContainerSetSlot",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn container_slot(env: &mut Env, packet: ClientboundContainerSetSlotPacket) -> Result<()> {
+        let (menu, slot) = (packet.get_container_id(env)?, packet.get_slot(env)?);
+        let item = packet.get_item(env)?;
+        inventory::received_slot(env, menu, slot, &item)
+    }
+
+    #[inject(
+        method = "handleSetCursorItem",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn cursor_item(env: &mut Env, packet: ClientboundSetCursorItemPacket) -> Result<()> {
+        let item = packet.contents(env)?;
+        inventory::received_carried(env, &item)
     }
 }

@@ -1,11 +1,16 @@
-use client::modules::render::{BodyPart, Rotations};
+use client::modules::render::{BodyPart, DoRender, Rotations};
 use client::{Client, Rotation};
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
+use crate::anti_blind::hides;
 use crate::camera;
+use crate::chams;
 use crate::net::minecraft::client::renderer::entity::LivingEntityRenderer;
-use crate::net::minecraft::client::renderer::entity::state::LivingEntityRenderState;
+use crate::net::minecraft::client::renderer::entity::state::{
+    EntityRenderState, LivingEntityRenderState,
+};
+use crate::net::minecraft::client::renderer::rendertype::RenderType;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::player::is_local_player;
 
@@ -70,6 +75,51 @@ impl LivingEntityRendererMixin {
         } else {
             original
         }
+    }
+
+    #[inject(
+        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        at = head,
+        cancellable
+    )]
+    fn hide_invisible(
+        env: &mut Env,
+        #[local(args_only)] state: LivingEntityRenderState,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
+        if hides(DoRender::InvisibleEntities)
+            && AsRef::<EntityRenderState>::as_ref(&state).is_invisible(env)?
+        {
+            ci.cancel(env)?;
+        }
+        Ok(())
+    }
+
+    #[inject(
+        method = "extractRenderState(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;F)V",
+        at = return
+    )]
+    fn track_entity(
+        env: &mut Env,
+        entity: LivingEntity,
+        state: LivingEntityRenderState,
+        _partial_ticks: f32,
+    ) -> Result<()> {
+        let state = AsRef::<EntityRenderState>::as_ref(&state);
+        chams::track_entity(env, entity.as_ref(), state)
+    }
+
+    #[modify_expression_value(
+        method = "getRenderType",
+        at = invoke("Lnet/minecraft/client/model/EntityModel;renderType(Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderType;")
+    )]
+    fn track_model(
+        env: &mut Env,
+        original: RenderType,
+        #[local(args_only)] state: LivingEntityRenderState,
+    ) -> Result<RenderType> {
+        chams::track_model(env, AsRef::<EntityRenderState>::as_ref(&state), &original)?;
+        Ok(original)
     }
 }
 

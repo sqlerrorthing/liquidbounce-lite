@@ -1,16 +1,15 @@
 use client::modules::movement::PushBy;
+use client::modules::render::DoRender;
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::anti_blind::{cancel_if_hidden, hides};
+use crate::java::JavaList;
 use crate::net::minecraft::client::multiplayer::ClientLevel;
+use crate::net::minecraft::core::particles::{ParticleOptions, ParticleTypes};
 use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::phys::AABB;
 use crate::player::prevents_push;
-
-patchit::java_class! {
-    JavaList => java.util.List,
-    methods { static fn of() -> JavaList },
-}
 
 #[mixin(target = ClientLevel)]
 pub struct ClientLevelMixin;
@@ -30,5 +29,38 @@ impl ClientLevelMixin {
             ci.set_return_value(env, none)?;
         }
         Ok(())
+    }
+
+    #[inject(
+        method = "addParticle(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)V",
+        at = head,
+        cancellable
+    )]
+    fn hide_explosion(
+        env: &mut Env,
+        #[local(args_only)] particle: ParticleOptions,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
+        if !hides(DoRender::ExplosionParticles) {
+            return Ok(());
+        }
+        let kind = particle.get_type(env)?;
+        let explosion = ParticleTypes::explosion(env)?;
+        let emitter = ParticleTypes::explosion_emitter(env)?;
+        if env.is_same_object(&kind, &explosion)? || env.is_same_object(&kind, &emitter)? {
+            ci.cancel(env)?;
+        }
+        Ok(())
+    }
+
+    /// The pieces of blocks that an explosion destroys.
+    #[inject(method = "trackExplosionEffects", at = head, cancellable)]
+    fn hide_exploded_blocks(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_hidden(env, ci, DoRender::BlockBreakParticles)
+    }
+
+    #[inject(method = "addDestroyBlockEffect", at = head, cancellable)]
+    fn hide_broken_block(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_hidden(env, ci, DoRender::BlockBreakParticles)
     }
 }

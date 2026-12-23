@@ -1,7 +1,9 @@
 use client::Client;
+use client::modules::render::DoRender;
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::anti_blind::hides;
 use crate::camera;
 use crate::net::minecraft::client::renderer::GameRenderer;
 use crate::net::minecraft::client::{CameraType, DeltaTracker};
@@ -33,6 +35,19 @@ impl GameRendererMixin {
         match local_player(env)? {
             Some(player) => turn_camera(env, &player, rotation),
             None => Ok(()),
+        }
+    }
+
+    /// How much a portal or nausea distorts the world.
+    #[modify_expression_value(
+        method = "renderLevel",
+        at = invoke("Ljava/lang/Math;max(FF)F", ordinal = 0)
+    )]
+    fn distortion(original: f32) -> f32 {
+        if hides(DoRender::Nausea) {
+            0.0
+        } else {
+            original
         }
     }
 }

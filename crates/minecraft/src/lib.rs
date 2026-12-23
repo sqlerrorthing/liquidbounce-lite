@@ -18,12 +18,19 @@
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
 mod actions;
+mod anti_blind;
+mod breaking;
 mod camera;
+mod chams;
 mod click_gui;
+mod gpu;
+mod inventory;
+mod java;
 pub mod mixins;
 mod player;
 mod reach;
 mod status;
+mod target;
 
 use client::Client;
 use module::ModuleManager;

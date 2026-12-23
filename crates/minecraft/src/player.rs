@@ -13,7 +13,7 @@ use crate::net::minecraft::client::gui::screens::LevelLoadingScreen;
 use crate::net::minecraft::client::gui::screens::inventory::AbstractContainerScreen;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::client::{Minecraft, Options};
-use crate::net::minecraft::world::entity::player::Input;
+use crate::net::minecraft::world::entity::player::{Input, Player};
 use crate::net::minecraft::world::entity::projectile::ProjectileUtil;
 use crate::net::minecraft::world::entity::{Entity, EntitySelector};
 use crate::net::minecraft::world::level::{
@@ -40,6 +40,18 @@ thread_local! {
 pub fn local_player<'local>(env: &mut Env<'local>) -> Result<Option<LocalPlayer<'local>>> {
     let player = Minecraft::get_instance(env)?.player(env)?;
     Ok((!player.is_null()).then_some(player))
+}
+
+/// The hotbar slot the player uses for the server.
+pub fn selected_slot(env: &mut Env, player: &LocalPlayer) -> Result<usize> {
+    let slot = match silent_slot() {
+        Some(slot) => slot,
+        None => {
+            let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
+            inventory.get_selected_slot(env)?
+        }
+    };
+    Ok(slot.try_into().unwrap_or(0))
 }
 
 pub fn is_local_player<'object>(

@@ -2,10 +2,14 @@ use std::cell::Cell;
 
 use client::Client;
 use client::event::PlayerJumpEvent;
+use client::modules::render::DoRender;
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::anti_blind::hides;
+use crate::net::minecraft::core::component::{DataComponentHolder, DataComponents};
 use crate::net::minecraft::world::entity::{Entity, LivingEntity};
+use crate::net::minecraft::world::item::ItemStack;
 use crate::net::minecraft::world::phys::Vec3;
 use crate::player::{corrected, is_local_player, local_player, player_state, view_vector};
 
@@ -74,5 +78,24 @@ impl LivingEntityMixin {
             Some(rotation) => view_vector(env, rotation),
             None => Ok(original),
         }
+    }
+
+    #[inject(method = "spawnItemParticles", at = head, cancellable)]
+    fn hide_eating(
+        env: &mut Env,
+        #[local(args_only)] stack: ItemStack,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
+        if !hides(DoRender::EatParticles) {
+            return Ok(());
+        }
+        let food = DataComponents::food(env)?;
+        if env
+            .cast_local::<DataComponentHolder>(stack)?
+            .has(env, &food)?
+        {
+            ci.cancel(env)?;
+        }
+        Ok(())
     }
 }

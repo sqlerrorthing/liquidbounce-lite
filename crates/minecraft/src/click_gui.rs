@@ -17,13 +17,13 @@ use gui::{CursorStyle, Gui, Look, Pop};
 use module::{Input, InputAction, InputDevice, ModuleHandle, keys};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy, Insn, Opcode};
 use patchit::jni::objects::JClass;
-use patchit::jni::strings::JNIStr;
 use patchit::jni::{jni_sig, jni_str};
 use patchit::prelude::*;
 use patchit::{Error, Result};
 
 use crate::com::mojang::blaze3d::platform::Window;
 use crate::com::mojang::blaze3d::platform::cursor::CursorTypes;
+use crate::java::define_class;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::gui::GuiGraphicsExtractor;
 use crate::net::minecraft::client::gui::screens::Screen;
@@ -375,11 +375,6 @@ impl Overlay {
     }
 }
 
-#[allow(clippy::cast_possible_wrap)]
-const fn int(size: u32) -> i32 {
-    size as i32
-}
-
 /// The size of the game's GUI in pixels. Rounding to its scale can make it a bit larger
 /// than the window; a picture of the window's size would be stretched.
 fn picture_size(env: &mut Env, window: &Window) -> Result<(u32, u32)> {
@@ -445,15 +440,4 @@ fn define_screen<'local>(env: &mut Env<'local>) -> Result<JClass<'local>> {
         jni_str!(jni = patchit::jni, "liquidbounce/ClickGuiScreen"),
         &bytes,
     )
-}
-
-/// Makes a class next to the game's.
-fn define_class<'local>(
-    env: &mut Env<'local>,
-    name: &JNIStr,
-    bytes: &[u8],
-) -> Result<JClass<'local>> {
-    let minecraft = Minecraft::get_instance(env)?;
-    let loader = env.get_object_class(&minecraft)?.get_class_loader(env)?;
-    Ok(env.define_class(Some(name), &loader, bytes)?)
 }

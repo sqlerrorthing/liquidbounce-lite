@@ -1,10 +1,12 @@
 use client::Client;
-use client::modules::render::FreeCam;
+use client::modules::render::{DoRender, FreeCam};
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::anti_blind::cancel_if_hidden;
 use crate::net::minecraft::client::gui::{GuiGraphicsExtractor, Hud};
 use crate::net::minecraft::client::{CameraType, DeltaTracker};
+use crate::net::minecraft::resources::Identifier;
 use crate::net::minecraft::world::entity::LivingEntity;
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::Vec3;
@@ -70,5 +72,42 @@ impl HudMixin {
         original: CameraType<'env>,
     ) -> Result<CameraType<'env>> {
         camera::perspective(env, original)
+    }
+
+    #[inject(method = "extractSpyglassOverlay", at = head, cancellable)]
+    fn hide_spyglass(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_hidden(env, ci, DoRender::SpyglassOverlay)
+    }
+
+    #[inject(method = "extractPortalOverlay", at = head, cancellable)]
+    fn hide_portal(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_hidden(env, ci, DoRender::PortalOverlay)
+    }
+
+    #[inject(method = "extractTitle", at = head, cancellable)]
+    fn hide_title(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_hidden(env, ci, DoRender::Title)
+    }
+
+    #[inject(method = "extractConfusionOverlay", at = head, cancellable)]
+    fn hide_nausea(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_hidden(env, ci, DoRender::Nausea)
+    }
+
+    /// What a pumpkin on the head and powder snow cover the screen with.
+    #[inject(method = "extractTextureOverlay", at = head, cancellable)]
+    fn hide_texture(
+        env: &mut Env,
+        #[local(args_only)] texture: Identifier,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
+        let path = texture.get_path(env)?.to_string();
+        match path.as_str() {
+            "textures/misc/pumpkinblur.png" => cancel_if_hidden(env, ci, DoRender::PumpkinBlur),
+            "textures/misc/powder_snow_outline.png" => {
+                cancel_if_hidden(env, ci, DoRender::PowderSnowFog)
+            }
+            _ => Ok(()),
+        }
     }
 }

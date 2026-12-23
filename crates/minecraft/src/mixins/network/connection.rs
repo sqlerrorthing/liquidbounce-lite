@@ -2,6 +2,7 @@ use client::{Client, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::inventory;
 use crate::net::minecraft::network::Connection;
 use crate::net::minecraft::network::protocol::Packet;
 use crate::net::minecraft::network::protocol::game::{
@@ -19,6 +20,18 @@ impl ConnectionMixin {
     fn track_rotation(env: &mut Env, packet: Packet) -> Result<()> {
         if let Some(rotation) = sent_rotation(env, &packet)? {
             Client::get().rotations().sent(rotation);
+        }
+        Ok(())
+    }
+
+    #[inject(
+        method = "send(Lnet/minecraft/network/protocol/Packet;)V",
+        at = head,
+        cancellable
+    )]
+    fn track_inventory(env: &mut Env, packet: Packet, ci: &mut CallbackInfo) -> Result<()> {
+        if !inventory::sending(env, &packet)? {
+            ci.cancel(env)?;
         }
         Ok(())
     }
