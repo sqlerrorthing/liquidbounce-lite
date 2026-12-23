@@ -1,10 +1,10 @@
-//! The tabs next to the search field, and the one with the settings of the client itself:
+//! The tabs above the search field, and the one with the settings of the client itself:
 //! every module of [`Category::Client`] is a section there, instead of a row in a panel.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::switch::Switch;
 use gpui_component::{Icon, Sizable, h_flex, v_flex};
@@ -19,8 +19,6 @@ use crate::model::{ModuleState, title};
 const WIDTH: f32 = 620.0;
 /// With less room than this the sections are below each other.
 const TWO_COLUMNS: f32 = 520.0;
-/// With less room than this the tabs next to the search field are only icons.
-const TAB_NAMES: f32 = 780.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Tab {
@@ -62,15 +60,9 @@ impl Tab {
 }
 
 impl ClickGui {
-    /// Whether there is no room for the tabs with their names.
-    pub(super) fn is_narrow(window: &Window) -> bool {
-        window.viewport_size().width < px(TAB_NAMES)
-    }
-
-    /// To the left of the search field, which stays in the middle.
+    /// The choice of a tab, above the search field.
     pub(super) fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = self.palette;
-        let is_narrow = Self::is_narrow(window);
         let tabs = Tab::ALL.map(|tab| {
             let on = self.motion.switch(&tab.motion(), self.tab == tab, window);
             let id = format!("choose-{}", tab.name());
@@ -100,15 +92,11 @@ impl ClickGui {
                 .active(|tab| tab.opacity(0.8))
                 .on_click(cx.listener(move |gui, _, window, cx| gui.show_tab(tab, window, cx)))
                 .child(Icon::empty().path(tab.icon()).size(px(15.0)))
-                .when(!is_narrow, |button| button.child(tab.name()))
+                .child(tab.name())
         });
         h_flex()
             .id("tabs")
             .occlude()
-            .absolute()
-            .top_0()
-            .right(relative(1.0))
-            .mr_2()
             .h(px(44.0))
             .p(px(5.0))
             .gap_1()

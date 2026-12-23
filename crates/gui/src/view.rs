@@ -19,14 +19,13 @@ use std::time::Duration;
 
 use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
-use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
     Render, ScrollEvent, Styled, Subscription, Task, Window, canvas, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Icon, Sizable, h_flex};
+use gpui_component::{Icon, Sizable, h_flex, v_flex};
 
 use crate::Look;
 use crate::model::{self, Actions, ModuleState};
@@ -456,19 +455,14 @@ impl Render for ClickGui {
             .child(Self::track_drag(cx))
             .children(self.tab(window, cx))
             .child(
-                h_flex()
+                v_flex()
                     .absolute()
-                    .top(px(20.0))
+                    .top(px(16.0))
                     .w_full()
-                    .justify_center()
-                    // Room for the tabs.
-                    .when(Self::is_narrow(window), |row| row.pl(px(96.0)))
-                    .child(
-                        div()
-                            .relative()
-                            .child(self.bar(window, cx))
-                            .child(self.tabs(window, cx)),
-                    ),
+                    .items_center()
+                    .gap_2()
+                    .child(self.tabs(window, cx))
+                    .child(self.bar(window, cx)),
             )
             .into_any_element()
     }
