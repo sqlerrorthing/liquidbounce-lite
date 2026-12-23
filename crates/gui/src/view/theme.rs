@@ -10,8 +10,8 @@ use crate::platform::FONT;
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
     pub(super) accent: Hsla,
-    pub(super) backdrop: Hsla,
     pub(super) window: Hsla,
+    pub(super) popover: Hsla,
     pub(super) card: Hsla,
     pub(super) card_hover: Hsla,
     pub(super) control: Hsla,
@@ -27,8 +27,8 @@ impl Palette {
         let white = |alpha| hsla(0.0, 0.0, 1.0, alpha);
         Self {
             accent: accent.into(),
-            backdrop: rgba(0x0000_0059).into(),
             window: rgba(0x1011_16F2).into(),
+            popover: rgb(0x0017_1920).into(),
             card: white(0.035),
             card_hover: white(0.06),
             control: white(0.07),
@@ -67,7 +67,7 @@ impl Palette {
             colors.muted_foreground = palette.muted;
             colors.border = palette.border;
             colors.input = palette.border;
-            colors.popover = rgb(0x0017_1920).into();
+            colors.popover = palette.popover;
             colors.popover_foreground = palette.text;
             colors.caret = accent;
             colors.ring = accent;
@@ -82,6 +82,25 @@ impl Palette {
             colors.switch_thumb = rgb(0x00FF_FFFF).into();
         });
     }
+}
+
+/// The color at `phase` of the way between two colors, blended as they show: a transparent
+/// one does not turn the other gray.
+pub(super) fn mix(from: Hsla, to: Hsla, phase: f32) -> Hsla {
+    let phase = phase.clamp(0.0, 1.0);
+    let (from, to): (Rgba, Rgba) = (from.into(), to.into());
+    let a = from.a + (to.a - from.a) * phase;
+    if a <= 0.0 {
+        return gpui::transparent_black();
+    }
+    let channel = |from_: f32, to_: f32| (from_ * from.a * (1.0 - phase) + to_ * to.a * phase) / a;
+    Rgba {
+        r: channel(from.r, to.r),
+        g: channel(from.g, to.g),
+        b: channel(from.b, to.b),
+        a,
+    }
+    .into()
 }
 
 pub(super) const fn category_icon(category: Category) -> &'static str {
@@ -113,10 +132,20 @@ gpui_kit_assets::icon_assets!(
 
 #[cfg(test)]
 mod tests {
-    use gpui::AssetSource;
+    use gpui::{AssetSource, hsla};
     use module::Category;
 
-    use super::{Assets, category_icon};
+    use super::{Assets, category_icon, mix};
+
+    #[test]
+    fn colors_are_mixed_as_they_show() {
+        let color = hsla(0.6, 1.0, 0.5, 0.5);
+        let none = color.opacity(0.0);
+        assert!(mix(none, color, 0.0).a.abs() < 0.001);
+        let half = mix(hsla(0.0, 0.0, 0.0, 0.0), color, 0.5);
+        assert!((half.h - 0.6).abs() < 0.001 && (half.l - 0.5).abs() < 0.001);
+        assert!((half.a - 0.25).abs() < 0.001);
+    }
 
     #[test]
     fn every_category_has_an_icon() {

@@ -1,23 +1,26 @@
 //! A module's settings, a row for each.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use configuration::{Node, NodeValue};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
+    Anchor, Animation, AnimationExt, AnyElement, Context, Div, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, ease_out_quint, px,
 };
 use gpui_component::color_picker::ColorPicker;
 use gpui_component::input::{Input, InputState};
 use gpui_component::slider::Slider;
 use gpui_component::switch::Switch;
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, Sizable, h_flex, v_flex};
 use module::DynModule;
 use serde_json::{Value, json};
 
 use super::editor::{Control, slider_label};
+use super::hint::hint;
+use super::theme::mix;
 use super::{ClickGui, join};
 use crate::model::title;
 
@@ -27,12 +30,13 @@ impl ClickGui {
         module: &Arc<dyn DynModule>,
         prefix: &str,
         nodes: &[Node],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         nodes
             .iter()
             .filter(|node| node.visible)
-            .map(|node| self.setting(module, &join(prefix, &node.name), node, cx))
+            .map(|node| self.setting(module, &join(prefix, &node.name), node, window, cx))
             .collect()
     }
 
@@ -41,6 +45,7 @@ impl ClickGui {
         module: &Arc<dyn DynModule>,
         path: &str,
         node: &Node,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = module.name();
@@ -54,31 +59,60 @@ impl ClickGui {
             }
             NodeValue::Toggle { enabled, fields } => {
                 let switch = self.switch(id.clone(), *enabled, module, join(path, "enabled"), cx);
-                let nested = if *enabled {
-                    self.settings(module, path, fields, cx)
-                } else {
-                    Vec::new()
-                };
-                self.nested(self.row(&id, &label, description, switch), nested)
+                let fold = format!("nested-{id}");
+                let shown = self.motion.fold(&fold, *enabled, window);
+                let row = self.row(&id, &label, description, switch);
+                if shown <= 0.0 {
+                    return row;
+                }
+                let nested = self.nested(self.settings(module, path, fields, window, cx));
+                let nested = self.motion.wrap(&fold, shown, nested);
+                v_flex()
+                    .w_full()
+                    .child(row)
+                    .child(nested)
+                    .into_any_element()
             }
             NodeValue::Group { fields } => {
-                let nested = self.settings(module, path, fields, cx);
-                self.nested(self.row(&id, &label, description, div()), nested)
+                let nested = self.nested(self.settings(module, path, fields, window, cx));
+                let row = self.row(&id, &label, description, div());
+                v_flex()
+                    .w_full()
+                    .child(row)
+                    .child(nested)
+                    .into_any_element()
             }
             NodeValue::Choice { value, choices } | NodeValue::Mode { value, choices, .. } => {
                 let options = choices.iter().map(|choice| {
                     let (module, path, choice) = (module.clone(), path.to_owned(), choice.clone());
-                    self.option(format!("{id}.{choice}"), title(&choice), *value == choice)
-                        .on_click(cx.listener(move |gui, _, _, _| {
-                            gui.actions.select(&module, &path, choice.clone());
-                        }))
+                    self.option(
+                        format!("{id}.{choice}"),
+                        title(&choice),
+                        *value == choice,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |gui, _, _, _| {
+                        gui.actions.select(&module, &path, choice.clone());
+                    }))
                 });
                 let options = self.options(options);
-                let nested = self.settings(module, path, node.value.fields(), cx);
-                self.nested(
-                    self.stacked(&id, &label, description, None, options),
-                    nested,
-                )
+                let nested = self.settings(module, path, node.value.fields(), window, cx);
+                let choice = self.stacked(&id, &label, description, None, options);
+                if nested.is_empty() {
+                    return choice;
+                }
+                // Those of another choice fade in.
+                let nested = self.nested(nested).with_animation(
+                    SharedString::from(format!("nested-{id}-{value}")),
+                    Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                    |nested, shown| nested.opacity(shown).mt(px(-6.0) * (1.0 - shown)),
+                );
+                v_flex()
+                    .w_full()
+                    .child(choice)
+                    .child(nested)
+                    .into_any_element()
             }
             NodeValue::MultiChoice { value, choices, .. } => {
                 let options = choices.iter().map(|choice| {
@@ -90,15 +124,21 @@ impl ClickGui {
                         changed.push(choice.clone());
                     }
                     let (module, path) = (module.clone(), path.to_owned());
-                    self.option(format!("{id}.{choice}"), title(choice), selected)
-                        .on_click(cx.listener(move |gui, _, _, _| {
-                            gui.actions.set(&module, &path, json!(changed));
-                        }))
+                    self.option(
+                        format!("{id}.{choice}"),
+                        title(choice),
+                        selected,
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |gui, _, _, _| {
+                        gui.actions.set(&module, &path, json!(changed));
+                    }))
                 });
                 self.stacked(&id, &label, description, None, self.options(options))
             }
             NodeValue::List { items } => {
-                let list = self.list(&id, module, path, items, cx);
+                let list = self.list(&id, module, path, items, window, cx);
                 self.stacked(&id, &label, description, None, list)
             }
             NodeValue::Int { suffix, .. }
@@ -122,19 +162,20 @@ impl ClickGui {
         description: Option<&str>,
         control: impl IntoElement,
     ) -> AnyElement {
-        h_flex()
+        let row = h_flex()
             .id(SharedString::from(format!("row-{id}")))
             .w_full()
             .min_h(px(32.0))
             .py_1()
             .gap_2()
             .text_size(px(12.0))
-            .when_some(description.map(ToOwned::to_owned), |row, description| {
-                row.tooltip(move |window, cx| Tooltip::new(description.clone()).build(window, cx))
-            })
             .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
-            .child(control)
-            .into_any_element()
+            .child(control);
+        match description {
+            Some(description) => hint(row, description.to_owned(), self.palette),
+            None => row,
+        }
+        .into_any_element()
     }
 
     /// A name, with the value on the right if the control does not show it, and the control
@@ -159,22 +200,17 @@ impl ClickGui {
             .into_any_element()
     }
 
-    /// A row, and below it the settings that belong to it.
-    fn nested(&self, row: AnyElement, settings: Vec<AnyElement>) -> AnyElement {
-        if settings.is_empty() {
-            return row;
-        }
+    /// The settings that belong to another one, to go below its row.
+    fn nested(&self, settings: Vec<AnyElement>) -> Div {
         v_flex()
             .w_full()
-            .child(row)
-            .child(
-                v_flex()
+            .when(!settings.is_empty(), |nested| {
+                nested
                     .pl_2p5()
                     .border_l_2()
                     .border_color(self.palette.border)
-                    .children(settings),
-            )
-            .into_any_element()
+            })
+            .children(settings)
     }
 
     fn switch(
@@ -195,29 +231,37 @@ impl ClickGui {
     }
 
     /// Something to pick, among [`options`](Self::options).
-    pub(super) fn option(&self, id: String, label: String, selected: bool) -> Stateful<Div> {
+    fn option(
+        &self,
+        id: String,
+        label: String,
+        selected: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let palette = self.palette;
+        let on = self.motion.switch(&format!("on-{id}"), selected, window);
+        let hovered = self.motion.hover(&id, window);
         h_flex()
-            .id(SharedString::from(id))
+            .id(SharedString::from(id.clone()))
+            .on_hover(Self::hovering(id, cx))
             .h(px(22.0))
             .px_2()
             .rounded(px(6.0))
             .cursor_pointer()
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
-            .map(|option| {
-                if selected {
-                    option
-                        .bg(palette.accent)
-                        .text_color(palette.on_accent())
-                        .hover(|option| option.bg(palette.accent.opacity(0.85)))
-                } else {
-                    option
-                        .bg(palette.control)
-                        .text_color(palette.muted)
-                        .hover(|option| option.bg(palette.control_hover).text_color(palette.text))
-                }
-            })
+            .bg(mix(
+                mix(palette.control, palette.control_hover, hovered),
+                mix(palette.accent, palette.accent.opacity(0.85), hovered),
+                on,
+            ))
+            .text_color(mix(
+                mix(palette.muted, palette.text, hovered),
+                palette.on_accent(),
+                on,
+            ))
+            .active(|option| option.opacity(0.7))
             .child(label)
     }
 
@@ -287,6 +331,7 @@ impl ClickGui {
         module: &Arc<dyn DynModule>,
         path: &str,
         items: &[NodeValue],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let palette = self.palette;
@@ -298,7 +343,7 @@ impl ClickGui {
             let mut changed = values.clone();
             changed.remove(index);
             let (module, path) = (module.clone(), path.to_owned());
-            self.option(format!("{id}.{index}"), plain(value), false)
+            self.option(format!("{id}.{index}"), plain(value), false, window, cx)
                 .gap_1()
                 .child(
                     Icon::empty()

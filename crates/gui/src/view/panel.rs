@@ -1,6 +1,5 @@
 //! A category: a panel that can be moved around, with its modules folding out below.
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, BoxShadow, Context, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled,
@@ -9,10 +8,8 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use module::Category;
 
-use super::fold::Fold;
-use super::theme::category_icon;
+use super::theme::{category_icon, mix};
 use super::{ClickGui, Drag};
-use crate::model::ModuleState;
 
 pub(super) const WIDTH: f32 = 232.0;
 const HEADER_HEIGHT: f32 = 42.0;
@@ -21,7 +18,7 @@ const GAP: f32 = 12.0;
 const TOP: f32 = 84.0;
 
 pub(super) struct Panel {
-    pub(super) fold: Fold,
+    pub(super) is_open: bool,
     /// How far it was moved from its place.
     pub(super) offset: Point<Pixels>,
 }
@@ -29,7 +26,7 @@ pub(super) struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
-            fold: Fold::opened(),
+            is_open: true,
             offset: Point::default(),
         }
     }
@@ -86,18 +83,22 @@ impl ClickGui {
     ) -> Option<AnyElement> {
         let palette = self.palette;
         let panel = self.panels.get(&category)?;
-        let all = || {
-            self.states
-                .iter()
-                .filter(|state| state.module.info().category == category)
-        };
-        let modules: Vec<&ModuleState> = all()
-            .filter(|state| search.is_empty() || state.matches(search))
+        // While something is searched for, the others fold up.
+        let modules: Vec<_> = self
+            .states
+            .iter()
+            .filter(|state| state.module.info().category == category)
+            .map(|state| {
+                let id = format!("found-{}", state.module.name());
+                let is_found = search.is_empty() || state.matches(search);
+                let found = self.motion.fold(&id, is_found, window);
+                (state, id, found)
+            })
             .collect();
-        if modules.is_empty() {
+        let opacity = modules.iter().map(|(.., found)| *found).fold(0.0, f32::max);
+        if opacity <= 0.0 {
             return None;
         }
-        let enabled = all().filter(|state| state.enabled).count();
 
         // A part of the title has to stay within reach.
         let screen = window.viewport_size();
@@ -109,34 +110,42 @@ impl ClickGui {
         let room = (screen.height - top - px(HEADER_HEIGHT + GAP)).max(px(120.0));
 
         // What was searched for shows even in a closed panel.
-        let shown = if search.is_empty() {
-            panel.fold.shown()
-        } else {
-            1.0
-        };
+        let id = format!("panel-{category:?}");
+        let is_open = panel.is_open || !search.is_empty();
+        let shown = self.motion.fold(&id, is_open, window);
+        let rows: Vec<_> = modules
+            .into_iter()
+            .filter(|(.., found)| shown > 0.0 && *found > 0.0)
+            .map(|(state, id, found)| {
+                // The gap below goes away with it.
+                let row = div().pb_0p5().child(self.module(state, window, cx));
+                self.motion.wrap(&id, found, row)
+            })
+            .collect();
         let body = (shown > 0.0).then(|| {
-            let rows: Vec<_> = modules
-                .into_iter()
-                .map(|state| self.module(state, window, cx))
-                .collect();
             let body = v_flex()
                 .id(SharedString::from(format!("modules-{category:?}")))
                 .w_full()
                 .max_h(room)
                 .overflow_y_scroll()
                 .p_1p5()
-                .gap_0p5()
+                .pb_1()
                 .children(rows);
-            if search.is_empty() {
-                panel.fold.wrap(body, window).into_any_element()
-            } else {
-                body.into_any_element()
-            }
+            self.motion.wrap(&id, shown, body)
         });
+
+        let is_moving = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.is_moving && drag.category == category);
+        let lifted = self
+            .motion
+            .switch(&format!("lifted-{category:?}"), is_moving, window);
         Some(
             v_flex()
-                .id(SharedString::from(format!("panel-{category:?}")))
+                .id(SharedString::from(id))
                 .absolute()
+                .opacity(opacity.min(1.0))
                 .left(left)
                 .top(top)
                 .w(px(WIDTH))
@@ -153,16 +162,16 @@ impl ClickGui {
                 )
                 .rounded(px(12.0))
                 .border_1()
-                .border_color(palette.border)
+                .border_color(mix(palette.border, palette.accent.opacity(0.6), lifted))
                 .bg(palette.window)
                 .shadow(vec![BoxShadow {
-                    color: hsla(0.0, 0.0, 0.0, 0.4),
-                    offset: point(px(0.0), px(8.0)),
-                    blur_radius: px(16.0),
+                    color: hsla(0.0, 0.0, 0.0, 0.4 + 0.15 * lifted),
+                    offset: point(px(0.0), px(8.0 + 10.0 * lifted)),
+                    blur_radius: px(16.0 + 16.0 * lifted),
                     spread_radius: px(0.0),
                     inset: false,
                 }])
-                .child(self.header(category, point(left, top) - place, enabled, shown, cx))
+                .child(self.header(category, point(left, top) - place, shown, window, cx))
                 .children(body)
                 .into_any_element(),
         )
@@ -172,13 +181,16 @@ impl ClickGui {
         &self,
         category: Category,
         offset: Point<Pixels>,
-        enabled: usize,
         shown: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let palette = self.palette;
+        let id = format!("header-{category:?}");
+        let hovered = self.motion.hover(&id, window);
         h_flex()
-            .id(SharedString::from(format!("header-{category:?}")))
+            .id(SharedString::from(id.clone()))
+            .on_hover(Self::hovering(id, cx))
             .w_full()
             .h(px(HEADER_HEIGHT - 1.0))
             .flex_none()
@@ -216,29 +228,18 @@ impl ClickGui {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(category.name()),
             )
-            .when(enabled > 0, |header| {
-                header.child(
-                    div()
-                        .px_1p5()
-                        .rounded(px(6.0))
-                        .bg(palette.accent.opacity(0.18))
-                        .text_size(px(11.0))
-                        .text_color(palette.accent)
-                        .child(enabled.to_string()),
-                )
-            })
             .child(
                 Icon::empty()
                     .path("icons/chevron-down.svg")
                     .size(px(16.0))
-                    .text_color(palette.muted)
+                    .text_color(mix(palette.muted, palette.text, hovered))
                     .rotate(radians(std::f32::consts::PI * shown)),
             )
     }
 
     pub(super) fn toggle_panel(&mut self, category: Category, cx: &mut Context<Self>) {
         if let Some(panel) = self.panels.get_mut(&category) {
-            panel.fold.toggle();
+            panel.is_open = !panel.is_open;
         }
         cx.notify();
     }

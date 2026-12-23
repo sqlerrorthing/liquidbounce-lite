@@ -174,8 +174,8 @@ const SEARCH: (f64, f64) = (1000.0, 42.0);
 const COMBAT: (f64, f64) = (700.0, 105.0);
 const KILL_AURA: (f64, f64) = (680.0, 148.0);
 const FLY: (f64, f64) = (920.0, 148.0);
-const FLY_BIND: (f64, f64) = (985.0, 207.0);
-const FLY_BIND_ACTION: (f64, f64) = (1034.0, 207.0);
+const FLY_BIND: (f64, f64) = (985.0, 184.0);
+const FLY_BIND_ACTION: (f64, f64) = (1034.0, 184.0);
 
 impl Game {
     fn left(&mut self, (x, y): (f64, f64)) {
@@ -201,9 +201,7 @@ impl Game {
 #[test]
 fn it_lies_over_the_game_until_it_is_closed() {
     let mut game = Game::new();
-    let [red, green, blue, alpha] = game.pixel(5.0, 5.0);
-    assert!(red + green + blue < 0.01);
-    assert!((0.2..0.5).contains(&alpha), "the game is dimmed: {alpha}");
+    assert!(game.pixel(5.0, 5.0)[3] < 0.01, "the game shows next to it");
 
     game.key(keys::ESCAPE);
     assert!(!game.own.as_dyn().is_enabled());
@@ -275,6 +273,65 @@ fn modules_are_searched() {
 }
 
 #[test]
+fn text_is_selected() {
+    /// How wide the accent color is painted in the search field.
+    fn selected(game: &Game) -> f32 {
+        let is_selection = |instance: &&Instance| {
+            let ([left, top, right, bottom], [r, g, b, a]) = (instance.area, instance.color);
+            let accent = [70.0 / 255.0, 119.0 / 255.0, 1.0];
+            let is_accent = [r, g, b]
+                .iter()
+                .zip(accent)
+                .all(|(is, accent)| (is - accent).abs() < 0.01);
+            let is_quad = (instance.kind[0] - Kind::Quad as u8 as f32).abs() < 0.5;
+            is_quad && is_accent && a > 0.3 && right - left > 4.0 && top > 20.0 && bottom < 64.0
+        };
+        let widths = game.instances.iter().filter(is_selection);
+        widths.map(|it| it.area[2] - it.area[0]).sum()
+    }
+
+    let mut game = Game::new();
+    game.left(SEARCH);
+    game.gui.text("kill aura".into());
+    game.settle();
+    let width = selected(&game);
+    assert!(width < 1.0, "nothing is selected: {width}");
+
+    // With the mouse, from the left end to the right.
+    game.gui.mouse_move(825.0, SEARCH.1);
+    game.frame();
+    let mouse = |action| Input::mouse(keys::MOUSE_LEFT, action);
+    game.gui.button(mouse(InputAction::Press), 0);
+    game.gui.mouse_move(840.0, SEARCH.1);
+    game.settle();
+    let part = selected(&game);
+    game.gui.mouse_move(1000.0, SEARCH.1);
+    game.settle();
+    assert!(part > 4.0, "a part is selected: {part}");
+    assert!(selected(&game) > part + 20.0, "all of it is selected");
+    game.gui.button(mouse(InputAction::Release), 0);
+    game.gui
+        .button(Input::key(keys::C, InputAction::Press), 0x40);
+    game.settle();
+    assert_eq!(game.gui.take_copied().as_deref(), Some("kill aura"));
+
+    // With the keys: Shift and an arrow.
+    game.key(keys::END);
+    let width = selected(&game);
+    assert!(width < 1.0, "nothing is selected: {width}");
+    for _ in 0..4 {
+        game.gui
+            .button(Input::key(keys::LEFT, InputAction::Press), 0x01);
+    }
+    game.settle();
+    assert!(selected(&game) > 4.0);
+    game.gui
+        .button(Input::key(keys::C, InputAction::Press), 0x40);
+    game.settle();
+    assert_eq!(game.gui.take_copied().as_deref(), Some("aura"));
+}
+
+#[test]
 fn a_key_is_bound() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
@@ -310,21 +367,21 @@ fn settings_are_changed() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
     // The end of the range's slider, then an option each of the choices.
-    game.left((811.0, 265.0));
+    game.left((811.0, 242.0));
     assert!(game.aura(|aura| aura.range) > 5.8);
-    game.left((705.0, 382.0));
+    game.left((705.0, 359.0));
     assert_eq!(game.aura(|aura| aura.priority), Priority::Health);
-    game.left((695.0, 441.0));
+    game.left((695.0, 418.0));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Mobs)));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Players)));
     // Its settings fold up with it.
-    game.left((803.0, 473.0));
+    game.left((803.0, 450.0));
     assert!(!game.aura(|aura| aura.rotations.enabled));
 
     // Something else changes a setting while the GUI is open.
     game.aura(|aura| aura.range = 1.0);
     game.settle();
-    let thumb = game.pixel(621.0, 265.0);
+    let thumb = game.pixel(621.0, 242.0);
     assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
 }
 
@@ -332,18 +389,18 @@ fn settings_are_changed() {
 fn texts_and_colors_are_edited() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    game.left((760.0, 653.0));
+    game.left((760.0, 630.0));
     game.key(keys::END);
     game.key(keys::BACKSPACE);
     game.gui.text("!".into());
     game.settle();
     assert_eq!(game.aura(|aura| aura.message.clone()), "Hell!");
 
-    game.left((720.0, 742.0));
+    game.left((720.0, 719.0));
     game.gui.text("Alex".into());
     game.settle();
     game.key(keys::ENTER);
     assert_eq!(game.aura(|aura| aura.friends.clone()), ["Steve", "Alex"]);
 
-    game.left((809.0, 594.0));
+    game.left((809.0, 571.0));
 }

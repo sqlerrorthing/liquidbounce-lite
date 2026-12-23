@@ -2,13 +2,14 @@
 //! these their settings.
 
 mod editor;
-mod fold;
+mod hint;
 mod module;
+mod motion;
 mod panel;
 mod setting;
 mod theme;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -16,9 +17,9 @@ use std::time::Duration;
 use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
 use gpui::{
-    Animation, AnimationExt, AppContext, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Pixels, Point, Render, Styled, Subscription, Task, Window, canvas, div, ease_out_quint, px,
+    AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, Styled,
+    Subscription, Task, Window, canvas, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, Sizable, h_flex};
@@ -27,9 +28,9 @@ use crate::Look;
 use crate::model::{self, Actions, ModuleState};
 use crate::platform::Shared;
 use editor::Editor;
-use fold::Fold;
+use motion::Motion;
 use panel::Panel;
-use theme::Palette;
+use theme::{Palette, mix};
 
 pub(crate) use theme::Assets;
 
@@ -78,15 +79,14 @@ pub(crate) struct ClickGui {
     panels: HashMap<Category, Panel>,
     /// The panels that were moved, the last one at the end.
     moved: Vec<Category>,
-    /// The settings of the modules, once they have been unfolded.
-    folds: HashMap<&'static str, Fold>,
+    /// The modules whose settings show.
+    unfolded: HashSet<&'static str>,
+    motion: Motion,
     /// The module that gets the next key.
     capturing: Option<&'static str>,
     search: Entity<InputState>,
     drag: Option<Drag>,
     focus: FocusHandle,
-    /// Counts up, as each time is an animation of its own.
-    opened: usize,
     /// Runs while the GUI is open.
     refreshing: Option<Task<()>>,
     _search_changes: Subscription,
@@ -121,12 +121,12 @@ impl ClickGui {
             adding: HashMap::new(),
             panels: HashMap::new(),
             moved: Vec::new(),
-            folds: HashMap::new(),
+            unfolded: HashSet::new(),
+            motion: Motion::default(),
             capturing: None,
             search,
             drag: None,
             focus: cx.focus_handle(),
-            opened: 0,
             refreshing: None,
             _search_changes: search_changes,
         }
@@ -164,7 +164,7 @@ impl ClickGui {
     }
 
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.opened += 1;
+        self.motion.clear();
         self.refresh(window, cx);
         self.focus.focus(window, cx);
         self.refreshing = Some(cx.spawn_in(window, async move |gui, cx| {
@@ -202,8 +202,8 @@ impl ClickGui {
         let mut kept = HashMap::new();
         for state in &self.states {
             // They also show while they fold up.
-            let fold = self.folds.get(state.module.name());
-            if fold.is_none_or(|fold| !fold.is_open() && fold.shown() <= 0.0) {
+            let name = state.module.name();
+            if !self.unfolded.contains(name) && !self.motion.shows(&module::fold(name)) {
                 continue;
             }
             visit(&state.settings, "", &mut |path, node| {
@@ -252,7 +252,9 @@ impl ClickGui {
     }
 
     fn expand(&mut self, module: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.folds.entry(module).or_default().toggle();
+        if !self.unfolded.remove(module) {
+            self.unfolded.insert(module);
+        }
         self.sync_editors(window, cx);
         cx.notify();
     }
@@ -269,47 +271,33 @@ impl ClickGui {
         categories
     }
 
-    /// The name of the client and the search field.
-    fn bar(&self) -> impl IntoElement {
+    /// The search field.
+    fn bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let palette = self.palette;
+        let is_used = self.search.focus_handle(cx).is_focused(window)
+            || !self.search.read(cx).value().is_empty();
+        let used = self.motion.switch("bar", is_used, window);
         h_flex()
             .id("bar")
             .occlude()
             .h(px(44.0))
-            .w(px(380.0))
+            .w(px(340.0))
             .px_2()
-            .gap_2p5()
             .rounded(px(12.0))
             .border_1()
-            .border_color(palette.border)
+            .border_color(mix(palette.border, palette.accent.opacity(0.7), used))
             .bg(palette.window)
             .child(
-                div()
-                    .size(px(28.0))
-                    .flex_none()
-                    .rounded(px(8.0))
-                    .bg(palette.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(palette.on_accent())
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("LB"),
-            )
-            .child(
-                div().flex_1().child(
-                    Input::new(&self.search)
-                        .small()
-                        .appearance(false)
-                        .cleanable(true)
-                        .prefix(
-                            Icon::empty()
-                                .path("icons/search.svg")
-                                .size(px(14.0))
-                                .text_color(palette.faint),
-                        ),
-                ),
+                Input::new(&self.search)
+                    .small()
+                    .appearance(false)
+                    .cleanable(true)
+                    .prefix(
+                        Icon::empty()
+                            .path("icons/search.svg")
+                            .size(px(14.0))
+                            .text_color(mix(palette.faint, palette.accent, used)),
+                    ),
             )
     }
 
@@ -389,6 +377,7 @@ impl Render for ClickGui {
             // Closed: an empty picture.
             return div().into_any_element();
         }
+        self.motion.next_frame();
         div()
             .id("click-gui")
             .size_full()
@@ -397,31 +386,20 @@ impl Render for ClickGui {
             .track_focus(&self.focus)
             .text_color(palette.text)
             .text_size(px(14.0))
-            .bg(palette.backdrop)
             .on_key_down(cx.listener(|gui, event: &KeyDownEvent, _, _| {
                 if event.keystroke.key == "escape" {
                     gui.close();
                 }
             }))
             .child(Self::track_drag(cx))
+            .children(self.panels(window, cx))
             .child(
-                div()
+                h_flex()
                     .absolute()
-                    .size_full()
-                    .children(self.panels(window, cx))
-                    .child(
-                        h_flex()
-                            .absolute()
-                            .top(px(20.0))
-                            .w_full()
-                            .justify_center()
-                            .child(self.bar()),
-                    )
-                    .with_animation(
-                        ("open", self.opened),
-                        Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
-                        |panels, shown| panels.opacity(shown).top(px(-12.0) * (1.0 - shown)),
-                    ),
+                    .top(px(20.0))
+                    .w_full()
+                    .justify_center()
+                    .child(self.bar(window, cx)),
             )
             .into_any_element()
     }

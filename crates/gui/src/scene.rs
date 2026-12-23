@@ -9,9 +9,9 @@
 mod atlas;
 
 use gpui::{
-    Background, BorderStyle, Bounds, Corners, Edges, Hsla, MonochromeSprite, PolychromeSprite,
-    PrimitiveBatch, Quad, Rgba, ScaledPixels, Scene, Shadow, TransformationMatrix, Underline,
-    get_gamma_correction_ratios,
+    Background, BorderStyle, Bounds, Corners, Edges, Hsla, MonochromeSprite, PaintedPath,
+    PolychromeSprite, PrimitiveBatch, Quad, Rgba, ScaledPixels, Scene, Shadow,
+    TransformationMatrix, Underline, get_gamma_correction_ratios,
 };
 
 pub(crate) use atlas::Atlas;
@@ -216,10 +216,15 @@ pub(crate) fn instances(scene: &Scene, width: u32, height: u32) -> Vec<Instance>
                     add(polychrome_sprite(it), &it.content_mask.bounds);
                 }
             }
-            // GPUI keeps the outlines of paths to itself. The GUI paints none.
-            PrimitiveBatch::Paths(_)
+            PrimitiveBatch::Paths(range) => {
+                for it in &scene.paths[range] {
+                    if let Some((path, mask)) = path(it) {
+                        add(quad(&path), &mask);
+                    }
+                }
+            }
             // Never made: the window does not support them.
-            | PrimitiveBatch::SubpixelSprites { .. }
+            PrimitiveBatch::SubpixelSprites { .. }
             | PrimitiveBatch::Surfaces(_)
             | PrimitiveBatch::NativeViews(_) => {}
         }
@@ -278,6 +283,22 @@ fn quad(quad: &Quad) -> Option<(Instance, Rect)> {
         gradient.apply(&mut instance);
     }
     Some((instance, Rect::touched(&quad.bounds)))
+}
+
+/// The rectangle around a path, and the mask of it. The only paths of the GUI are the
+/// selections in its text fields. These have a single line, so a selection is a rectangle.
+fn path(path: &PaintedPath) -> Option<(Quad, Bounds<ScaledPixels>)> {
+    const RADIUS: ScaledPixels = ScaledPixels(3.0);
+    let mut paints = Vec::new();
+    path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+    let paint = paints.pop()?;
+    let quad = Quad {
+        bounds: paint.bounds,
+        background: paint.color,
+        corner_radii: Corners::all(RADIUS),
+        ..Quad::default()
+    };
+    Some((quad, paint.content_mask.bounds))
 }
 
 /// The fields of a [`Background`] are private, but it can be serialized. Colors are always

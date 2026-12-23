@@ -4,7 +4,7 @@
 //! A new [`Frame`] is drawn into a texture, with one call for all of it. The game shows that
 //! texture until there is another one.
 
-use gui::{FRAGMENT_SHADER, Frame, Instance, Upload, VERTEX_SHADER};
+use gui::{BACKDROP, FRAGMENT_SHADER, Frame, Instance, Pose, Upload, VERTEX_SHADER};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy, Opcode};
 use patchit::jni::objects::{JByteBuffer, JObjectArray};
 use patchit::jni::{JValue, jni_sig, jni_str};
@@ -36,7 +36,10 @@ const VERTICES: i32 = 6;
 
 pub(super) struct Renderer {
     pipeline: Global<CompiledRenderPipeline<'static>>,
+    /// Takes the pixels as they are.
     sampler: Global<GpuSampler<'static>>,
+    /// Blends them, for the picture in another size.
+    smooth: Global<GpuSampler<'static>>,
     /// Of the class from [`define_helper`].
     helper: Global<JObject<'static>>,
     /// The texture with the glyphs and icons.
@@ -65,20 +68,23 @@ impl Renderer {
                 "the GUI's shaders do not compile, see the game's log",
             ));
         }
-        let nearest = FilterMode::nearest(env)?;
-        let sampler =
-            RenderSystem::get_sampler_cache(env)?.get_clamp_to_edge_filter_mode(env, &nearest)?;
+        let samplers = RenderSystem::get_sampler_cache(env)?;
+        let (nearest, linear) = (FilterMode::nearest(env)?, FilterMode::linear(env)?);
+        let sampler = samplers.get_clamp_to_edge_filter_mode(env, &nearest)?;
+        let smooth = samplers.get_clamp_to_edge_filter_mode(env, &linear)?;
         Ok(Self {
             pipeline: env.new_global_ref(&compiled)?,
             sampler: env.new_global_ref(&sampler)?,
+            smooth: env.new_global_ref(&smooth)?,
             helper: env.new_global_ref(&helper)?,
             sprites: None,
             picture: None,
         })
     }
 
-    /// Draws `frame` into the picture.
-    pub(super) fn draw(&mut self, env: &mut Env, frame: &Frame) -> Result<()> {
+    /// Draws `frame` into the picture. An empty one leaves the picture as it was, and
+    /// returns `false`.
+    pub(super) fn draw(&mut self, env: &mut Env, frame: &Frame) -> Result<bool> {
         let encoder = RenderSystem::get_device(env)?.create_command_encoder(env)?;
         let atlas_size = (frame.atlas_size, frame.atlas_size);
         let sprites = Texture::sized(&mut self.sprites, env, "sprites", atlas_size)?;
@@ -87,17 +93,13 @@ impl Renderer {
             env.with_local_frame(8, |env| sprites.write(env, &encoder, upload))?;
         }
 
-        if frame.width == 0 || frame.height == 0 {
-            // The window is minimized.
-            return Ok(());
+        if frame.width == 0 || frame.height == 0 || frame.instances.is_empty() {
+            // The window is minimized, or the GUI is closed.
+            return Ok(false);
         }
         let picture = (frame.width, frame.height);
         let picture = Texture::sized(&mut self.picture, env, "picture", picture)?;
-        let instances = if frame.instances.is_empty() {
-            None
-        } else {
-            Some(upload_instances(env, &encoder, &frame.instances)?)
-        };
+        let instances = upload_instances(env, &encoder, &frame.instances)?;
         let view = AsRef::<RenderTarget>::as_ref(&*picture.target).get_color_texture_view(env)?;
         let pass = env
             .call_method(
@@ -111,10 +113,7 @@ impl Renderer {
             )?
             .l()?;
         let pass = env.cast_local::<RenderPass>(pass)?;
-        let drawn = match instances {
-            Some(instances) => self.draw_instances(env, &pass, &instances, frame.instances.len()),
-            None => Ok(()),
-        };
+        let drawn = self.draw_instances(env, &pass, &instances, frame.instances.len());
         // The game cannot draw anything else as long as it is open, so also after an error.
         let failure = env.exception_occurred();
         env.exception_clear();
@@ -122,7 +121,7 @@ impl Renderer {
         if let Some(failure) = failure {
             env.throw(failure)?;
         }
-        drawn
+        drawn.map(|()| true)
     }
 
     fn draw_instances(
@@ -151,18 +150,64 @@ impl Renderer {
         Ok(())
     }
 
-    /// Lays the picture over what the game has drawn so far.
-    pub(super) fn show(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
+    /// Dims what the game has drawn so far, and lays the picture over it.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss
+    )]
+    pub(super) fn show(
+        &self,
+        env: &mut Env,
+        graphics: &GuiGraphicsExtractor,
+        Pose { scale, opacity }: Pose,
+    ) -> Result<()> {
         let Some(picture) = &self.picture else {
             return Ok(());
         };
+        let (width, height) = (graphics.gui_width(env)?, graphics.gui_height(env)?);
+        let alpha = |of: u32| (of as f32 * opacity).round() as u32;
+        let backdrop = (alpha(BACKDROP >> 24) << 24) | (BACKDROP & 0x00FF_FFFF);
+        graphics.fill_int_int_int_int_int(env, 0, 0, width, height, backdrop.cast_signed())?;
+
         let view = AsRef::<RenderTarget>::as_ref(&*picture.target).get_color_texture_view(env)?;
         let pipeline = RenderPipelines::gui_textured_premultiplied_alpha(env)?;
-        let (width, height) = (graphics.gui_width(env)?, graphics.gui_height(env)?);
+        // The colors are multiplied by the alpha, so all channels fade.
+        let tint = u32::from_ne_bytes([alpha(255) as u8; 4]).cast_signed();
+        let is_scaled = (scale - 1.0).abs() > f32::EPSILON;
+        let sampler = if is_scaled {
+            &self.smooth
+        } else {
+            &self.sampler
+        };
+        let transform = graphics.pose(env)?;
+        if is_scaled {
+            let middle = (width as f32 / 2.0, height as f32 / 2.0);
+            env.call_method(
+                &transform,
+                jni_str!(jni = patchit::jni, "pushMatrix"),
+                jni_sig!(jni = patchit::jni, "()Lorg/joml/Matrix3x2fStack;"),
+                &[],
+            )?;
+            env.call_method(
+                &transform,
+                jni_str!(jni = patchit::jni, "scaleAround"),
+                jni_sig!(jni = patchit::jni, "(FFF)Lorg/joml/Matrix3x2f;"),
+                &[scale.into(), middle.0.into(), middle.1.into()],
+            )?;
+        }
         graphics
             .inner_blit_render_pipeline_gpu_texture_view_gpu_sampler_int_int_int_int_float_float_float_float_int(
-                env, &pipeline, &view, &self.sampler, 0, 0, width, height, 0.0, 1.0, 0.0, 1.0, -1,
+                env, &pipeline, &view, sampler, 0, 0, width, height, 0.0, 1.0, 0.0, 1.0, tint,
             )?;
+        if is_scaled {
+            env.call_method(
+                &transform,
+                jni_str!(jni = patchit::jni, "popMatrix"),
+                jni_sig!(jni = patchit::jni, "()Lorg/joml/Matrix3x2fStack;"),
+                &[],
+            )?;
+        }
         Ok(())
     }
 }

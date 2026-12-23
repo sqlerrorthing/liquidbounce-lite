@@ -9,10 +9,11 @@
 mod renderer;
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::time::Instant;
 
 use client::Client;
 use client::modules::render::ClickGui;
-use gui::{CursorStyle, Gui, Look};
+use gui::{CursorStyle, Gui, Look, Pop};
 use module::{Input, InputAction, InputDevice, ModuleHandle, keys};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy, Insn, Opcode};
 use patchit::jni::objects::JClass;
@@ -56,6 +57,10 @@ pub(crate) struct Overlay {
     screen: RefCell<Option<Global<Screen<'static>>>>,
     /// Made when there is something to draw. An error if it has failed.
     renderer: RefCell<Result<Option<Renderer>, ()>>,
+    /// Goes on for a moment when the screen is gone.
+    pop: Cell<Pop>,
+    /// Whether a screen that is not ours shows.
+    is_covered: Cell<bool>,
     /// Whether the game was asked for typed text.
     typing: Cell<bool>,
 }
@@ -77,6 +82,8 @@ impl Overlay {
                 class: OnceCell::new(),
                 screen: RefCell::default(),
                 renderer: RefCell::new(Ok(None)),
+                pop: Cell::default(),
+                is_covered: Cell::default(),
                 typing: Cell::default(),
             }),
             Err(error) => {
@@ -99,7 +106,9 @@ impl Overlay {
             module.disable();
         }
         let screen = game_gui.screen(env)?;
-        match (module.is_enabled(), self.is_shown(env, &screen)?) {
+        let is_shown = self.is_shown(env, &screen)?;
+        self.is_covered.set(!is_shown && !screen.is_null());
+        match (module.is_enabled(), is_shown) {
             (true, true) => self.frame(env, minecraft)?,
             // Another screen has taken over, like the one after a death.
             (true, false) if self.is_open() => {
@@ -118,6 +127,7 @@ impl Overlay {
                 }
             }
             (false, true) => {
+                // The player is in control again at once; the picture still pops out.
                 self.closed();
                 game_gui.set_screen(env, Screen::null())?;
             }
@@ -133,8 +143,15 @@ impl Overlay {
 
     fn closed(&self) {
         self.gui.close();
+        self.pop_to(false);
         self.typing.set(false);
         *self.screen.borrow_mut() = None;
+    }
+
+    fn pop_to(&self, is_open: bool) {
+        let mut pop = self.pop.get();
+        pop.set_open(is_open, Instant::now());
+        self.pop.set(pop);
     }
 
     fn is_shown(&self, env: &mut Env, screen: &Screen) -> Result<bool> {
@@ -200,14 +217,7 @@ impl Overlay {
 
     /// Draws the GUI over everything.
     pub(crate) fn draw(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
-        if let Err(error) = self.render(env, graphics) {
-            // Without the GUI the game goes on; with an exception it would not. The module
-            // stays off, as a screen that shows nothing would only take the mouse.
-            env.exception_describe();
-            env.exception_clear();
-            eprintln!("[liquidbounce] cannot draw the GUI: {error}");
-            *self.renderer.borrow_mut() = Err(());
-        }
+        self.try_render(env, graphics);
         if self.renderer.borrow().is_err() {
             self.module.as_dyn().disable();
             return Ok(());
@@ -229,6 +239,17 @@ impl Overlay {
         Ok(())
     }
 
+    fn try_render(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) {
+        if let Err(error) = self.render(env, graphics) {
+            // Without the GUI the game goes on; with an exception it would not. The module
+            // stays off, as a screen that shows nothing would only take the mouse.
+            env.exception_describe();
+            env.exception_clear();
+            eprintln!("[liquidbounce] cannot draw the GUI: {error}");
+            *self.renderer.borrow_mut() = Err(());
+        }
+    }
+
     fn render(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
         let mut renderer = self.renderer.borrow_mut();
         let Ok(renderer) = &mut *renderer else {
@@ -239,9 +260,50 @@ impl Overlay {
             None => renderer.insert(Renderer::new(env)?),
         };
         if let Some(frame) = self.gui.take_frame() {
-            renderer.draw(env, &frame)?;
+            let has_picture = renderer.draw(env, &frame)?;
+            // Not before there is something to see, or the start would be missing.
+            if has_picture && self.is_open() {
+                self.pop_to(true);
+            }
         }
-        renderer.show(env, graphics)
+        match self.pop.get().pose(Instant::now()) {
+            Some(pose) => renderer.show(env, graphics, pose),
+            None => Ok(()),
+        }
+    }
+
+    /// Draws what is still to be seen of the GUI after its screen was closed.
+    pub(crate) fn draw_closing(
+        &self,
+        env: &mut Env,
+        graphics: &GuiGraphicsExtractor,
+    ) -> Result<()> {
+        if self.is_open() || self.pop.get().pose(Instant::now()).is_none() {
+            return Ok(());
+        }
+        graphics.next_stratum(env)?;
+        // The game can blur only once for each frame, and another screen does it too.
+        if self.blurs() && !self.is_covered.get() {
+            let options = Minecraft::get_instance(env)?.options(env)?;
+            if options.get_menu_background_blurriness(env)? >= 1 {
+                graphics.blur_before_this_stratum(env)?;
+                graphics.next_stratum(env)?;
+            }
+        }
+        self.try_render(env, graphics);
+        Ok(())
+    }
+
+    /// How much the game blurs behind menus, instead of `normal`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    pub(crate) fn blurriness(&self, normal: i32) -> i32 {
+        let is_popping = self.is_open() || !self.is_covered.get();
+        match self.pop.get().pose(Instant::now()) {
+            Some(pose) if is_popping => (normal as f32 * pose.opacity).ceil() as i32,
+            // It is about to pop in.
+            None if self.is_open() => 0,
+            _ => normal,
+        }
     }
 
     /// Whether the game should be blurred behind the GUI.

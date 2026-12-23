@@ -18,6 +18,7 @@
 mod keys;
 mod model;
 mod platform;
+mod pop;
 mod scene;
 mod view;
 
@@ -46,6 +47,7 @@ use platform::{GamePlatform, Message, Shared, Surface};
 use view::{ClickGui, Command};
 
 pub use gpui::CursorStyle;
+pub use pop::{BACKDROP, Pop, Pose};
 pub use scene::{FRAGMENT_SHADER, Instance, Kind, Rect, Upload, VERTEX_SHADER};
 
 /// Two clicks within this time and distance are a double click.
@@ -173,7 +175,8 @@ impl Gui {
         self.request_frame();
     }
 
-    /// Hides the GUI: the picture becomes empty, and no more is drawn.
+    /// Hides the GUI: a frame without instances comes, and no more is drawn. The game still
+    /// has the picture from before, for the [animation](Pop) of closing.
     pub fn close(&self) {
         self.command(Command::Close);
         self.shared.capturing.store(false, Ordering::Relaxed);

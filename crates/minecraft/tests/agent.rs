@@ -8,6 +8,8 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.KeyboardHandler", 2),
     ("net.minecraft.client.Minecraft", 1),
     ("net.minecraft.client.MouseHandler", 2),
+    ("net.minecraft.client.Options", 1),
+    ("net.minecraft.client.gui.Hud", 1),
     ("net.minecraft.client.player.ClientInput", 1),
     ("net.minecraft.client.player.KeyboardInput", 1),
     ("net.minecraft.client.player.LocalPlayer", 5),
