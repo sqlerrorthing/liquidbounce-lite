@@ -8,6 +8,7 @@ mod minecraft;
 mod mouse_handler;
 pub mod multiplayer;
 mod options;
+pub mod particle;
 pub mod player;
 pub mod renderer;
 

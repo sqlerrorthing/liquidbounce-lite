@@ -245,7 +245,9 @@ impl FastExp {
         for _ in 0..bottles {
             if let HandSlot::Hotbar(slot) = slot {
                 let ticks = fastrand::u32(self.slot_reset_delay.clone());
-                cx.bus().shared::<SilentHotbar>().select(slot, ticks);
+                cx.bus()
+                    .shared::<SilentHotbar>()
+                    .select::<Self>(slot, ticks);
             }
             cx.act(PlayerAction::UseItem {
                 hand: slot.hand(),

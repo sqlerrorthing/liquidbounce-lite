@@ -363,13 +363,13 @@ fn fast_exp_throws_without_end_or_rotation() {
 fn silent_slot_lasts_as_asked() {
     let client = Client::new();
     let hotbar = client.hotbar();
-    hotbar.select(4, 1);
+    hotbar.select::<FastExp>(4, 1);
     client.start_tick();
     assert_eq!(hotbar.slot(), Some(4));
     client.start_tick();
     assert_eq!(hotbar.slot(), None);
 
-    hotbar.select(4, 5);
+    hotbar.select::<FastExp>(4, 5);
     client.change_world();
     assert_eq!(hotbar.slot(), None);
 }

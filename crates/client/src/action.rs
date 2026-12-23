@@ -43,8 +43,17 @@ pub enum PlayerAction {
     },
     /// Stops using an item, without telling the server.
     ReleaseItem,
+    /// Gives the player the night vision effect, or takes it away, without the server.
+    SetNightVision(bool),
     /// Exchanges the items in the two hands, as a click in the inventory.
     SwapHands,
+    /// Exchanges the item in a slot of the inventory, 9 to 35, with one in the hotbar.
+    SwapSlots {
+        slot: usize,
+        hotbar: usize,
+    },
+    /// Tells the server that the inventory is closed.
+    CloseInventory,
 }
 
 /// The actions that wait for the game.

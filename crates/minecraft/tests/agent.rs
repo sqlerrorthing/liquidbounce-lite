@@ -11,22 +11,78 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.Minecraft", 6),
     ("net.minecraft.client.MouseHandler", 3),
     ("net.minecraft.client.Options", 1),
-    ("net.minecraft.client.gui.Hud", 5),
-    ("net.minecraft.client.multiplayer.ClientLevel", 1),
+    ("net.minecraft.client.gui.Hud", 10),
+    ("net.minecraft.client.gui.components.BossHealthOverlay", 1),
+    ("net.minecraft.client.gui.screens.Screen", 1),
+    ("net.minecraft.client.multiplayer.ClientLevel", 4),
     ("net.minecraft.client.multiplayer.ClientPacketListener", 7),
-    ("net.minecraft.client.multiplayer.MultiPlayerGameMode", 3),
+    ("net.minecraft.client.multiplayer.LevelLoadTracker", 1),
+    (
+        "net.minecraft.client.multiplayer.LevelLoadTracker$WaitingForPlayerChunk",
+        3,
+    ),
+    ("net.minecraft.client.multiplayer.MultiPlayerGameMode", 6),
+    ("net.minecraft.client.particle.ParticleEngine", 1),
     ("net.minecraft.client.player.ClientInput", 1),
     ("net.minecraft.client.player.KeyboardInput", 1),
-    ("net.minecraft.client.player.LocalPlayer", 25),
-    ("net.minecraft.client.renderer.GameRenderer", 2),
+    ("net.minecraft.client.player.LocalPlayer", 26),
+    ("net.minecraft.client.renderer.GameRenderer", 3),
+    ("net.minecraft.client.renderer.LevelRenderer", 1),
+    (
+        "net.minecraft.client.renderer.LightmapRenderStateExtractor",
+        2,
+    ),
+    ("net.minecraft.client.renderer.MapRenderer", 2),
+    ("net.minecraft.client.renderer.ScreenEffectRenderer", 2),
+    ("net.minecraft.client.renderer.WorldBorderRenderer", 1),
+    (
+        "net.minecraft.client.renderer.blockentity.BeaconRenderer",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.blockentity.EnchantTableRenderer",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.blockentity.SpawnerRenderer",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.entity.FallingBlockRenderer",
+        2,
+    ),
     (
         "net.minecraft.client.renderer.entity.LivingEntityRenderer",
-        4,
+        5,
+    ),
+    (
+        "net.minecraft.client.renderer.entity.layers.CustomHeadLayer",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.fog.environment.LavaFogEnvironment",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.fog.environment.MobEffectFogEnvironment",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.fog.environment.PowderedSnowFogEnvironment",
+        1,
+    ),
+    (
+        "net.minecraft.client.renderer.fog.environment.WaterFogEnvironment",
+        1,
     ),
     ("net.minecraft.network.Connection", 1),
     ("net.minecraft.world.entity.Entity", 1),
     ("net.minecraft.world.entity.EntityFluidInteraction", 1),
-    ("net.minecraft.world.entity.LivingEntity", 4),
+    ("net.minecraft.world.entity.LivingEntity", 5),
     ("net.minecraft.world.entity.player.Inventory", 4),
     ("net.minecraft.world.entity.player.Player", 12),
     (
@@ -36,6 +92,12 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.world.entity.projectile.FishingHook", 1),
     ("net.minecraft.world.food.FoodData", 1),
     ("net.minecraft.world.item.Item", 1),
+    (
+        "net.minecraft.world.level.block.FallingParticlesLeavesBlock",
+        1,
+    ),
+    ("net.minecraft.world.level.block.entity.SignText", 1),
+    ("net.minecraft.world.level.lighting.SkyLightEngine", 1),
 ];
 
 fn java() -> Option<PathBuf> {

@@ -8,12 +8,15 @@ pub mod action;
 pub mod combat;
 pub mod event;
 pub mod hotbar;
+pub mod inventory;
 pub mod item;
 mod math;
 pub mod modules;
 mod movement;
+pub mod registry;
 pub mod request;
 pub mod rotation;
+pub mod target;
 pub mod timer;
 
 use std::sync::OnceLock;

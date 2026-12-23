@@ -9,10 +9,11 @@ use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::network::protocol::Packet;
 use crate::net::minecraft::network::protocol::game::{
-    ServerboundMovePlayerPacket_Pos, ServerboundMovePlayerPacket_PosRot,
-    ServerboundMovePlayerPacket_Rot, ServerboundMovePlayerPacket_StatusOnly,
-    ServerboundSetCarriedItemPacket,
+    ServerboundContainerClosePacket, ServerboundMovePlayerPacket_Pos,
+    ServerboundMovePlayerPacket_PosRot, ServerboundMovePlayerPacket_Rot,
+    ServerboundMovePlayerPacket_StatusOnly, ServerboundSetCarriedItemPacket,
 };
+use crate::net::minecraft::world::effect::{MobEffectInstance, MobEffects};
 use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::net::minecraft::world::inventory::{AbstractContainerMenu, ContainerInput};
@@ -23,6 +24,8 @@ use crate::player::{silent_slot, vec3, with_use_rotation};
 
 /// The first slot of the hotbar in the inventory's menu.
 const MENU_HOTBAR: i32 = 36;
+/// Long enough to not blink.
+const NIGHT_VISION_TICKS: i32 = 1337;
 /// The "hotbar key" that exchanges a slot with the offhand.
 const SWAP_WITH_OFFHAND: i32 = 40;
 
@@ -59,22 +62,53 @@ fn run_action(
         PlayerAction::ReleaseItem => {
             AsRef::<LivingEntity>::as_ref(player).release_using_item(env)?;
         }
+        PlayerAction::SetNightVision(has) => {
+            let player: &LivingEntity = player.as_ref();
+            let effect = MobEffects::night_vision(env)?;
+            if has {
+                let effect = MobEffectInstance::new_holder_int(env, &effect, NIGHT_VISION_TICKS)?;
+                player.add_effect_mob_effect_instance(env, &effect)?;
+            } else {
+                player.remove_effect(env, &effect)?;
+            }
+        }
         PlayerAction::SwapHands => {
-            let player: &Player = player.as_ref();
-            let menu = player.inventory_menu(env)?;
+            let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
+            let slot = MENU_HOTBAR + inventory.get_selected_slot(env)?;
+            swap(env, minecraft, player, slot, SWAP_WITH_OFFHAND)?;
+        }
+        PlayerAction::SwapSlots { slot, hotbar } => {
+            // The menu has the same numbers for the inventory without the hotbar.
+            let (slot, hotbar) = (i32::try_from(slot), i32::try_from(hotbar));
+            if let (Ok(slot @ 9..MENU_HOTBAR), Ok(hotbar)) = (slot, hotbar) {
+                swap(env, minecraft, player, slot, hotbar)?;
+            }
+        }
+        PlayerAction::CloseInventory => {
+            let menu = AsRef::<Player>::as_ref(player).inventory_menu(env)?;
             let menu = AsRef::<AbstractContainerMenu>::as_ref(&menu).container_id(env)?;
-            let slot = player.get_inventory(env)?.get_selected_slot(env)?;
-            let swap = ContainerInput::swap(env)?;
-            minecraft.game_mode(env)?.handle_container_input(
-                env,
-                menu,
-                MENU_HOTBAR + slot,
-                SWAP_WITH_OFFHAND,
-                &swap,
-                player,
-            )?;
+            let packet = ServerboundContainerClosePacket::new_int(env, menu)?;
+            let packet = env.cast_local::<Packet>(packet)?;
+            send(env, player, &packet)?;
         }
     }
+    Ok(())
+}
+
+/// Exchanges the item in a slot of the inventory's menu with the one in the hotbar.
+fn swap(
+    env: &mut Env,
+    minecraft: &Minecraft,
+    player: &LocalPlayer,
+    slot: i32,
+    hotbar: i32,
+) -> Result<()> {
+    let player: &Player = player.as_ref();
+    let menu = player.inventory_menu(env)?;
+    let menu = AsRef::<AbstractContainerMenu>::as_ref(&menu).container_id(env)?;
+    let input = ContainerInput::swap(env)?;
+    let game_mode = minecraft.game_mode(env)?;
+    game_mode.handle_container_input(env, menu, slot, hotbar, &input, player)?;
     Ok(())
 }
 

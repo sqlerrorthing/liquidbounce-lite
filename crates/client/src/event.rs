@@ -2,7 +2,7 @@
 
 use events::Event;
 
-use crate::item::Equipment;
+use crate::item::{Equipment, Tool};
 use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation};
 
 /// Which part of the game asks whether the player sprints.
@@ -68,6 +68,49 @@ pub struct EquipmentEvent {
     pub container_open: bool,
     /// Whether experience is flying to the player.
     pub experience_coming: bool,
+}
+
+/// The player breaks a block with the attack key, this tick too. Only while
+/// [`AutoTool`](crate::modules::world::AutoTool) runs, as it takes a look at every slot.
+#[derive(Event, Debug, Clone, PartialEq)]
+pub struct BlockBreakingEvent {
+    /// The identifier of the block, like `minecraft:stone`.
+    pub block: String,
+    pub position: [i32; 3],
+    /// How many ticks the player exists.
+    pub age: u32,
+    pub sneaking: bool,
+    /// Whether the player breaks blocks at once, with whatever tool.
+    pub creative: bool,
+    /// The hotbar and the inventory, seen as tools for the block.
+    pub slots: [Tool; 36],
+    /// The hotbar slot the player uses for the server.
+    pub selected_slot: usize,
+    /// How far the nearest bed is, if [`AutoTool`](crate::modules::world::AutoTool) needs
+    /// one and there is one in its range.
+    pub bed_distance: Option<f32>,
+}
+
+/// The player does not break a block, or stops breaking it.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopBreakingEvent;
+
+/// Whether the player can click in the inventory, at the start of a tick in a world.
+/// Follows [`PlayerUpdateEvent`].
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct InventoryEvent {
+    /// Whether no other container is open, and nothing on the cursor.
+    pub clickable: bool,
+    /// Whether the inventory is on the screen.
+    pub inventory_open: bool,
+    pub empty_hotbar_slot: Option<usize>,
+    /// The hotbar slot the player uses for the server.
+    pub selected_slot: usize,
+    pub moving: bool,
+    pub rotating: bool,
+    pub using_item: bool,
+    pub breaking: bool,
 }
 
 /// The local player ticks.

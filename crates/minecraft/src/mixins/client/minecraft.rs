@@ -10,7 +10,7 @@ use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::{HitResult, HitResult_Type, Vec3};
 use crate::player::{local_player, movement_keys, player_view, update_rotation};
-use crate::{actions, camera, click_gui, reach, status};
+use crate::{actions, breaking, camera, click_gui, reach, status};
 
 #[mixin(target = Minecraft)]
 pub struct MinecraftMixin;
@@ -43,6 +43,7 @@ impl MinecraftMixin {
         {
             status::update_player(env, self, &player, keys)?;
             status::update_equipment(env, self, &player)?;
+            breaking::update_inventory(env, self, &player)?;
             actions::run(env, self, &player)?;
         }
         Ok(())

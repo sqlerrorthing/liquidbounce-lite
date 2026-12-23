@@ -46,6 +46,32 @@ impl Stack {
     }
 }
 
+/// An item as the tool to break a certain block with.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Tool {
+    /// How fast the item itself breaks the block, 1 for a hand.
+    pub destroy_speed: f32,
+    /// The level of the enchantment, like [`silk_touch`](Self::silk_touch).
+    pub efficiency: u32,
+    pub silk_touch: u32,
+    pub durability: u32,
+    /// 0 for what does not break.
+    pub max_damage: u32,
+}
+
+impl Tool {
+    /// How fast it breaks the block with its enchantment.
+    pub fn speed(&self) -> f32 {
+        #[allow(clippy::cast_precision_loss)]
+        let efficiency = self.efficiency as f32;
+        if self.destroy_speed > 1.0 && self.efficiency > 0 {
+            self.destroy_speed + (efficiency * efficiency + 1.0).min(1024.0)
+        } else {
+            self.destroy_speed
+        }
+    }
+}
+
 /// What the player holds and wears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Equipment {

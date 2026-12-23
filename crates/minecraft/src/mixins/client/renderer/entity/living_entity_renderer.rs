@@ -1,11 +1,14 @@
-use client::modules::render::{BodyPart, Rotations};
+use client::modules::render::{BodyPart, DoRender, Rotations};
 use client::{Client, Rotation};
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
+use crate::anti_blind::hides;
 use crate::camera;
 use crate::net::minecraft::client::renderer::entity::LivingEntityRenderer;
-use crate::net::minecraft::client::renderer::entity::state::LivingEntityRenderState;
+use crate::net::minecraft::client::renderer::entity::state::{
+    EntityRenderState, LivingEntityRenderState,
+};
 use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::player::is_local_player;
 
@@ -70,6 +73,24 @@ impl LivingEntityRendererMixin {
         } else {
             original
         }
+    }
+
+    #[inject(
+        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        at = head,
+        cancellable
+    )]
+    fn hide_invisible(
+        env: &mut Env,
+        #[local(args_only)] state: LivingEntityRenderState,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
+        if hides(DoRender::InvisibleEntities)
+            && AsRef::<EntityRenderState>::as_ref(&state).is_invisible(env)?
+        {
+            ci.cancel(env)?;
+        }
+        Ok(())
     }
 }
 

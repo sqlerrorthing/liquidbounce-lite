@@ -11,7 +11,7 @@ use patchit::jni::{JValue, jni_sig, jni_str};
 use patchit::prelude::*;
 use patchit::{Error, Result};
 
-use super::{define_class, int};
+use super::int;
 use crate::com::mojang::blaze3d::pipeline::{PipelineCache, RenderTarget, TextureTarget};
 use crate::com::mojang::blaze3d::systems::RenderSystem;
 use crate::com::mojang::renderpearl::api::GpuFormat;
@@ -24,6 +24,7 @@ use crate::com::mojang::renderpearl::api::pipeline::{
 use crate::com::mojang::renderpearl::api::textures::{FilterMode, GpuSampler};
 use crate::com::mojang::renderpearl::api::vertex::VertexFormat;
 use crate::com::mojang::renderpearl::util::UncheckedAutoCloseable;
+use crate::java::define_class;
 use crate::net::minecraft::client::gui::GuiGraphicsExtractor;
 use crate::net::minecraft::client::renderer::RenderPipelines;
 

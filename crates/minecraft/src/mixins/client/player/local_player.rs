@@ -1,9 +1,11 @@
 use client::event::{PlayerMoveEvent, PlayerTickEvent, SprintEvent, SprintSource};
 use client::modules::movement::{Ignore, NoJumpDelay, PushBy, Sprint};
+use client::modules::render::DoRender;
 use client::{Client, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::anti_blind::cancel_if_hidden;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity, MoverType};
 use crate::net::minecraft::world::phys::{HitResult, Vec3};
@@ -209,6 +211,12 @@ impl LocalPlayerMixin {
             Some(rotation) if is_local_player(env, &camera)? => view_vector(env, rotation),
             _ => Ok(original),
         }
+    }
+
+    /// The totem that flies over the screen when it saved the player.
+    #[inject(method = "displayItemActivation", at = head, cancellable)]
+    fn hide_floating_item(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_hidden(env, ci, DoRender::FloatingItems)
     }
 }
 
