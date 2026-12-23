@@ -6,9 +6,9 @@ use std::process::Command;
 
 const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.Camera", 11),
-    ("net.minecraft.client.DeltaTracker$Timer", 1),
+    ("net.minecraft.client.DeltaTracker$Timer", 3),
     ("net.minecraft.client.KeyboardHandler", 2),
-    ("net.minecraft.client.Minecraft", 7),
+    ("net.minecraft.client.Minecraft", 8),
     ("net.minecraft.client.MouseHandler", 3),
     ("net.minecraft.client.Options", 1),
     ("net.minecraft.client.gui.Hud", 24),

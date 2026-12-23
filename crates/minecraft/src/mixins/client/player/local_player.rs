@@ -67,6 +67,7 @@ impl LocalPlayerMixin {
     fn tick(&self, env: &mut Env) -> Result<()> {
         let in_liquid = AsRef::<Entity>::as_ref(&**self).is_in_liquid(env)?;
         Client::get().bus().post(PlayerTickEvent { in_liquid });
+        Client::get().timer().player_ticked();
         Ok(())
     }
 

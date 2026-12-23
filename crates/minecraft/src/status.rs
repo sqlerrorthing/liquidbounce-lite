@@ -21,7 +21,7 @@ use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::entity::{Entity, EquipmentSlot, ExperienceOrb, LivingEntity};
 use crate::net::minecraft::world::item::enchantment::Enchantments;
 use crate::net::minecraft::world::item::{ItemStack, Items};
-use crate::player::{is_container_open, player_view};
+use crate::player::{is_container_open, is_inventory_or_chest_open, player_view};
 
 pub fn update_player(
     env: &mut Env,
@@ -33,6 +33,7 @@ pub fn update_player(
         player: status(env, player)?,
         keys,
         use_key: minecraft.options(env)?.key_use(env)?.is_down(env)?,
+        inventory_or_chest_open: is_inventory_or_chest_open(env, minecraft)?,
     };
     Client::get().bus().post(event);
     Ok(())
