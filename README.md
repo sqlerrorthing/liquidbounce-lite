@@ -17,7 +17,9 @@ Start with the crate docs: `cargo doc --open`.
 
 ## Running it in the game
 
-Right Shift opens ClickGUI in a world. Each category is a panel: click its title to fold it, drag it to move it. Click a module to toggle it, right-click it for its settings (a click on the name of a group or of a multiple choice unfolds it), middle-click it to bind a key. Next to the key, a click switches between Toggle, Hold and Smart. On the chart of a curve, a click adds a point, which can be dragged, and a right click removes one. Ctrl+F or the icon at the top searches, and leaves the search again. The tab `Client` has the settings of the client itself, which are the modules of the category `Client`. Escape or Right Shift closes the menu.
+Right Shift opens ClickGUI in a world. Each category is a panel: click its title to fold it, drag it to move it. Click a module to toggle it, right-click it for its settings (a click on the name of a group or of a multiple choice unfolds it), middle-click it to bind a key. Next to the key, a click switches between Toggle, Hold and Smart. Ctrl+F or the icon at the top searches, and leaves the search again. The tab `Client` has the settings of the client itself, which are the modules of the category `Client`. Escape or Right Shift closes the menu.
+
+A curve is changed on its chart. A click adds a point or selects one, and a point can be dragged or moved with the arrow keys: in steps, which are finer with Shift. A right click or Delete removes it. The two numbers below the chart are those of the selected point. Click one to type it exactly; Tab goes on to the next. The icon next to the name resets the curve.
 
 Chams shows entities through walls: as they are, with a picture of your own (`file` is the path of a PNG or JPEG), or with one of nine effects. Which entities count is set in Targets, for all modules, or in `custom_targets`, for Chams only. By default that is players and hostile mobs, but not animals.
 

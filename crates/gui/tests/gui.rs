@@ -567,7 +567,7 @@ fn a_group_folds_up() {
 fn a_curve_is_changed() {
     /// Where a point is in the chart, once that is unfolded.
     fn place(x: f64, y: f64) -> (f64, f64) {
-        (172.0f64.mul_add(x, 883.5), 1.04f64.mul_add(-y, 410.0))
+        (172.0f64.mul_add(x, 883.5), 1.28f64.mul_add(-y, 434.0))
     }
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
@@ -599,9 +599,26 @@ fn a_curve_is_changed() {
     mouse_move(&mut game, place(0.75, 70.0));
     assert_eq!(points(&game), moved, "it has let go of the point");
 
-    let (x, y) = place(0.5, 20.0);
+    // The numbers of the point below the chart, and what it was at first.
+    game.left((900.0, 474.0));
+    game.gui.text("0.333".into());
+    game.key(keys::TAB);
+    game.gui.text("66,6".into());
+    game.key(keys::ENTER);
+    assert_eq!(points(&game), [(0.0, 50.0), (0.333, 66.6), (1.0, 50.0)]);
+    game.left((1047.0, 270.0));
+    assert_eq!(points(&game), [(1.0, 50.0)]);
+
+    // The keys are for the chart after a click on it, until it is gone.
+    game.left(place(0.5, 20.0));
+    game.key(keys::UP);
+    assert_eq!(points(&game), [(0.0, 50.0), (0.5, 21.0), (1.0, 50.0)]);
+    let (x, y) = place(0.5, 21.0);
     game.click(keys::MOUSE_RIGHT, x, y);
     assert_eq!(points(&game), [(0.0, 50.0), (1.0, 50.0)]);
+    game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
+    game.key(keys::ESCAPE);
+    assert!(!game.own.as_dyn().is_enabled(), "it closes the GUI again");
 }
 
 #[test]

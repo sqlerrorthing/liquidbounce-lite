@@ -17,7 +17,7 @@ use crate::{AxisNode, Field, Kind, NodeValue, Setting, Value};
 /// #[derive(Config)]
 /// struct Nametags {
 ///     #[config(
-///         x = Axis::new("Distance", 0.0..=200.0),
+///         x = Axis::new("Distance", 0.0..=200.0).with_step(10.0),
 ///         y = Axis::new("Scale", 0.25..=4.0),
 ///         default = Curve::new([(0.0, 1.0), (200.0, 2.0)])
 ///     )]
@@ -141,13 +141,24 @@ impl From<Curve> for Vec<Vec2> {
 pub struct Axis {
     pub label: &'static str,
     pub range: RangeInclusive<f32>,
+    /// The steps in which a GUI moves the points; the default is up to the GUI.
+    pub step: Option<f32>,
 }
 
 impl Axis {
     const UNIT: Self = Self::new("", 0.0..=1.0);
 
     pub const fn new(label: &'static str, range: RangeInclusive<f32>) -> Self {
-        Self { label, range }
+        Self {
+            label,
+            range,
+            step: None,
+        }
+    }
+
+    pub const fn with_step(mut self, step: f32) -> Self {
+        self.step = Some(step);
+        self
     }
 
     fn clamp(&self, value: f32) -> f32 {
@@ -159,6 +170,7 @@ impl Axis {
             label: self.label.to_owned(),
             min: *self.range.start(),
             max: *self.range.end(),
+            step: self.step,
         }
     }
 }

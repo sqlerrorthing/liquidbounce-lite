@@ -166,6 +166,8 @@ pub struct AxisNode {
     pub label: String,
     pub min: f32,
     pub max: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f32>,
 }
 
 impl NodeValue {

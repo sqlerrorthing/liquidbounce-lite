@@ -55,8 +55,8 @@ pub struct Scale {
 pub struct Rotate {
     /// How far it is turned at which part of the period.
     #[config(
-        x = Axis::new("Progress", 0.0..=1.0),
-        y = Axis::new("Degrees", -180.0..=180.0),
+        x = Axis::new("Progress", 0.0..=1.0).with_step(0.05),
+        y = Axis::new("Degrees", -180.0..=180.0).with_step(15.0),
         default = Curve::new([(0.0, 0.0), (1.0, 0.0)])
     )]
     pub curve: Curve,

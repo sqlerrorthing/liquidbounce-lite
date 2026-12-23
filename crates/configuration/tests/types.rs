@@ -167,7 +167,10 @@ fn ranges_colors_and_multi_choices() {
 
 #[derive(Config)]
 struct Spin {
-    #[config(y = Axis::new("Degrees", -180.0..=180.0), default = Curve::new([(0.0, 90.0)]))]
+    #[config(
+        y = Axis::new("Degrees", -180.0..=180.0).with_step(15.0),
+        default = Curve::new([(0.0, 90.0)])
+    )]
     curve: Curve,
 }
 
@@ -187,8 +190,9 @@ fn curves_stay_within_their_axes() {
     let NodeValue::Curve { x, y, .. } = &schema.find("curve").unwrap().value else {
         panic!("{schema:?}");
     };
-    assert_eq!((x.min, x.max), (0.0, 1.0));
-    assert_eq!((y.label.as_str(), y.min, y.max), ("Degrees", -180.0, 180.0));
+    assert_eq!((x.min, x.max, x.step), (0.0, 1.0, None));
+    assert_eq!((y.label.as_str(), y.step), ("Degrees", Some(15.0)));
+    assert_eq!((y.min, y.max), (-180.0, 180.0));
     let mut imported = Spin::default();
     imported.import_schema(&schema).unwrap();
     assert_eq!(imported.curve, spin.curve);

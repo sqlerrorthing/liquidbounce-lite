@@ -1,13 +1,14 @@
-//! The number next to a slider. A click on it makes it a field to type in: Enter or a click
-//! elsewhere takes what was typed, Escape does not.
+//! A number, like the one next to a slider. A click on it makes it a field to type in: Enter
+//! or a click elsewhere takes what was typed, Escape does not.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AppContext, Context, Entity, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
-    rgb,
+    AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Window, div, px, rgb,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::slider::SliderValue;
@@ -15,21 +16,40 @@ use gpui_component::{Sizable, h_flex};
 use module::DynModule;
 
 use super::ClickGui;
-use super::editor::{Scale, slider_json};
+use super::editor::{Scale, exact, slider_json};
 use super::theme::mix;
 
-const HEIGHT: f32 = 22.0;
+pub(super) const HEIGHT: f32 = 22.0;
+
+/// A number that can be typed.
+#[derive(Clone, Copy)]
+pub(super) struct Number {
+    pub(super) value: SliderValue,
+    pub(super) scale: Scale,
+}
+
+impl Number {
+    fn parse(self, text: &str) -> Option<SliderValue> {
+        let is_range = matches!(self.value, SliderValue::Range(..));
+        self.scale.parse(text, is_range)
+    }
+}
+
+/// Where a typed number goes.
+pub(super) type Take = Rc<dyn Fn(&mut ClickGui, SliderValue, &mut Context<ClickGui>)>;
 
 /// The number that is typed. There is only one at a time.
 pub(super) struct Typing {
     id: String,
+    number: Number,
+    take: Take,
     state: Entity<InputState>,
     _changes: Subscription,
 }
 
 impl ClickGui {
-    /// `value` with its unit, or the field to type it.
-    pub(super) fn number(
+    /// The number of a slider with its unit, or the field to type it.
+    pub(super) fn slider_number(
         &self,
         (module, path): (&Arc<dyn DynModule>, &str),
         value: SliderValue,
@@ -38,18 +58,47 @@ impl ClickGui {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let palette = self.palette;
         let id = format!("number-{}.{path}", module.name());
+        let (module, path) = (module.clone(), path.to_owned());
+        let take: Take = Rc::new(move |gui, value, _| {
+            let value = slider_json(value, scale.whole);
+            gui.actions.set(&module, &path, value);
+        });
+        let (number, text) = (Number { value, scale }, plain(value, true));
+        let field = self.number(id, number, text, take, window, cx);
+        let suffix = suffix.map(str::trim);
+        // Signs like % and ° belong closer to the number than words.
+        let is_word = suffix.is_some_and(|suffix| suffix.starts_with(char::is_alphabetic));
+        h_flex()
+            .flex_none()
+            .gap(px(if is_word { 5.0 } else { 2.0 }))
+            .child(field)
+            .when_some(suffix, |number, suffix| {
+                let (suffix, color) = (suffix.to_owned(), self.palette.faint);
+                number.child(div().text_color(color).child(suffix))
+            })
+            .into_any_element()
+    }
+
+    /// The number `id`, which shows as `text` until it is typed.
+    pub(super) fn number(
+        &self,
+        id: String,
+        number: Number,
+        text: String,
+        take: Take,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let palette = self.palette;
         let typing = self.typing.as_ref().filter(|typing| typing.id == id);
         let typed = self
             .motion
             .switch(&format!("typed-{id}"), typing.is_some(), window);
         let hovered = self.motion.hover(&id, window);
-        let is_range = matches!(value, SliderValue::Range(..));
         let is_wrong = typing.is_some_and(|typing| {
-            scale
-                .parse(&typing.state.read(cx).value(), is_range)
-                .is_none()
+            let typed = typing.state.read(cx).value();
+            typing.number.parse(&typed).is_none()
         });
         let line: Hsla = if is_wrong {
             rgb(0x00F0_5B5B).into()
@@ -63,6 +112,8 @@ impl ClickGui {
                 #[allow(clippy::cast_precision_loss)]
                 let width = (length as f32).mul_add(7.5, 8.0).max(24.0);
                 div()
+                    .flex_auto()
+                    .min_w_0()
                     .w(px(width))
                     .child(
                         Input::new(state)
@@ -73,7 +124,7 @@ impl ClickGui {
                     )
                     .into_any_element()
             }
-            None => div().child(plain(value, true)).into_any_element(),
+            None => div().child(text).into_any_element(),
         };
         let field = h_flex()
             .id(SharedString::from(id.clone()))
@@ -87,7 +138,7 @@ impl ClickGui {
             .text_color(mix(palette.muted, palette.text, hovered.max(typed)))
             .cursor_text()
             .child(content);
-        let field = if typing.is_some() {
+        if typing.is_some() {
             field.capture_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     gui.typing = None;
@@ -97,66 +148,60 @@ impl ClickGui {
                 }
             }))
         } else {
-            let (module, path) = (module.clone(), path.to_owned());
             field.on_click(cx.listener(move |gui, _, window, cx| {
-                gui.type_number((&module, &path), &id, value, scale, window, cx);
+                gui.type_number(id.clone(), number, take.clone(), window, cx);
             }))
-        };
-        let suffix = suffix.map(str::trim);
-        // Signs like % and ° belong closer to the number than words.
-        let is_word = suffix.is_some_and(|suffix| suffix.starts_with(char::is_alphabetic));
-        h_flex()
-            .flex_none()
-            .gap(px(if is_word { 5.0 } else { 2.0 }))
-            .child(field)
-            .when_some(suffix, |number, suffix| {
-                let suffix = suffix.to_owned();
-                number.child(div().text_color(palette.faint).child(suffix))
-            })
-            .into_any_element()
+        }
     }
 
-    fn type_number(
+    pub(super) fn type_number(
         &mut self,
-        (module, path): (&Arc<dyn DynModule>, &str),
-        id: &str,
-        value: SliderValue,
-        scale: Scale,
+        id: String,
+        number: Number,
+        take: Take,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(plain(value, false)));
-        let is_range = matches!(value, SliderValue::Range(..));
-        let (module, path) = (module.clone(), path.to_owned());
-        let changes = cx.subscribe_in(
-            &state,
-            window,
-            move |gui, state, event: &InputEvent, window, cx| {
-                let is_entered = matches!(event, InputEvent::PressEnter { .. });
-                if is_entered || matches!(event, InputEvent::Blur) {
-                    gui.typing = None;
-                    // What makes no sense changes nothing.
-                    let typed = scale.parse(&state.read(cx).value(), is_range);
-                    if let Some(typed) = typed.filter(|typed| *typed != value) {
-                        let typed = slider_json(typed, scale.whole);
-                        gui.actions.set(&module, &path, typed);
-                    }
-                    if is_entered {
-                        gui.focus.focus(window, cx);
-                    }
-                }
-                cx.notify();
-            },
-        );
+        self.finish_typing(cx);
+        let text = plain(number.value, false);
+        let state = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        let changes = cx.subscribe_in(&state, window, |gui, _, event: &InputEvent, window, cx| {
+            let is_entered = matches!(event, InputEvent::PressEnter { .. });
+            if is_entered || matches!(event, InputEvent::Blur) {
+                gui.finish_typing(cx);
+            }
+            if is_entered {
+                gui.focus.focus(window, cx);
+            }
+            cx.notify();
+        });
         state.update(cx, |state, cx| {
             state.focus(window, cx);
             state.select_all(window, cx);
         });
         self.typing = Some(Typing {
-            id: id.to_owned(),
+            id,
+            number,
+            take,
             state,
             _changes: changes,
         });
+        cx.notify();
+    }
+
+    pub(super) fn is_typing(&self, id: &str) -> bool {
+        self.typing.as_ref().is_some_and(|typing| typing.id == id)
+    }
+
+    /// Takes what is typed. What makes no sense changes nothing.
+    pub(super) fn finish_typing(&mut self, cx: &mut Context<Self>) {
+        let Some(typing) = self.typing.take() else {
+            return;
+        };
+        let typed = typing.number.parse(&typing.state.read(cx).value());
+        if let Some(typed) = typed.filter(|typed| *typed != typing.number.value) {
+            (typing.take)(self, typed, cx);
+        }
         cx.notify();
     }
 }
@@ -177,6 +222,33 @@ fn plain(value: SliderValue, short: bool) -> String {
 }
 
 impl Scale {
+    /// How far apart the steps are. Fine ones are the next power of ten that is clearly
+    /// smaller.
+    #[allow(clippy::cast_possible_truncation)]
+    pub(super) fn step(self, is_fine: bool) -> f32 {
+        if is_fine {
+            10_f64.powf((exact(self.step) / 4.0).log10().floor()) as f32
+        } else {
+            self.step
+        }
+    }
+
+    /// The step from the lower limit that is closest to `value`. The upper limit is one, too.
+    #[allow(clippy::cast_possible_truncation)]
+    pub(super) fn snap(self, value: f32, is_fine: bool) -> f32 {
+        if value >= self.max {
+            return self.max;
+        }
+        let (min, step) = (exact(self.min), exact(self.step(is_fine)));
+        let steps = ((f64::from(value) - min) / step).round().max(0.0);
+        (steps.mul_add(step, min) as f32).min(self.max)
+    }
+
+    /// `value` after some steps up, or down if there are less than 0.
+    pub(super) fn moved(self, value: f32, steps: f32, is_fine: bool) -> f32 {
+        self.snap(value + steps * self.step(is_fine), is_fine)
+    }
+
     /// Reads what was typed, and keeps it within the limits. The ends of a range can be
     /// apart in any usual way: `1 – 2`, `1-2`, `1..2` or `1 2`; one number is both.
     fn parse(self, text: &str, is_range: bool) -> Option<SliderValue> {
