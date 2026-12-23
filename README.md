@@ -37,6 +37,8 @@ The first build downloads the official Minecraft 26.3 client jar (41 MB, needs `
 cargo build --release -p inject
 ```
 
+Every push to `main` also builds the DLL on GitHub: it is the `liquidbounce-dll` artifact of the [DLL workflow](https://github.com/sqlerrorthing/liquidbounce-lite/actions/workflows/dll.yml), kept for 3 days.
+
 Load `target/release/liquidbounce.dll` into the game's process (`javaw.exe`) with any `LoadLibrary` injector. It takes no parameters: it finds the JVM, registers the modules and patches the game's classes, loaded or not. Sprint is enabled by default. The result is printed to stderr with a `[liquidbounce]` prefix, which the launcher shows in the game's log.
 
 ### When the game starts
