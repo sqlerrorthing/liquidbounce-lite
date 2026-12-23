@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 uniform sampler2D Sprites;
+uniform samplerBuffer Curves;
 
 // The names follow `Instance`, and the numbers `Kind`.
 layout(location = 0) in vec2 point;
@@ -23,6 +24,7 @@ const int INSET_SHADOW = 3;
 const int LINE = 4;
 const int WAVE = 5;
 const int GLYPH = 6;
+const int PATH = 7;
 
 const float TAU = 6.283185307;
 
@@ -75,8 +77,13 @@ vec4 over(vec4 below, vec4 above) {
     return vec4((above.rgb * above.a + below.rgb * kept) / alpha, alpha);
 }
 
+// The color, or the gradient's color here.
+vec4 filling() {
+    return mix(color, endColor, clamp(point.x * extra.x + point.y * extra.y + extra.z, 0.0, 1.0));
+}
+
 vec4 quad(bool dashed) {
-    vec4 fill = mix(color, endColor, clamp(point.x * extra.x + point.y * extra.y + extra.z, 0.0, 1.0));
+    vec4 fill = filling();
     vec2 offset = fromCenter(shape);
     float radius = nearestRadius(offset, radii);
     vec2 border = vec2(offset.x < 0.0 ? sides.w : sides.y, offset.y < 0.0 ? sides.x : sides.z);
@@ -167,6 +174,91 @@ vec4 wave() {
     return vec4(color.rgb, color.a * coverage(abs(outside) - extra.x * 0.5));
 }
 
+// Where a t^2 + b t + c is 0, for a curve that only goes in one direction.
+float root(float a, float b, float c, float direction) {
+    float divisor = b + direction * sqrt(max(b * b - 4.0 * a * c, 0.0));
+    return divisor == 0.0 ? 0.0 : clamp(-2.0 * c / divisor, 0.0, 1.0);
+}
+
+// A path is what its outline winds around. As in GPUI, this follows Slug: it counts the curves
+// that a ray to the left and one upwards cross. Those within half a pixel count in part.
+//
+// https://github.com/EricLengyel/Slug/blob/be3c13eb7d63f9e8aa5c583e42d92c374cb91d98/SlugPixelShader.hlsl
+// Copyright (c) 2017 Eric Lengyel. Licensed under the MIT license.
+vec4 path() {
+    vec2 center = floor(point) + 0.5;
+    // What is known is how the other curves wind around this point, seen along the ray to its left.
+    vec2 reference = shape.xy;
+    vec2 winding = vec2(sides.z);
+    // How close the nearest crossing is.
+    vec2 weight = vec2(0.0);
+
+    int first = int(sides.x + 0.5) * 2;
+    int end = first + int(sides.y + 0.5) * 2;
+    for (int i = first; i < end; i += 2) {
+        vec4 ends = texelFetch(Curves, i);
+        vec2 from = ends.xy;
+        vec2 to = ends.zw;
+        // They are in order.
+        if (min(from.x, to.x) >= center.x + 0.5) {
+            break;
+        }
+        if (from.y >= center.y + 0.5) {
+            continue;
+        }
+        vec3 curve = texelFetch(Curves, i + 1).xyz;
+        vec2 a = curve.xy;
+        vec2 b = to - from - a;
+
+        float turn = curve.z;
+        if (from.y <= center.y && center.y < to.y) {
+            if (max(from.x, to.x) <= center.x - 0.5) {
+                winding.x += turn;
+            } else {
+                float t = root(a.y, b.y, from.y - center.y, 1.0);
+                float beyond = center.x - ((a.x * t + b.x) * t + from.x);
+                winding.x += turn * coverage(-beyond);
+                weight.x = max(weight.x, clamp(1.0 - 2.0 * abs(beyond), 0.0, 1.0));
+            }
+        }
+        if (min(from.x, to.x) <= center.x && center.x < max(from.x, to.x)) {
+            float direction = to.x > from.x ? 1.0 : -1.0;
+            if (to.y <= center.y - 0.5) {
+                winding.y -= turn * direction;
+            } else {
+                float t = root(a.x, b.x, from.x - center.x, direction);
+                float beyond = center.y - ((a.y * t + b.y) * t + from.y);
+                winding.y -= turn * direction * coverage(-beyond);
+                weight.y = max(weight.y, clamp(1.0 - 2.0 * abs(beyond), 0.0, 1.0));
+            }
+        }
+
+        // The other curves can only begin or end where one of these does. So what they are between
+        // that point and here follows from the ends of these.
+        for (int j = 0; j < 2; j++) {
+            vec2 at = j == 0 ? from : to;
+            float change = j == 0 ? turn : -turn;
+            if (at.x <= reference.x) {
+                winding.x -= change * (float(at.y <= center.y) - float(at.y <= reference.y));
+            }
+            if (at.y <= reference.y && at.x <= center.x) {
+                winding.y += change;
+            }
+        }
+    }
+
+    // The nearer crossing knows better.
+    float covered = max(
+        abs(dot(winding, weight)) / max(weight.x + weight.y, 1.0 / 65536.0),
+        min(abs(winding.x), abs(winding.y))
+    );
+    bool evenOdd = sides.w > 0.0;
+    covered = evenOdd ? 1.0 - abs(1.0 - fract(covered * 0.5) * 2.0) : min(covered, 1.0);
+    vec4 result = filling();
+    result.a *= covered;
+    return result;
+}
+
 // Nothing is around a sprite, whatever its neighbors in the texture are.
 vec4 pixel(ivec2 at) {
     if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(sides.zw)))) {
@@ -213,6 +305,7 @@ void main() {
         case LINE: result = color; break;
         case WAVE: result = wave(); break;
         case GLYPH: result = glyph(); break;
+        case PATH: result = path(); break;
         default: result = image(); break;
     }
     fragColor = vec4(result.rgb * result.a, result.a);

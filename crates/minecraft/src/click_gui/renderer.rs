@@ -14,6 +14,7 @@ use crate::com::mojang::renderpearl::api::commands::RenderPass;
 use crate::com::mojang::renderpearl::api::pipeline::{BlendFunction, ColorTargetState};
 use crate::com::mojang::renderpearl::api::textures::{FilterMode, GpuSampler};
 use crate::com::mojang::renderpearl::api::vertex::VertexFormat;
+use crate::com::mojang::renderpearl::util::UncheckedAutoCloseable;
 use crate::gpu::{self, Bindings, Canvas, Pipeline, Shaders, Texture, Usage};
 use crate::net::minecraft::client::gui::GuiGraphicsExtractor;
 use crate::net::minecraft::client::renderer::RenderPipelines;
@@ -77,6 +78,12 @@ impl Renderer {
         let picture = Texture::sized(&mut self.picture, env, "ClickGUI", picture, false)?;
         let instances = gpu::upload(env, &frame.instances, Usage::Vertices)?;
         let count = i32::try_from(frame.instances.len()).unwrap_or(i32::MAX);
+        // A buffer cannot be empty, and the shader has to have one.
+        let curves = match frame.curves.as_flattened() {
+            [] => &[[0.0; 4]],
+            curves => curves,
+        };
+        let curves = gpu::vectors(env, curves)?;
         let canvas = Canvas {
             color: &picture.color(env)?,
             // So that the game shows through.
@@ -87,9 +94,11 @@ impl Renderer {
         gpu::render_pass(env, canvas, |env, pass: &RenderPass| {
             pass.set_pipeline(env, &self.pipeline)?;
             gpu::bind_texture(env, pass, "Sprites", &sprites, &self.sampler)?;
+            gpu::bind_buffer(env, pass, "Curves", &curves)?;
             pass.set_vertex_buffer(env, 0, &instances)?;
             Ok(pass.draw(env, VERTICES, count, 0, 0)?)
         })?;
+        AsRef::<UncheckedAutoCloseable>::as_ref(&curves).close(env)?;
         Ok(true)
     }
 
@@ -164,6 +173,7 @@ fn pipeline(env: &mut Env) -> Result<Pipeline> {
     let bindings = Bindings {
         samplers: &["Sprites"],
         uniforms: &[],
+        buffers: &["Curves"],
     };
     gpu::pipeline(env, "click_gui", shaders, bindings, |env, builder| {
         // Once for each instance, not for each vertex.

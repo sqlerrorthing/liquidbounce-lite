@@ -377,8 +377,8 @@ fn text_is_selected() {
                 .iter()
                 .zip(accent)
                 .all(|(is, accent)| (is - accent).abs() < 0.01);
-            let is_quad = (instance.kind[0] - Kind::Quad as u8 as f32).abs() < 0.5;
-            is_quad
+            let is_path = (instance.kind[0] - Kind::Path as u8 as f32).abs() < 0.5;
+            is_path
                 && is_accent
                 && a > 0.3
                 && left > 885.0

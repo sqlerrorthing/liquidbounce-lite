@@ -48,7 +48,7 @@ use view::{ClickGui, Command};
 
 pub use gpui::CursorStyle;
 pub use pop::{BACKDROP, Pop, Pose};
-pub use scene::{FRAGMENT_SHADER, Instance, Kind, Rect, Upload, VERTEX_SHADER};
+pub use scene::{FRAGMENT_SHADER, Instance, Kind, PathCurve, Rect, Upload, VERTEX_SHADER};
 
 /// Two clicks within this time and distance are a double click.
 const DOUBLE_CLICK: (Duration, f64) = (Duration::from_millis(400), 5.0);
@@ -83,6 +83,8 @@ pub struct Frame {
     pub uploads: Vec<Upload>,
     /// What to draw, in this order.
     pub instances: Vec<Instance>,
+    /// The outlines of the paths among the instances.
+    pub curves: Vec<PathCurve>,
 }
 
 struct Click {
