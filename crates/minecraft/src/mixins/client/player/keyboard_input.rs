@@ -1,5 +1,5 @@
-use client::event::{SprintEvent, SprintSource};
-use client::{Client, PlayerState};
+use client::event::{MovementInputEvent, SprintEvent, SprintSource};
+use client::{Client, MovementKeys, PlayerState};
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -16,35 +16,39 @@ impl KeyboardInputMixin {
         method = "tick",
         at = new("Lnet/minecraft/world/entity/player/Input;<init>(ZZZZZZZ)V")
     )]
-    fn sprint_key(env: &mut Env, original: Input<'_>) -> Result<Input<'_>> {
+    fn change_input(env: &mut Env, original: Input<'_>) -> Result<Input<'_>> {
         let player = match local_player(env)? {
             Some(player) => player_state(env, &player)?,
             None => PlayerState::default(),
         };
+        let keys = MovementKeys {
+            input: directional_input(env, &original)?,
+            jump: original.jump(env)?,
+            sneak: original.shift(env)?,
+        };
+        let new_keys = Client::get().bus().post(MovementInputEvent { keys }).keys;
         let sprint = original.sprint(env)?;
         let event = Client::get().bus().post(SprintEvent {
             player: PlayerState {
                 // The player still has the input of the previous tick.
-                input: directional_input(env, &original)?,
+                input: new_keys.input,
                 ..player
             },
             source: SprintSource::Input,
             sprint,
         });
-        if event.sprint == sprint {
+        if event.sprint == sprint && new_keys == keys {
             return Ok(original);
         }
-        let (forward, backward) = (original.forward(env)?, original.backward(env)?);
-        let (left, right) = (original.left(env)?, original.right(env)?);
-        let (jump, shift) = (original.jump(env)?, original.shift(env)?);
+        let MovementKeys { input, jump, sneak } = new_keys;
         Ok(Input::new(
             env,
-            forward,
-            backward,
-            left,
-            right,
+            input.forwards,
+            input.backwards,
+            input.left,
+            input.right,
             jump,
-            shift,
+            sneak,
             event.sprint,
         )?)
     }

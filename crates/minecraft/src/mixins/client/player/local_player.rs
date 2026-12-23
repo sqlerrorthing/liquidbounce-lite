@@ -1,10 +1,13 @@
 use client::Client;
-use client::event::{SprintEvent, SprintSource};
+use client::event::{PlayerMoveEvent, PlayerTickEvent, SprintEvent, SprintSource};
 use client::modules::movement::{Ignore, Sprint};
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::camera;
 use crate::net::minecraft::client::player::LocalPlayer;
+use crate::net::minecraft::world::entity::{Entity, MoverType};
+use crate::net::minecraft::world::phys::Vec3;
 use crate::player::player_state;
 
 #[mixin(target = LocalPlayer)]
@@ -51,6 +54,38 @@ impl LocalPlayerMixin {
     )]
     fn network_sprint(&self, env: &mut Env, original: bool) -> Result<bool> {
         post(env, self, SprintSource::Network, original)
+    }
+
+    #[inject(
+        method = "tick",
+        at = invoke("Lnet/minecraft/client/player/AbstractClientPlayer;tick()V")
+    )]
+    fn tick(&self, env: &mut Env) -> Result<()> {
+        let in_liquid = AsRef::<Entity>::as_ref(&**self).is_in_liquid(env)?;
+        Client::get().bus().post(PlayerTickEvent { in_liquid });
+        Ok(())
+    }
+
+    #[inject(method = "move", at = head)]
+    fn moved(env: &mut Env, _by: MoverType, movement: Vec3) -> Result<()> {
+        let movement = client::Vec3::new(movement.x(env)?, movement.y(env)?, movement.z(env)?);
+        Client::get().bus().post(PlayerMoveEvent { movement });
+        Ok(())
+    }
+
+    /// The jump key moves the free camera, and must not start to fly.
+    #[modify_expression_value(
+        method = "aiStep",
+        at = field("Lnet/minecraft/world/entity/player/Abilities;mayfly:Z", get)
+    )]
+    fn prevent_flying(original: bool) -> bool {
+        original && !camera::is_free()
+    }
+
+    /// The body does not turn while the camera is away.
+    #[modify_variable(method = "sendPosition", at = store, name = "rot")]
+    fn keep_rotation(rotated: bool) -> bool {
+        rotated && !camera::is_free()
     }
 }
 
