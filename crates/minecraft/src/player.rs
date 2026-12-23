@@ -10,7 +10,9 @@ use patchit::prelude::*;
 use patchit::{Env, Result};
 
 use crate::net::minecraft::client::gui::screens::LevelLoadingScreen;
-use crate::net::minecraft::client::gui::screens::inventory::AbstractContainerScreen;
+use crate::net::minecraft::client::gui::screens::inventory::{
+    AbstractContainerScreen, ContainerScreen, InventoryScreen,
+};
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::client::{Minecraft, Options};
 use crate::net::minecraft::world::entity::player::{Input, Player};
@@ -156,6 +158,17 @@ fn player_look(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Re
 pub fn is_container_open(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
     let screen = minecraft.gui(env)?.screen(env)?;
     Ok(!screen.is_null() && env.cast_local::<AbstractContainerScreen>(screen).is_ok())
+}
+
+/// Whether the survival inventory or a chest is on the screen.
+pub fn is_inventory_or_chest_open(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
+    let screen = minecraft.gui(env)?.screen(env)?;
+    if screen.is_null() {
+        return Ok(false);
+    }
+    let same = env.new_local_ref(&screen)?;
+    Ok(env.cast_local::<InventoryScreen>(screen).is_ok()
+        || env.cast_local::<ContainerScreen>(same).is_ok())
 }
 
 /// Runs `f`, which uses an item, with that item used to `rotation`.

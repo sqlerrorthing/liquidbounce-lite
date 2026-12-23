@@ -109,7 +109,7 @@ impl Client {
     pub fn change_world(&self) {
         self.rotations().reset();
         self.hotbar().reset();
-        self.timer().reset();
+        self.timer().change_world();
         self.combat().reset();
         self.inventory().reset();
         self.actions().take();

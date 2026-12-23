@@ -54,6 +54,8 @@ pub struct PlayerUpdateEvent {
     pub keys: MovementKeys,
     /// Whether the key that uses items is down.
     pub use_key: bool,
+    /// Whether the survival inventory or a chest is on the screen.
+    pub inventory_or_chest_open: bool,
 }
 
 /// What the local player has, at the start of a tick in a world. Follows
