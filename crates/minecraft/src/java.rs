@@ -10,6 +10,7 @@ patchit::java_class! {
     pub JavaList => java.util.List,
     methods {
         static fn of() -> JavaList,
+        static fn copy_of { sig = (elements: "java.util.Collection") -> JavaList, name = "copyOf" },
         fn size() -> jint,
         fn get(index: jint) -> JObject,
     },
@@ -18,6 +19,11 @@ patchit::java_class! {
 patchit::java_class! {
     pub JavaMap => java.util.Map,
     methods { fn contains_key(key: JObject) -> bool },
+}
+
+patchit::java_class! {
+    pub JavaOptional => java.util.Optional,
+    methods { fn or_else(other: JObject) -> JObject },
 }
 
 patchit::java_class! {

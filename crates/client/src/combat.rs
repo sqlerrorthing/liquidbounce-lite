@@ -105,4 +105,17 @@ impl CombatManager {
     ) -> f32 {
         (self.cooldown_ticks(timer, server, ahead) + 0.5) / player.attack_delay
     }
+
+    /// Whether a hit now is a critical one, if the player does not sprint.
+    pub fn is_critical(
+        &self,
+        timer: &Timer,
+        server: &ServerObserver,
+        player: &LocalPlayer,
+    ) -> bool {
+        player.can_crit
+            && !player.on_ground
+            && player.fall_distance > 0.0
+            && self.cooldown_progress(timer, server, player, 0) > 0.9
+    }
 }

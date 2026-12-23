@@ -19,11 +19,7 @@ use crate::net::minecraft::world::entity::{
     AgeableMob, Attackable, Entity, EntityType, LivingEntity, MobCategory, NeutralMob,
 };
 
-pub fn entity_status<'local>(
-    env: &mut Env<'local>,
-    entity: &Entity<'local>,
-    player: &LocalPlayer<'local>,
-) -> Result<EntityStatus> {
+pub fn entity_status(env: &mut Env, entity: &Entity, player: &LocalPlayer) -> Result<EntityStatus> {
     let own = env.is_same_object(entity, player)?
         || entity.has_passenger_entity(env, AsRef::<Entity>::as_ref(player))?;
     let camera = Minecraft::get_instance(env)?
@@ -92,11 +88,7 @@ fn category(env: &mut Env, entity: &Entity) -> Result<Option<TargetCategory>> {
 }
 
 /// Whether modules that fight would fight this entity.
-pub fn is_enemy<'local>(
-    env: &mut Env<'local>,
-    entity: &Entity<'local>,
-    player: &LocalPlayer<'local>,
-) -> Result<bool> {
+pub fn is_enemy(env: &mut Env, entity: &Entity, player: &LocalPlayer) -> Result<bool> {
     let status = entity_status(env, entity, player)?;
     Ok(Client::get()
         .modules()

@@ -4,11 +4,11 @@ use patchit::Result;
 use patchit::prelude::*;
 
 use crate::breaking;
+use crate::interaction::may_attack;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::core::BlockPos;
 use crate::net::minecraft::world::entity::Entity;
 use crate::player::{local_player, silent_slot, use_rotation};
-use crate::target::is_enemy;
 
 // By name: the bindings leave out lambdas, so a target with bindings has no such method.
 #[mixin(target = "net/minecraft/client/multiplayer/MultiPlayerGameMode")]
@@ -42,12 +42,16 @@ impl MultiPlayerGameModeMixin {
         Client::get().bus().post(StopBreakingEvent);
     }
 
-    #[inject(method = "attack", at = head)]
-    fn attack(env: &mut Env, #[local(args_only)] target: Entity) -> Result<()> {
+    #[inject(method = "attack", at = head, cancellable)]
+    fn attack(
+        env: &mut Env,
+        #[local(args_only)] target: Entity,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
         if let Some(player) = local_player(env)?
-            && is_enemy(env, &target, &player)?
+            && !may_attack(env, &player, &target)?
         {
-            Client::get().combat().attacked();
+            ci.cancel(env)?;
         }
         Ok(())
     }

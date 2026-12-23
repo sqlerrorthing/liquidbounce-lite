@@ -32,17 +32,11 @@ impl CriticalHits {
         player: &LocalPlayer,
         world: &impl World,
     ) -> bool {
-        let progress = combat.cooldown_progress(timer, server, player, 0);
         match self {
             Self::Ignore => true,
-            Self::Always => {
-                player.can_crit
-                    && !player.on_ground
-                    && !player.sprinting
-                    && progress > 0.9
-                    && player.fall_distance > 0.0
-            }
+            Self::Always => !player.sprinting && combat.is_critical(timer, server, player),
             Self::Smart => {
+                let progress = combat.cooldown_progress(timer, server, player, 0);
                 // In ticks of the game, which are more than those of a server that lags.
                 let waited = combat.cooldown_ticks(timer, server, 0);
                 let left = f64::from(player.attack_delay * 0.9 - 0.5 - waited);

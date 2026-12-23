@@ -5,15 +5,13 @@ use std::cell::Cell;
 use client::Client;
 use client::event::{Perspective, PerspectiveEvent};
 use client::modules::render::{Camera, FreeCam};
+use client::world::Shapes;
 use patchit::{Env, Result};
 
 use crate::net::minecraft::client::{CameraType, Minecraft};
 use crate::net::minecraft::world::entity::Entity;
-use crate::net::minecraft::world::level::{
-    BlockGetter, ClipContext, ClipContext_Block, ClipContext_Fluid,
-};
 use crate::net::minecraft::world::phys::HitResult;
-use crate::player::{is_local_player, vec3};
+use crate::player::{clip, dvec3, is_local_player, vec3};
 
 /// How far away the block may be that a middle click moves the camera to.
 const TELEPORT_RANGE: f64 = 200.0;
@@ -105,7 +103,7 @@ pub fn from_camera<'local, T>(
 
     let eye_height = f64::from(entity.get_eye_height(env)?);
     let (new, new_last) = (camera.position, camera.last_position);
-    let new_position = vec3(env, new.x, new.y - eye_height, new.z)?;
+    let new_position = vec3(env, new.with_y(new.y - eye_height))?;
     let offset = new_position.subtract_vec3(env, &position)?;
     let new_bounds = bounds.move__vec3(env, &offset)?;
 
@@ -160,23 +158,16 @@ pub fn teleport(env: &mut Env, minecraft: &Minecraft) -> Result<()> {
     let Some(camera) = find_camera(|free_cam| free_cam.mid_click_camera_teleport) else {
         return Ok(());
     };
-    let level = minecraft.level(env)?;
     let entity = minecraft.get_camera_entity(env)?;
-    if level.is_null() || entity.is_null() {
+    if entity.is_null() {
         return Ok(());
     }
+    let from = vec3(env, camera.position)?;
     let to = camera.position + camera.rotation.direction_vector() * TELEPORT_RANGE;
-    let from = vec3(env, camera.position.x, camera.position.y, camera.position.z)?;
-    let to = vec3(env, to.x, to.y, to.z)?;
-    let (block, fluid) = (
-        ClipContext_Block::outline(env)?,
-        ClipContext_Fluid::none(env)?,
-    );
-    let context =
-        ClipContext::new_vec3_vec3_block_fluid_entity(env, &from, &to, &block, &fluid, &entity)?;
-    let hit = env.cast_local::<BlockGetter>(level)?.clip(env, &context)?;
+    let to = vec3(env, to)?;
+    let hit = clip(env, &entity, &from, &to, Shapes::Outline)?;
     let hit = AsRef::<HitResult>::as_ref(&hit).get_location(env)?;
-    let target = client::DVec3::new(hit.x(env)?, hit.y(env)?, hit.z(env)?);
+    let target = dvec3(env, &hit)?;
     Client::get()
         .modules()
         .with(|free_cam: &mut FreeCam| free_cam.teleport_camera(target));

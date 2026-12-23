@@ -6,7 +6,7 @@ use client::Client;
 use client::event::{EquipmentEvent, PlayerUpdateEvent};
 use client::item::{Equipment, Hand, ItemKind, Stack};
 use client::modules::player::FastExp;
-use client::{DVec3, MovementKeys, PlayerStatus, UsedItem};
+use client::{MovementKeys, PlayerStatus, UsedItem};
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
@@ -21,7 +21,7 @@ use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::entity::{Entity, EquipmentSlot, ExperienceOrb, LivingEntity};
 use crate::net::minecraft::world::item::enchantment::Enchantments;
 use crate::net::minecraft::world::item::{ItemStack, Items};
-use crate::player::{is_container_open, is_inventory_or_chest_open, player_view};
+use crate::player::{dvec3, is_chest_open, is_container_open, is_inventory_open, player_view};
 
 patchit::java_class! {
     JavaIterable => java.lang.Iterable,
@@ -38,7 +38,8 @@ pub fn update_player(
         player: status(env, player)?,
         keys,
         use_key: minecraft.options(env)?.key_use(env)?.is_down(env)?,
-        inventory_or_chest_open: is_inventory_or_chest_open(env, minecraft)?,
+        inventory_or_chest_open: is_inventory_open(env, minecraft)?
+            || is_chest_open(env, minecraft)?,
     };
     Client::get().bus().post(event);
     Ok(())
@@ -50,7 +51,7 @@ fn status(env: &mut Env, player: &LocalPlayer) -> Result<PlayerStatus> {
     let movement = player.input(env)?.move_vector(env)?;
     let regeneration = MobEffects::regeneration(env)?;
     Ok(PlayerStatus {
-        velocity: DVec3::new(velocity.x(env)?, velocity.y(env)?, velocity.z(env)?),
+        velocity: dvec3(env, &velocity)?,
         moving: movement.x(env)? != 0.0 || movement.y(env)? != 0.0,
         on_ground: entity.on_ground(env)?,
         in_liquid: entity.is_in_liquid(env)?,
@@ -193,11 +194,11 @@ fn is_experience_coming(
 
 fn speed_squared(env: &mut Env, entity: &Entity) -> Result<f64> {
     let velocity = entity.get_delta_movement(env)?;
-    Ok(DVec3::new(velocity.x(env)?, velocity.y(env)?, velocity.z(env)?).length_squared())
+    Ok(dvec3(env, &velocity)?.length_squared())
 }
 
 /// Whether `f` is true for one of the elements of an `Iterable`.
-fn any<'local>(
+pub fn any<'local>(
     env: &mut Env<'local>,
     iterable: impl Into<JObject<'local>>,
     f: impl for<'frame> Fn(&mut Env<'frame>, JObject<'frame>) -> Result<bool>,
