@@ -1,7 +1,8 @@
 //! The GUI itself: a panel for each category, from which its modules fold out, and from
-//! these their settings.
+//! these their settings. The settings of the client are in a tab of their own.
 
 mod choice;
+mod client;
 mod editor;
 mod hint;
 mod module;
@@ -18,6 +19,7 @@ use std::time::Duration;
 
 use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
@@ -30,6 +32,7 @@ use crate::Look;
 use crate::model::{self, Actions, ModuleState};
 use crate::platform::Shared;
 use choice::Dropdown;
+use client::Tab;
 use editor::Editor;
 use motion::Motion;
 use number::Typing;
@@ -43,6 +46,8 @@ pub(crate) const MIN_SIZE: (f32, f32) = (2.0 * panel::WIDTH, 400.0);
 
 /// How often to look whether something else has changed a module.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(200);
+
+const SEARCH_MODULES: &str = "Search modules";
 
 /// What the game's thread asks of the GUI.
 pub(crate) enum Command {
@@ -80,6 +85,7 @@ pub(crate) struct ClickGui {
     editors: HashMap<(&'static str, String), Editor>,
     /// The fields to type new items of lists in.
     adding: HashMap<(&'static str, String), Entity<InputState>>,
+    tab: Tab,
     panels: HashMap<Category, Panel>,
     /// The panels that were moved, the last one at the end.
     moved: Vec<Category>,
@@ -112,7 +118,7 @@ impl ClickGui {
     ) -> Self {
         let palette = Palette::new(look.accent);
         palette.apply(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search modules"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_MODULES));
         let search_changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -127,6 +133,7 @@ impl ClickGui {
             states: Vec::new(),
             editors: HashMap::new(),
             adding: HashMap::new(),
+            tab: Tab::default(),
             panels: HashMap::new(),
             moved: Vec::new(),
             unfolded: HashSet::new(),
@@ -208,6 +215,14 @@ impl ClickGui {
         self.sync_editors(window, cx);
     }
 
+    fn shows_settings(&self, state: &ModuleState) -> bool {
+        let name = state.module.name();
+        match Tab::of(state.module.info().category) {
+            Tab::Modules => self.unfolded.contains(name) || self.motion.shows(&module::fold(name)),
+            tab @ Tab::Client => self.tab == tab || self.motion.shows(&tab.motion()),
+        }
+    }
+
     /// Makes the controls of the unfolded settings, and gives them the modules' values.
     fn sync_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut editors = std::mem::take(&mut self.editors);
@@ -215,8 +230,7 @@ impl ClickGui {
         let mut kept = HashMap::new();
         for state in &self.states {
             // They also show while they fold up.
-            let name = state.module.name();
-            if !self.unfolded.contains(name) && !self.motion.shows(&module::fold(name)) {
+            if !self.shows_settings(state) {
                 continue;
             }
             visit(&state.settings, "", &mut |path, node| {
@@ -272,12 +286,20 @@ impl ClickGui {
         cx.notify();
     }
 
-    /// Those that have modules.
+    /// Leaves a text field, unless the click was on one.
+    fn leave_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.default_prevented() {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    /// Those that have modules, and with them a panel.
     fn categories(&self) -> Vec<Category> {
         let mut categories: Vec<_> = self
             .states
             .iter()
             .map(|state| state.module.info().category)
+            .filter(|category| Tab::of(*category) == Tab::Modules)
             .collect();
         categories.sort_unstable();
         categories.dedup();
@@ -432,14 +454,21 @@ impl Render for ClickGui {
                 }
             }))
             .child(Self::track_drag(cx))
-            .children(self.panels(window, cx))
+            .children(self.tab(window, cx))
             .child(
                 h_flex()
                     .absolute()
                     .top(px(20.0))
                     .w_full()
                     .justify_center()
-                    .child(self.bar(window, cx)),
+                    // Room for the tabs.
+                    .when(Self::is_narrow(window), |row| row.pl(px(96.0)))
+                    .child(
+                        div()
+                            .relative()
+                            .child(self.bar(window, cx))
+                            .child(self.tabs(window, cx)),
+                    ),
             )
             .into_any_element()
     }

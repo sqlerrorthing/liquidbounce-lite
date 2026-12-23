@@ -69,6 +69,18 @@ pub struct Fly {
 
 impl Module for Fly {}
 
+/// What the client itself does.
+#[module(category = Client, not_activatable)]
+#[derive(Debug)]
+pub struct Behavior {
+    #[config(default = 100, range = 0..=1000)]
+    delay: u32,
+    #[config(default = vec!["Alex".to_owned()])]
+    friends: Vec<String>,
+}
+
+impl Module for Behavior {}
+
 /// Shows this.
 #[module(category = Render, name = "ClickGUI", bind = Bind::key(keys::RIGHT_SHIFT))]
 #[derive(Debug)]
@@ -89,6 +101,7 @@ impl Game {
         let modules = ModuleManager::new(EventBus::new());
         modules.register(KillAura::default());
         modules.register(Fly::default());
+        modules.register(Behavior::default());
         let own = modules.register(Own::default());
         own.as_dyn().enable();
         let look = Look::new(1.0, Color::rgb(70, 119, 255));
@@ -171,6 +184,8 @@ impl Game {
 // Where things are while the GUI is as it was opened: a panel for each category, 232
 // pixels wide, side by side in the middle.
 const SEARCH: (f64, f64) = (1000.0, 42.0);
+const MODULES_TAB: (f64, f64) = (620.0, 42.0);
+const CLIENT_TAB: (f64, f64) = (740.0, 42.0);
 const COMBAT: (f64, f64) = (700.0, 105.0);
 const KILL_AURA: (f64, f64) = (680.0, 148.0);
 const FLY: (f64, f64) = (920.0, 148.0);
@@ -251,6 +266,36 @@ fn a_category_folds_up_and_moves() {
 }
 
 #[test]
+fn the_client_has_a_tab() {
+    let mut game = Game::new();
+    let is_panel = |game: &Game| game.pixel(620.0, 100.0)[3] > 0.8;
+    // Between two panels.
+    let is_page = |game: &Game| game.pixel(838.0, 100.0)[3] > 0.8;
+    // Its category is not next to the other three, which are in the middle.
+    assert!(is_panel(&game) && !is_page(&game));
+
+    game.left(CLIENT_TAB);
+    assert!(is_page(&game) && !is_panel(&game));
+    // Its settings show without a click on it: the end of the slider.
+    let delay = |game: &Game| game.modules.with(|it: &mut Behavior| it.delay);
+    assert_eq!(delay(&game), Some(100));
+    game.left((935.0, 163.0));
+    assert!(delay(&game) > Some(900), "{:?}", delay(&game));
+    // The panels are really gone.
+    game.left(FLY);
+    assert!(!game.is_enabled::<Fly>());
+
+    // The search is for the tab that shows.
+    game.left(SEARCH);
+    game.gui.text("fly".into());
+    game.settle();
+    assert!(!is_page(&game));
+    game.left(MODULES_TAB);
+    game.left(FLY);
+    assert!(game.is_enabled::<Fly>());
+}
+
+#[test]
 fn modules_are_searched() {
     let mut game = Game::new();
     assert!(!game.gui.wants_text());
@@ -284,7 +329,13 @@ fn text_is_selected() {
                 .zip(accent)
                 .all(|(is, accent)| (is - accent).abs() < 0.01);
             let is_quad = (instance.kind[0] - Kind::Quad as u8 as f32).abs() < 0.5;
-            is_quad && is_accent && a > 0.3 && right - left > 4.0 && top > 20.0 && bottom < 64.0
+            is_quad
+                && is_accent
+                && a > 0.3
+                && left > 790.0
+                && right - left > 4.0
+                && top > 20.0
+                && bottom < 64.0
         };
         let widths = game.instances.iter().filter(is_selection);
         widths.map(|it| it.area[2] - it.area[0]).sum()
