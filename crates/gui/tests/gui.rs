@@ -183,9 +183,10 @@ impl Game {
 
 // Where things are while the GUI is as it was opened: a panel for each category, 232
 // pixels wide, side by side in the middle.
-const SEARCH: (f64, f64) = (1080.0, 42.0);
-const MODULES_TAB: (f64, f64) = (900.0, 42.0);
-const CLIENT_TAB: (f64, f64) = (1010.0, 42.0);
+const SEARCH: (f64, f64) = (862.0, 42.0);
+const SEARCH_FIELD: (f64, f64) = (980.0, 42.0);
+const MODULES_TAB: (f64, f64) = (929.0, 42.0);
+const CLIENT_TAB: (f64, f64) = (1027.0, 42.0);
 const COMBAT: (f64, f64) = (700.0, 105.0);
 const KILL_AURA: (f64, f64) = (680.0, 148.0);
 const FLY: (f64, f64) = (920.0, 148.0);
@@ -290,6 +291,7 @@ fn the_client_has_a_tab() {
     game.gui.text("fly".into());
     game.settle();
     assert!(!is_page(&game));
+    game.key(keys::ESCAPE);
     game.left(MODULES_TAB);
     game.left(FLY);
     assert!(game.is_enabled::<Fly>());
@@ -301,6 +303,8 @@ fn modules_are_searched() {
     assert!(!game.gui.wants_text());
     game.left(SEARCH);
     assert!(game.gui.wants_text());
+    game.gui.mouse_move(SEARCH_FIELD.0, SEARCH_FIELD.1);
+    game.settle();
     assert_eq!(game.gui.cursor(), CursorStyle::IBeam);
     game.gui.text("fly".into());
     game.settle();
@@ -308,7 +312,7 @@ fn modules_are_searched() {
     assert!(game.is_enabled::<Fly>());
     assert!(!game.gui.wants_text());
 
-    game.left(SEARCH);
+    game.left(SEARCH_FIELD);
     game.gui
         .button(Input::key(keys::A, InputAction::Press), 0x40);
     game.gui
@@ -320,7 +324,8 @@ fn modules_are_searched() {
 #[test]
 fn the_search_opens_with_a_key() {
     let mut game = Game::new();
-    let is_field = |game: &Game| game.pixel(1200.0, 42.0)[3] > 0.8;
+    // It covers the tab that is chosen.
+    let is_field = |game: &Game| game.pixel(890.0, 42.0)[2] < 0.5;
     assert!(!is_field(&game), "it is an icon");
     let ctrl_f = |game: &mut Game| {
         let press = |action| Input::key(keys::F, action);
@@ -339,8 +344,18 @@ fn the_search_opens_with_a_key() {
     // Escape ends the search first, and closes the GUI then.
     game.key(keys::ESCAPE);
     assert!(!is_field(&game));
-    ctrl_f(&mut game);
-    game.key(keys::ESCAPE);
+    // So does the same key, and the cross that the icon has become.
+    for _ in 0..2 {
+        ctrl_f(&mut game);
+        assert!(is_field(&game));
+        ctrl_f(&mut game);
+        assert!(!is_field(&game) && !game.gui.wants_text());
+    }
+    game.left(SEARCH);
+    assert!(is_field(&game));
+    game.gui.text("fly".into());
+    game.settle();
+    game.left(SEARCH);
     assert!(!is_field(&game) && !game.gui.wants_text());
     assert!(game.own.as_dyn().is_enabled());
     game.key(keys::ESCAPE);
@@ -362,7 +377,7 @@ fn text_is_selected() {
             is_quad
                 && is_accent
                 && a > 0.3
-                && left > 1055.0
+                && left > 885.0
                 && right - left > 4.0
                 && top > 20.0
                 && bottom < 64.0
@@ -379,14 +394,14 @@ fn text_is_selected() {
     assert!(width < 1.0, "nothing is selected: {width}");
 
     // With the mouse, from the left end to the right.
-    game.gui.mouse_move(1097.0, SEARCH.1);
+    game.gui.mouse_move(891.0, SEARCH.1);
     game.frame();
     let mouse = |action| Input::mouse(keys::MOUSE_LEFT, action);
     game.gui.button(mouse(InputAction::Press), 0);
-    game.gui.mouse_move(1115.0, SEARCH.1);
+    game.gui.mouse_move(909.0, SEARCH.1);
     game.settle();
     let part = selected(&game);
-    game.gui.mouse_move(1250.0, SEARCH.1);
+    game.gui.mouse_move(1060.0, SEARCH.1);
     game.settle();
     assert!(part > 4.0, "a part is selected: {part}");
     assert!(selected(&game) > part + 20.0, "all of it is selected");

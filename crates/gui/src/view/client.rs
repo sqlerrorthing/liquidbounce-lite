@@ -60,8 +60,13 @@ impl Tab {
 }
 
 impl ClickGui {
-    /// The choice of a tab, in the middle.
-    pub(super) fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The choice of a tab.
+    pub(super) fn tabs(
+        &self,
+        shown: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let palette = self.palette;
         let tabs = Tab::ALL.map(|tab| {
             let on = self.motion.switch(&tab.motion(), self.tab == tab, window);
@@ -76,8 +81,9 @@ impl ClickGui {
             h_flex()
                 .id(SharedString::from(id.clone()))
                 .on_hover(Self::hovering(id, cx))
+                .flex_1()
                 .h_full()
-                .px_2p5()
+                .justify_center()
                 .gap_1p5()
                 .rounded(px(8.0))
                 .cursor_pointer()
@@ -95,15 +101,10 @@ impl ClickGui {
                 .child(tab.name())
         });
         h_flex()
-            .id("tabs")
-            .occlude()
-            .h(px(super::BAR_HEIGHT))
-            .p(px(5.0))
+            .flex_1()
+            .h_full()
             .gap_1()
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.window)
+            .opacity(shown)
             .children(tabs)
     }
 

@@ -13,6 +13,7 @@ mod setting;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -24,7 +25,7 @@ use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
     Point, Render, ScrollEvent, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    canvas, div, px, relative,
+    canvas, div, px, radians,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, Sizable, h_flex};
@@ -310,73 +311,107 @@ impl ClickGui {
         categories
     }
 
-    /// To the right of the tabs: an icon that becomes the search field while it is used.
-    fn bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
-        const FIELD: f32 = 240.0;
-        const ICON: f32 = 16.0;
-        // Around the icon, next to the border.
-        const PADDING: f32 = (BAR_HEIGHT - ICON) / 2.0 - 1.0;
+    /// The search and the tabs. While something is searched for, the field covers the tabs.
+    fn bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const WIDTH: f32 = 240.0;
+        const PADDING: f32 = 5.0;
+        const GAP: f32 = 4.0;
+        /// Of the icon, with what is around it.
+        const BUTTON: f32 = BAR_HEIGHT - 2.0 * (PADDING + 1.0);
+        const FIELD: f32 = WIDTH - 2.0 * (PADDING + 1.0) - BUTTON - GAP;
         let palette = self.palette;
         let is_open = self.is_searching(window, cx);
         let used = self.motion.switch("search", is_open, window);
-        let hovered = self.motion.hover("search-icon", window);
         let width = self.motion.fold("search-width", is_open, window);
-        let width = (FIELD - BAR_HEIGHT).mul_add(width, BAR_HEIGHT);
-        let bar = h_flex()
-            .id("search")
-            .on_hover(Self::hovering("search-icon".to_owned(), cx))
+        let field = (used > 0.0).then(|| {
+            div()
+                .id("search-field")
+                .occlude()
+                .absolute()
+                .right(px(PADDING + FIELD * (1.0 - width).max(0.0)))
+                .left(px(PADDING + BUTTON + GAP))
+                .h_full()
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .opacity(used)
+                .cursor_text()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(FIELD))
+                        .child(Input::new(&self.search).small().appearance(false)),
+                )
+        });
+        h_flex()
+            .id("bar")
             .occlude()
-            .absolute()
-            .top_0()
-            .left(relative(1.0))
-            .ml_2()
+            .relative()
+            .w(px(WIDTH))
             .h(px(BAR_HEIGHT))
-            .w(px(width))
-            .overflow_hidden()
-            .pl(px(PADDING))
+            .p(px(PADDING))
+            .gap(px(GAP))
             .rounded(px(12.0))
             .border_1()
             .border_color(mix(palette.border, palette.accent.opacity(0.7), used))
             .bg(palette.window)
-            .child(
-                Icon::empty()
-                    .path("icons/search.svg")
-                    .size(px(ICON))
-                    .flex_none()
-                    .text_color(mix(
-                        mix(palette.muted, palette.text, hovered),
-                        palette.accent,
-                        used,
-                    )),
-            )
-            .when(used > 0.0, |bar| {
-                bar.child(
-                    div()
-                        .flex_none()
-                        .w(px(FIELD - PADDING - ICON - 2.0))
-                        .opacity(used)
-                        .child(
-                            Input::new(&self.search)
-                                .small()
-                                .appearance(false)
-                                .cleanable(true),
-                        ),
+            .when(is_open, |bar| {
+                // A click next to the text belongs to the field, too.
+                bar.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|gui, _, window, cx| {
+                        gui.start_search(window, cx);
+                        window.prevent_default();
+                    }),
                 )
-            });
-        if is_open {
-            // A click next to the text belongs to the field, too.
-            return bar.cursor_text().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|gui, _, window, cx| {
-                    gui.start_search(window, cx);
-                    window.prevent_default();
-                }),
-            );
-        }
-        let bar = bar
+            })
+            .child(self.search_button(BUTTON, is_open, used, window, cx))
+            .child(self.tabs(1.0 - used, window, cx))
+            .children(field)
+    }
+
+    /// Starts the search. While there is one, it is a cross that ends it.
+    fn search_button(
+        &self,
+        size: f32,
+        is_open: bool,
+        used: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let palette = self.palette;
+        let hovered = self.motion.hover("search-button", window);
+        let hover = palette.control_hover;
+        let color = mix(palette.muted, palette.text, hovered);
+        // One turns into the other.
+        let icon = |path: &'static str, shown: f32, turn: f32| {
+            Icon::empty()
+                .path(path)
+                .absolute()
+                .size(px(16.0))
+                .text_color(color.opacity(shown))
+                .rotate(radians(FRAC_PI_2 * turn))
+        };
+        let button = h_flex()
+            .id("search-button")
+            .on_hover(Self::hovering("search-button".to_owned(), cx))
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .justify_center()
+            .rounded(px(8.0))
             .cursor_pointer()
-            .on_click(cx.listener(|gui, _, window, cx| gui.start_search(window, cx)));
-        hint::hint(bar, "Search (Ctrl+F)", palette)
+            .bg(mix(hover.opacity(0.0), hover, hovered))
+            .active(|button| button.opacity(0.8))
+            .on_click(cx.listener(|gui, _, window, cx| gui.toggle_search(window, cx)))
+            .child(icon("icons/search.svg", 1.0 - used, used))
+            .child(icon("icons/close.svg", used, used - 1.0));
+        let does = if is_open {
+            "Leave the search (Esc)"
+        } else {
+            "Search (Ctrl+F)"
+        };
+        hint::hint(button, does, palette)
     }
 
     /// Whether the search field shows: while it is typed in, and as long as it has text.
@@ -390,6 +425,12 @@ impl ClickGui {
         self.search
             .update(cx, |search, cx| search.focus(window, cx));
         cx.notify();
+    }
+
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.end_search(window, cx) {
+            self.start_search(window, cx);
+        }
     }
 
     /// Returns whether there was a search to end.
@@ -520,7 +561,7 @@ impl Render for ClickGui {
             .capture_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
                 if keystroke.key == "f" && keystroke.modifiers.secondary(cx) {
-                    gui.start_search(window, cx);
+                    gui.toggle_search(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -540,12 +581,7 @@ impl Render for ClickGui {
                     .top(px(20.0))
                     .w_full()
                     .justify_center()
-                    .child(
-                        div()
-                            .relative()
-                            .child(self.tabs(window, cx))
-                            .child(self.bar(window, cx)),
-                    ),
+                    .child(self.bar(window, cx)),
             )
             .into_any_element()
     }
