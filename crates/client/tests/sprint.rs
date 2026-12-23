@@ -1,5 +1,5 @@
 use client::event::{PlayerJumpEvent, SprintEvent, SprintSource};
-use client::modules::{Ignore, Sprint, SprintMode};
+use client::modules::movement::{Ignore, Sprint, SprintMode};
 use client::{Client, DirectionalInput, PlayerState};
 
 const FORWARDS: DirectionalInput = DirectionalInput {

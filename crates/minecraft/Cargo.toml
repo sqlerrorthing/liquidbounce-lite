@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 client.workspace = true
+gui.workspace = true
 module.workspace = true
 patchit.workspace = true
 serde_json.workspace = true

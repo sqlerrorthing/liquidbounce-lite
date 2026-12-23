@@ -5,6 +5,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TARGETS: &[(&str, usize)] = &[
+    ("net.minecraft.client.KeyboardHandler", 2),
+    ("net.minecraft.client.Minecraft", 1),
+    ("net.minecraft.client.MouseHandler", 2),
+    ("net.minecraft.client.Options", 1),
+    ("net.minecraft.client.gui.Hud", 1),
     ("net.minecraft.client.player.ClientInput", 1),
     ("net.minecraft.client.player.KeyboardInput", 1),
     ("net.minecraft.client.player.LocalPlayer", 5),
@@ -23,11 +28,23 @@ fn java() -> Option<PathBuf> {
     (major.parse::<u32>().ok()? >= 25).then_some(java)
 }
 
-/// The agent, which cargo builds into the same directory as the test.
+/// The library of this package that cargo built for the test: next to it, or, since cargo
+/// gives each build unit a directory, in a directory next to the test's.
+fn library(name: &str) -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let units = test.ancestors().nth(3).unwrap().read_dir().unwrap();
+    units
+        .map(|unit| unit.unwrap().path().join("out").join(name))
+        .chain([test.with_file_name(name)])
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .max()
+        .map(|(_, path)| path)
+        .unwrap_or_else(|| panic!("no {name} near {}", test.display()))
+}
+
 fn agent() -> PathBuf {
     use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
-    let test = std::env::current_exe().unwrap();
-    test.with_file_name(format!("{DLL_PREFIX}minecraft{DLL_SUFFIX}"))
+    library(&format!("{DLL_PREFIX}minecraft{DLL_SUFFIX}"))
 }
 
 #[test]

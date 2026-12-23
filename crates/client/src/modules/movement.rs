@@ -1,4 +1,4 @@
-//! The client's modules.
+//! Modules that move the player.
 
 mod sprint;
 

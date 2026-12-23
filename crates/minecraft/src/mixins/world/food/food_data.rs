@@ -1,5 +1,5 @@
 use client::Client;
-use client::modules::{Ignore, Sprint};
+use client::modules::movement::{Ignore, Sprint};
 use patchit::prelude::*;
 
 use crate::net::minecraft::world::food::FoodData;

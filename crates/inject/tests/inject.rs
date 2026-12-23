@@ -113,12 +113,35 @@ impl Drop for Game {
     }
 }
 
+/// Builds the DLL: Cargo does not do it for tests, as they cannot link to it.
+/// `LIQUIDBOUNCE_DLL` can name one instead.
+fn dll() -> PathBuf {
+    if let Some(dll) = std::env::var_os("LIQUIDBOUNCE_DLL") {
+        return dll.into();
+    }
+    let output = Command::new(env!("CARGO"))
+        .args(["build", "--package", "inject", "--message-format", "json"])
+        .stderr(Stdio::inherit())
+        .output()
+        .expect("cargo runs");
+    assert!(output.status.success(), "the DLL is built");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|message| message["filenames"].as_array().cloned())
+        .flatten()
+        .filter_map(|file| file.as_str().map(PathBuf::from))
+        .find(|file| file.ends_with("liquidbounce.dll"))
+        .expect("cargo tells where the DLL is")
+}
+
 #[test]
 fn patches_a_running_game() {
     let Some(java) = java() else {
         eprintln!("skipping: Java 25 not found (set JAVA_HOME)");
         return;
     };
+    let dll = dll();
     let mut game = Game(
         Command::new(java)
             .args(["-Xverify:all", "-Xcheck:jni", "-cp", minecraft::CLIENT_JAR])
@@ -138,9 +161,7 @@ fn patches_a_running_game() {
     let before = read_until(&stdout, "running");
     assert_eq!(before, ["fed true", "hungry false", "running"]);
 
-    // Cargo builds the DLL into the same directory as the test.
-    let test = std::env::current_exe().unwrap();
-    inject(&game.0, &test.with_file_name("liquidbounce.dll"));
+    inject(&game.0, &dll);
     let log = read_until(&stderr, "[liquidbounce]");
     let started = format!("started, patched {} loaded class(es)", LOADED.len());
     assert!(log.last().unwrap().contains(&started), "{log:#?}");

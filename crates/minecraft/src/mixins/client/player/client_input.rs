@@ -1,5 +1,5 @@
 use client::Client;
-use client::modules::Sprint;
+use client::modules::movement::Sprint;
 use patchit::Result;
 use patchit::prelude::*;
 
