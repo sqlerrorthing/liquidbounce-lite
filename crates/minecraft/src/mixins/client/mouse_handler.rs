@@ -49,6 +49,9 @@ impl MouseHandlerMixin {
             delta_y,
             cancelled: false,
         });
+        if !event.cancelled {
+            Client::get().rotations().turn(delta_x, delta_y);
+        }
         !event.cancelled
     }
 

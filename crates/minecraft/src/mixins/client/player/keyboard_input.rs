@@ -5,7 +5,7 @@ use patchit::prelude::*;
 
 use crate::net::minecraft::client::player::KeyboardInput;
 use crate::net::minecraft::world::entity::player::Input;
-use crate::player::{directional_input, local_player, player_state};
+use crate::player::{correct_input, directional_input, local_player, player_state};
 
 #[mixin(target = KeyboardInput)]
 pub struct KeyboardInputMixin;
@@ -26,7 +26,8 @@ impl KeyboardInputMixin {
             jump: original.jump(env)?,
             sneak: original.shift(env)?,
         };
-        let new_keys = Client::get().bus().post(MovementInputEvent { keys }).keys;
+        let mut new_keys = Client::get().bus().post(MovementInputEvent { keys }).keys;
+        new_keys.input = correct_input(env, new_keys.input)?;
         let sprint = original.sprint(env)?;
         let event = Client::get().bus().post(SprintEvent {
             player: PlayerState {

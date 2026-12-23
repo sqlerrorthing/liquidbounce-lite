@@ -8,7 +8,7 @@ use crate::net::minecraft::client::multiplayer::ClientLevel;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::phys::HitResult;
-use crate::player::{local_player, movement_keys, player_view};
+use crate::player::{local_player, movement_keys, player_view, update_rotation};
 use crate::{camera, click_gui};
 
 #[mixin(target = Minecraft)]
@@ -24,6 +24,7 @@ impl MinecraftMixin {
 
     #[inject(method = "tick", at = head)]
     fn tick(&self, env: &mut Env) -> Result<()> {
+        update_rotation(env, self)?;
         let player = match local_player(env)? {
             Some(player) => Some(player_view(env, &player)?),
             None => None,
@@ -39,6 +40,7 @@ impl MinecraftMixin {
         at = head
     )]
     fn change_world(level: ClientLevel, _stop_sound: bool) {
+        Client::get().rotations().reset();
         Client::get().bus().post(WorldChangeEvent);
         if level.is_null() {
             Client::get().modules().on_disconnect();

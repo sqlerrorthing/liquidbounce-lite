@@ -4,8 +4,10 @@ use module::{Module, ModuleCtx, handlers, module};
 
 use crate::event::{
     GameTickEvent, HealthUpdateEvent, MouseRotationEvent, MovementInputEvent, Perspective,
-    PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent, PlayerTickEvent, WorldChangeEvent,
+    PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent, PlayerTickEvent, RotationUpdateEvent,
+    WorldChangeEvent,
 };
+use crate::rotation::{RequestPriority, RotationConfig, RotationCtx};
 use crate::{MovementKeys, PlayerView, Rotation, Vec3};
 
 /// Degrees for each step of the mouse, as the game turns the player.
@@ -72,6 +74,8 @@ pub struct FreeCam {
     /// A middle click moves the camera to what it looks at.
     pub mid_click_camera_teleport: bool,
     pub keep_sneaking: bool,
+    /// How the body turns with `look_at`.
+    pub rotations: RotationConfig,
     /// Leaves the body with the first tick in a world after the module was enabled.
     #[config(skip)]
     camera: Option<Camera>,
@@ -110,6 +114,20 @@ impl FreeCam {
                 .rotation
                 .turned(step(event.delta_x), step(event.delta_y));
             event.cancelled = true;
+        }
+    }
+
+    #[on]
+    fn look_at(&mut self, event: &RotationUpdateEvent, cx: &mut Ctx<'_, Self>) {
+        if !self.interacts() || !self.allow_camera_interact.look_at {
+            return;
+        }
+        if let Some(target) = event.crosshair {
+            let rotation = Rotation::looking_at(target, event.player.eyes);
+            cx.rotate(
+                self.rotations.target(rotation),
+                RequestPriority::NOT_IMPORTANT,
+            );
         }
     }
 

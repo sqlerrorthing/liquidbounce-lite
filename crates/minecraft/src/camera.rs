@@ -62,6 +62,11 @@ pub fn is_free() -> bool {
         .is_running_and(|free_cam: &FreeCam| free_cam.camera().is_some())
 }
 
+/// Whether the player interacts with what the free camera looks at.
+pub fn interacts() -> bool {
+    Client::get().modules().is_running_and(FreeCam::interacts)
+}
+
 /// The camera of `entity`, if it is the player and the camera is out of its body.
 pub fn free_camera<'local>(
     env: &mut Env<'local>,

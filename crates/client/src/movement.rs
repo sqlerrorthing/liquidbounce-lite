@@ -15,6 +15,25 @@ impl DirectionalInput {
         self.forwards != self.backwards || self.left != self.right
     }
 
+    /// The keys that move a player who is turned by `degrees` (clockwise, seen from
+    /// above) closest to where these keys moved before the turn.
+    pub fn turned(self, degrees: f32) -> Self {
+        let impulse = |positive: bool, negative: bool| f32::from(positive) - f32::from(negative);
+        let forward = impulse(self.forwards, self.backwards);
+        let left = impulse(self.left, self.right);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (forward, left) = (
+            (forward * cos + left * sin).round(),
+            (left * cos - forward * sin).round(),
+        );
+        Self {
+            forwards: forward > 0.0,
+            backwards: forward < 0.0,
+            left: left > 0.0,
+            right: left < 0.0,
+        }
+    }
+
     /// The yaw the player moves towards when facing `yaw`; LiquidBounce's
     /// `getMovementDirectionOfInput`.
     pub fn movement_yaw(self, yaw: f32) -> f32 {

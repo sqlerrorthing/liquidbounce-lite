@@ -2,7 +2,7 @@
 version = "0.1.0"
 edition = "2024"
 # GPUI needs it.
-rust-version = "1.98"
+rust-version = "1.100"
 
 [workspace]
 members = ["crates/*"]

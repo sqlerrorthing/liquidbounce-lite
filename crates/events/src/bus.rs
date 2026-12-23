@@ -97,6 +97,7 @@ impl<E: 'static> ErasedList for HookList<E> {
 #[derive(Default)]
 struct Inner {
     lists: RwLock<HashMap<TypeId, Arc<dyn ErasedList>>>,
+    shared: RwLock<HashMap<TypeId, Box<dyn Any + Send + Sync>>>,
 }
 
 /// Dispatches events to the hooks of registered listeners.
@@ -121,6 +122,24 @@ impl fmt::Debug for EventBus {
 impl EventBus {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The bus's own `T`, created with its default on first use; what an `object` is in
+    /// LiquidBounce, but one per bus instead of one per process. Handlers get to it
+    /// through [`Ctx::bus`](crate::Ctx::bus).
+    ///
+    /// `T` is a handle: every call returns a clone, so clones must share their state (an
+    /// `Arc` inside). It must not hold the bus, or neither is ever dropped.
+    pub fn shared<T: Clone + Default + Send + Sync + 'static>(&self) -> T {
+        let id = TypeId::of::<T>();
+        if let Some(shared) = self.inner.shared.read().get(&id) {
+            return shared.downcast_ref::<T>().expect("keyed by type").clone();
+        }
+        // Outside of the lock, in case `T` needs another shared value.
+        let new = T::default();
+        let mut shared = self.inner.shared.write();
+        let shared = shared.entry(id).or_insert_with(|| Box::new(new));
+        shared.downcast_ref::<T>().expect("keyed by type").clone()
     }
 
     fn list<E: Event>(&self) -> Option<Arc<HookList<E>>> {

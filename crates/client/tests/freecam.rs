@@ -3,6 +3,7 @@ use client::event::{
     PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent, PlayerTickEvent, WorldChangeEvent,
 };
 use client::modules::render::{Camera, CancelOn, FreeCam};
+use client::rotation::PlayerLook;
 use client::{Client, DirectionalInput, MovementKeys, PlayerView, Rotation, Vec3};
 use module::ModuleHandle;
 
@@ -175,6 +176,47 @@ fn interacts_unless_switched_off() {
     assert!(free_cam.read().unwrap().interacts());
     free_cam.write().unwrap().allow_camera_interact.enabled = false;
     assert!(!free_cam.read().unwrap().interacts());
+}
+
+#[test]
+fn body_turns_to_what_the_camera_looks_at() {
+    let (client, free_cam) = free();
+    let target = Vec3::new(4.0, 63.0, 5.0);
+    let update = |crosshair| {
+        for _ in 0..40 {
+            let look = PlayerLook {
+                view: BODY,
+                last_rotation: BODY.rotation,
+                crosshair,
+                ..PlayerLook::default()
+            };
+            let _ = client.rotations().update(client.bus(), look);
+        }
+        client.rotations().current()
+    };
+    assert_eq!(update(None), None, "nothing to look at");
+    let current = update(Some(target)).unwrap();
+    let expected = Rotation::looking_at(target, BODY.eyes);
+    assert!(current.distance_to(expected) < 0.5, "{current:?}");
+    assert_eq!(camera(&free_cam).unwrap().rotation, BODY.rotation);
+
+    free_cam
+        .write()
+        .unwrap()
+        .allow_camera_interact
+        .inner
+        .look_at = false;
+    assert_eq!(update(Some(target)), None, "turns back");
+
+    free_cam
+        .write()
+        .unwrap()
+        .allow_camera_interact
+        .inner
+        .look_at = true;
+    assert!(update(Some(target)).is_some());
+    free_cam.disable();
+    assert_eq!(update(Some(target)), None);
 }
 
 #[test]

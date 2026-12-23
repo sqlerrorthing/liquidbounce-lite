@@ -12,17 +12,25 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.Options", 1),
     ("net.minecraft.client.gui.Hud", 4),
     ("net.minecraft.client.multiplayer.ClientPacketListener", 2),
+    ("net.minecraft.client.multiplayer.MultiPlayerGameMode", 2),
     ("net.minecraft.client.player.ClientInput", 1),
     ("net.minecraft.client.player.KeyboardInput", 1),
-    ("net.minecraft.client.player.LocalPlayer", 9),
-    ("net.minecraft.client.renderer.GameRenderer", 1),
+    ("net.minecraft.client.player.LocalPlayer", 21),
+    ("net.minecraft.client.renderer.GameRenderer", 2),
     (
         "net.minecraft.client.renderer.entity.LivingEntityRenderer",
+        4,
+    ),
+    ("net.minecraft.network.Connection", 1),
+    ("net.minecraft.world.entity.Entity", 1),
+    ("net.minecraft.world.entity.LivingEntity", 4),
+    ("net.minecraft.world.entity.player.Player", 10),
+    (
+        "net.minecraft.world.entity.projectile.FireworkRocketEntity",
         1,
     ),
-    ("net.minecraft.world.entity.LivingEntity", 2),
-    ("net.minecraft.world.entity.player.Player", 1),
     ("net.minecraft.world.food.FoodData", 1),
+    ("net.minecraft.world.item.Item", 1),
 ];
 
 fn java() -> Option<PathBuf> {

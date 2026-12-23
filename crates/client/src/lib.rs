@@ -8,6 +8,8 @@ pub mod event;
 mod math;
 pub mod modules;
 mod movement;
+pub mod request;
+pub mod rotation;
 
 use std::sync::OnceLock;
 
@@ -16,6 +18,7 @@ use module::ModuleManager;
 
 pub use math::{Rotation, Vec3};
 pub use movement::{DirectionalInput, MovementKeys, PlayerState, PlayerView};
+use rotation::RotationManager;
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
@@ -43,6 +46,11 @@ impl Client {
 
     pub fn modules(&self) -> &ModuleManager {
         &self.modules
+    }
+
+    /// Where the player looks for the server; handlers use [`rotation::RotationCtx`].
+    pub fn rotations(&self) -> RotationManager {
+        self.bus().shared()
     }
 }
 

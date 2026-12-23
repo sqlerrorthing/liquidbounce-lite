@@ -2,7 +2,12 @@
 public class LoadTargets {
     public static void main(String[] classes) throws Exception {
         for (String name : classes) {
-            Class.forName(name, false, LoadTargets.class.getClassLoader());
+            try {
+                Class.forName(name, false, LoadTargets.class.getClassLoader());
+            } catch (NoClassDefFoundError missingLibrary) {
+                // `Connection` extends a class of Netty. It is patched before that is noticed.
+                System.err.println("not linked: " + name);
+            }
         }
         var food = new net.minecraft.world.food.FoodData();
         food.setFoodLevel(20);
