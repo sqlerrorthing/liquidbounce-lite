@@ -18,6 +18,7 @@ mod math;
 pub mod modules;
 mod movement;
 pub mod registry;
+pub mod render;
 pub mod request;
 pub mod rotation;
 pub mod server;
@@ -37,7 +38,7 @@ use inventory::InventoryManager;
 use module::ModuleManager;
 
 pub use aabb::Aabb;
-pub use glam::{DVec3, Vec2};
+pub use glam::{DVec3, Mat4, Vec2, Vec3};
 pub use math::Rotation;
 pub use movement::{
     DirectionalInput, MovementKeys, PlayerState, PlayerStatus, PlayerView, UsedItem,

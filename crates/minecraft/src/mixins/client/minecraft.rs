@@ -68,6 +68,16 @@ impl MinecraftMixin {
         Ok(())
     }
 
+    /// Screens of the game keep the player from hitting something. Modules may do so while the
+    /// `ClickGUI` is open.
+    #[wrap_with_condition(
+        method = "tick",
+        at = field("Lnet/minecraft/client/Minecraft;missTime:I", put, ordinal = 0)
+    )]
+    fn blocks_hits(_minecraft: Minecraft, _ticks: i32) -> bool {
+        !click_gui::is_shown()
+    }
+
     /// Asked before each tick of a frame.
     #[modify_expression_value(method = "runTick", at = invoke("Ljava/lang/Math;min(II)I"))]
     fn frame_ticks(ticks: i32, #[local(name = "i")] index: i32) -> i32 {

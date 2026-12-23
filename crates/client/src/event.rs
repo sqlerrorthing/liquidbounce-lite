@@ -3,7 +3,8 @@
 use events::Event;
 
 use crate::item::{Equipment, Hand, Tool};
-use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation};
+use crate::render::{Camera, Drawing, OverlayShape};
+use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation, Vec2};
 
 /// Which part of the game asks whether the player sprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,4 +230,45 @@ pub struct RotationUpdateEvent {
     /// What the crosshair is on, or the end of the player's reach. `None` if the game has
     /// not looked yet.
     pub crosshair: Option<DVec3>,
+}
+
+/// The game has drawn the world, and handlers draw into it.
+#[derive(Event, Debug, Clone, PartialEq)]
+pub struct WorldRenderEvent {
+    pub camera: Camera,
+    /// How much of the current tick is over, from 0 to 1.
+    pub partial_ticks: f32,
+    /// What to draw, the lowest one first.
+    pub drawings: Vec<Drawing>,
+}
+
+impl WorldRenderEvent {
+    /// Draws a [`Shape`](crate::render::Shape). Nothing covers it, unless it is
+    /// [`covered`](crate::render::Shape::covered).
+    pub fn draw(&mut self, drawing: impl Into<Drawing>) {
+        self.drawings.push(drawing.into());
+    }
+}
+
+/// The game draws the HUD, and handlers draw below it.
+#[derive(Event, Debug, Clone, PartialEq)]
+pub struct OverlayRenderEvent {
+    pub camera: Camera,
+    /// How much of the current tick is over, from 0 to 1.
+    pub partial_ticks: f32,
+    /// The size of the screen, in the pixels of the game's GUI.
+    pub size: Vec2,
+    /// What to draw, the lowest one first.
+    pub shapes: Vec<OverlayShape>,
+}
+
+impl OverlayRenderEvent {
+    pub fn draw(&mut self, shape: OverlayShape) {
+        self.shapes.push(shape);
+    }
+
+    /// Where a point of the world is on the screen. `None` if it is behind the camera.
+    pub fn project(&self, point: DVec3) -> Option<Vec2> {
+        self.camera.project(point, self.size)
+    }
 }

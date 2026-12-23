@@ -78,7 +78,8 @@ fn run_action(
         } => interaction::attack(env, minecraft, player, entity, keep_sprint)?,
         PlayerAction::Miss => interaction::miss(env, minecraft, player)?,
         PlayerAction::SendRotation(rotation) => {
-            let packet = move_packet(env, player, MovePacket::Full, rotation)?;
+            // Servers disconnect players that send a second position in the same tick.
+            let packet = move_packet(env, player, MovePacket::LookAndOnGround, rotation)?;
             send(env, player, packet)?;
         }
         PlayerAction::SendCloseInventory => {

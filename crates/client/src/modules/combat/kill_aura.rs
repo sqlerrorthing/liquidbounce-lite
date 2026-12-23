@@ -4,6 +4,7 @@ mod auto_blocking;
 mod clicker;
 mod fail_swing;
 mod fight_bot;
+mod range_indicator;
 mod scene;
 
 use std::ops::RangeInclusive;
@@ -16,8 +17,8 @@ use module::{Module, ModuleCtx, handlers, module};
 use crate::action::{ActionCtx, Interact, PlayerAction};
 use crate::combat::{CombatManager, CriticalHits};
 use crate::event::{
-    AttackKeyEvent, GameTickEvent, MovementInputEvent, PlayerUpdateEvent, RotationUpdateEvent,
-    SprintEvent, SprintSource,
+    AttackKeyEvent, GameTickEvent, MovementInputEvent, OverlayRenderEvent, PlayerUpdateEvent,
+    RotationUpdateEvent, SprintEvent, SprintSource, WorldRenderEvent,
 };
 use crate::input::InputTracker;
 use crate::math::{random, wrap_degrees};
@@ -25,17 +26,20 @@ use crate::rotation::{
     AimBox, CombatRotationConfig, PointTracker, Reachable, RequestPriority, RotationCtx,
     RotationManager, look_at_box,
 };
-use crate::target::{TargetCategory, TargetSelector, distance_squared};
+use crate::target::{TargetCategory, TargetRenderer, TargetSelector, distance_squared};
 use crate::world::{
-    Entity, EntityHit, LocalPlayer, Shapes, WeaponKind, World, WorldCtx, entity_in_crosshair,
+    AttackRange, Entity, EntityHit, LocalPlayer, Shapes, WeaponKind, World, WorldCtx,
+    entity_in_crosshair,
 };
 use crate::{DirectionalInput, Rotation};
+use range_indicator::Ranges;
 use scene::Scene;
 
 pub use auto_blocking::{AutoBlocking, BlockMode, OnlyWhenInDanger, UnblockMode};
 pub use clicker::{Clicker, ItemCooldown};
 pub use fail_swing::{FailBox, FailSound, FailSwing, NotifyWhenFail};
 pub use fight_bot::{AutoMove, FightBot, Leader, TargetFilter};
+pub use range_indicator::{IndicatorColor, RangeIndicator};
 
 /// How far the player fights.
 #[derive(Config, Debug)]
@@ -78,11 +82,19 @@ impl FightRange {
         reach.range + f64::from(*self.scan_increase.get_or_insert_with(roll))
     }
 
+    /// How far from the eyes the weapon hits.
+    fn attack_range(&self, player: &LocalPlayer) -> AttackRange {
+        let range = player.weapon.range;
+        AttackRange {
+            max: range.max + self.range_increase,
+            ..range
+        }
+    }
+
     /// Whether the weapon hits something that is so far from the eyes.
     fn includes(&self, distance: f64, player: &LocalPlayer) -> bool {
-        let range = player.weapon.range;
-        let max = range.max + self.range_increase;
-        (range.min - range.margin..=max + range.margin).contains(&distance)
+        let AttackRange { min, max, margin } = self.attack_range(player);
+        (min - margin..=max + margin).contains(&distance)
     }
 }
 
@@ -168,8 +180,11 @@ pub struct KillAura {
     #[config(default = true)]
     pub simulate_inventory_closing: bool,
     pub auto_blocking: Toggleable<AutoBlocking>,
+    #[config(default = Toggleable::enabled(TargetRenderer::default()))]
+    pub target_rendering: Toggleable<TargetRenderer>,
     pub fail_swing: Toggleable<FailSwing>,
     pub fight_bot: Toggleable<FightBot>,
+    pub range_indicator: Toggleable<RangeIndicator>,
     #[config(skip)]
     scene: Option<Scene>,
     /// The ticks left until it goes on after it stopped blocking.
@@ -266,6 +281,34 @@ impl KillAura {
     #[on(priority = MONITOR)]
     fn remember_input(&mut self, event: &MovementInputEvent) {
         self.last_input = event.keys.input;
+    }
+
+    #[on]
+    fn draw(&mut self, event: &mut WorldRenderEvent, cx: &mut Ctx<'_, Self>) {
+        let world = cx.world();
+        let target = self.scene.as_ref().and_then(|scene| scene.target);
+        let target = || world.entity(target?);
+        if self.target_rendering.enabled {
+            self.target_rendering.draw(event, target);
+        }
+        if self.range_indicator.enabled
+            && let Some(player) = world.player()
+            && (self.ignore_open_inventory || !self.range_indicator.hides_in_inventory(&player))
+        {
+            let ranges = Ranges::of(&mut self.range, &player);
+            let target = target();
+            self.range_indicator
+                .draw(event, &player, ranges, target.as_ref());
+        }
+    }
+
+    #[on]
+    fn draw_overlay(&mut self, event: &mut OverlayRenderEvent, cx: &mut Ctx<'_, Self>) {
+        if self.target_rendering.enabled {
+            let target = self.scene.as_ref().and_then(|scene| scene.target);
+            let target = || cx.world().entity(target?);
+            self.target_rendering.draw_overlay(event, target);
+        }
     }
 }
 

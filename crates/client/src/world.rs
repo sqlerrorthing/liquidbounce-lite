@@ -166,6 +166,13 @@ pub struct LocalPlayer {
     pub chest_open: bool,
 }
 
+impl LocalPlayer {
+    /// Where the game shows it between two ticks.
+    pub fn position_at(&self, partial_ticks: f32) -> DVec3 {
+        self.last_position.lerp(self.position, partial_ticks.into())
+    }
+}
+
 /// Another entity than the local player.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Entity {
@@ -187,9 +194,25 @@ pub struct Entity {
     /// What the server shows, if that is something else than the game's health.
     pub health: f32,
     pub max_health: f32,
+    /// Health that hits take first, and that does not come back.
+    pub absorption: f32,
     pub hurt_time: u32,
     /// How many ticks it has existed for.
     pub age: u32,
+}
+
+impl Entity {
+    /// Where the game shows it between two ticks.
+    pub fn position_at(&self, partial_ticks: f32) -> DVec3 {
+        if self.age == 0 {
+            return self.position;
+        }
+        self.last_position.lerp(self.position, partial_ticks.into())
+    }
+
+    pub fn height(&self) -> f64 {
+        self.hitbox.size().y
+    }
 }
 
 /// Where a ray hits an entity.

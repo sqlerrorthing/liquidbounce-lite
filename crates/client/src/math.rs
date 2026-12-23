@@ -1,6 +1,10 @@
+mod curve;
+
 use std::ops::{Add, RangeInclusive};
 
 use glam::DVec3;
+
+pub(crate) use curve::curve_at;
 
 /// Brings an angle into `-180.0..180.0`; Minecraft's `Mth.wrapDegrees`.
 pub(crate) fn wrap_degrees(angle: f32) -> f32 {

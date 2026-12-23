@@ -8,10 +8,12 @@ use client::action::{Block, Interact, PlayerAction};
 use client::clicking::ClickTechnique;
 use client::event::{
     BlockingEvent, GameTickEvent, MovementInputEvent, PlayerUpdateEvent, SprintEvent, SprintSource,
+    WorldRenderEvent,
 };
 use client::item::Hand;
 use client::modules::combat::KillAura;
 use client::modules::combat::kill_aura::{RotationTiming, UnblockMode};
+use client::render::{Camera, Shape};
 use client::rotation::PlayerLook;
 use client::target::{EntityStatus, TargetCategory};
 use client::world::{AttackRange, Crosshair, Entity, LocalPlayer, Shapes, Weapon, World};
@@ -385,4 +387,31 @@ fn does_not_sprint_before_a_critical_hit() {
         player.velocity.y = -0.3;
     }
     assert!(sprints_in(20).contains(&false));
+}
+
+#[test]
+fn marks_its_target_where_it_is_between_two_ticks() {
+    let zombie = Entity {
+        last_position: DVec3::new(0.0, 0.0, 2.0),
+        age: 1,
+        ..zombie(TARGET, DVec3::new(0.0, 0.0, 3.0))
+    };
+    let fight = Fight::new(1.0, vec![zombie]);
+    let marks = || {
+        let frame = fight.client.bus().post(WorldRenderEvent {
+            camera: Camera::default(),
+            partial_ticks: 0.5,
+            drawings: Vec::new(),
+        });
+        let shapes = frame.drawings.into_iter().map(|drawing| drawing.shape);
+        let mark = |shape| match shape {
+            Shape::Disk { center, .. } => Some(center),
+            _ => None,
+        };
+        shapes.filter_map(mark).collect::<Vec<_>>()
+    };
+
+    assert_eq!(marks(), []);
+    fight.tick();
+    assert_eq!(marks(), [DVec3::new(0.0, 0.0, 2.5)]);
 }

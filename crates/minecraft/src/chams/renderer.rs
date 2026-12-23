@@ -16,12 +16,11 @@ use configuration::Color;
 use patchit::Result;
 use patchit::prelude::*;
 
-use crate::com::mojang::blaze3d::pipeline::RenderTarget;
 use crate::com::mojang::blaze3d::systems::RenderSystem;
 use crate::com::mojang::renderpearl::api::commands::RenderPass;
 use crate::com::mojang::renderpearl::api::pipeline::{BlendFunction, ColorTargetState};
 use crate::com::mojang::renderpearl::api::textures::{FilterMode, GpuSampler, GpuTextureView};
-use crate::gpu::{self, Bindings, Canvas, Pipeline, Shaders, Texture, Usage};
+use crate::gpu::{self, Bindings, Canvas, Pipeline, Shaders, Texture, Usage, floats, scene, size};
 use crate::java::Vector3fc;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::renderer::feature::{
@@ -448,10 +447,7 @@ impl Renderer {
         let texture = match pixels {
             Some(pixels) => {
                 let size = pixels.dimensions();
-                let texture = Texture::new(env, "Chams picture", size, false)?;
-                let encoder = RenderSystem::get_device(env)?.create_command_encoder(env)?;
-                texture.write(env, &encoder, (0, 0), size, &pixels)?;
-                Some(texture)
+                Some(Texture::from_pixels(env, "Chams picture", size, &pixels)?)
             }
             None => None,
         };
@@ -474,17 +470,6 @@ fn fill(
     })
 }
 
-/// Where the game draws the world.
-fn scene<'local>(env: &mut Env<'local>) -> Result<RenderTarget<'local>> {
-    let game_renderer = Minecraft::get_instance(env)?.game_renderer(env)?;
-    Ok(game_renderer.main_render_target(env)?)
-}
-
-fn size(env: &mut Env, target: &RenderTarget) -> Result<(u32, u32)> {
-    let (width, height) = (target.width(env)?, target.height(env)?);
-    Ok((width.unsigned_abs(), height.unsigned_abs()))
-}
-
 fn picture_sampler<'local>(
     env: &mut Env<'local>,
     repeats: bool,
@@ -500,10 +485,6 @@ fn picture_sampler<'local>(
     } else {
         samplers.get_clamp_to_edge_filter_mode(env, &filter)?
     })
-}
-
-fn floats(color: Color) -> [f32; 4] {
-    [color.r, color.g, color.b, color.a].map(|channel| f32::from(channel) / 255.0)
 }
 
 /// The block `EffectData` of the shaders.

@@ -10,7 +10,7 @@ use crate::net::minecraft::resources::Identifier;
 use crate::net::minecraft::world::entity::LivingEntity;
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::Vec3;
-use crate::{camera, click_gui, reach};
+use crate::{camera, click_gui, reach, shapes};
 
 #[mixin(target = Hud)]
 pub struct HudMixin;
@@ -28,6 +28,15 @@ impl HudMixin {
         _delta: DeltaTracker,
     ) -> Result<()> {
         click_gui::with(|overlay| overlay.draw_closing(env, &graphics))
+    }
+
+    #[inject(method = "extractHotbarAndDecorations", at = head)]
+    fn draw_shapes(
+        env: &mut Env,
+        graphics: GuiGraphicsExtractor,
+        _delta: DeltaTracker,
+    ) -> Result<()> {
+        shapes::collect_overlay(env, &graphics)
     }
 
     /// There is nothing to aim at with a free camera that does not interact.

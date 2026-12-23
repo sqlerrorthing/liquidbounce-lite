@@ -1,16 +1,17 @@
 use std::ops::RangeInclusive;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use configuration::{Color, Config, Modes};
 use module::handlers;
 
 use super::scene::Scene;
 use crate::action::{ActionCtx, PlayerAction};
-use crate::event::AttackEntityEvent;
+use crate::event::{AttackEntityEvent, WorldRenderEvent};
 use crate::math::random;
+use crate::render::{Shape, rainbow};
 use crate::target::distance_squared;
 use crate::world::{Crosshair, Entity};
-use crate::{DVec3, Rotation};
+use crate::{Aabb, DVec3, Rotation};
 
 /// A box where the hit would have been.
 #[derive(Config, Debug)]
@@ -119,5 +120,31 @@ impl FailSwing {
     #[on(AttackEntityEvent)]
     fn roll(&mut self) {
         self.addition = None;
+    }
+
+    /// Shows the misses, which fade out.
+    #[on]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn draw(&mut self, event: &mut WorldRenderEvent) {
+        const SIZE: f64 = 0.05;
+
+        let NotifyWhenFail::Box(settings) = self.notify_when_fail.get() else {
+            self.misses.clear();
+            return;
+        };
+        let time = Duration::from_secs(settings.fade.into());
+        self.misses.retain(|(_, start)| start.elapsed() < time);
+        let color = if settings.rainbow {
+            rainbow()
+        } else {
+            settings.color
+        };
+        for (corner, start) in &self.misses {
+            let left = 1.0 - start.elapsed().div_duration_f32(time);
+            let color = color.with_alpha((left * 255.0) as u8);
+            let area = Aabb::new(*corner, *corner + SIZE);
+            event.draw(Shape::Box { area, color });
+            event.draw(Shape::BoxOutline { area, color });
+        }
     }
 }

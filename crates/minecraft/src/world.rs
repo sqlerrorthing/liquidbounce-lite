@@ -394,6 +394,7 @@ impl Game<'_> {
         if let Ok(living) = env.as_cast::<LivingEntity>(entity) {
             read.health = living.get_health(env)?;
             read.max_health = living.get_max_health(env)?;
+            read.absorption = living.get_absorption_amount(env)?;
             read.hurt_time = unsigned(living.hurt_time(env)?);
             if let Some(scores) = scores
                 && let Some(health) = scores.of(env, entity)?
