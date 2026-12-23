@@ -1,4 +1,5 @@
 use client::Client;
+use client::modules::combat::AutoWeapon;
 use client::modules::movement::{Ignore, Sprint};
 use patchit::Result;
 use patchit::prelude::*;
@@ -7,6 +8,7 @@ use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::phys::Vec3;
 use crate::player::{corrected, is_local_player, view_vector};
 use crate::reach;
+use crate::world::{GameWorld, NO_COOLDOWN_SPEED};
 
 #[mixin(target = Player)]
 pub struct PlayerMixin;
@@ -37,6 +39,27 @@ impl PlayerMixin {
             Some(increase) if is_local_player(env, self)? => original + f64::from(increase),
             _ => original,
         })
+    }
+
+    /// The cooldown is the one of the weapon that the next hit is made with.
+    #[modify_expression_value(
+        method = "getCurrentItemAttackStrengthDelay",
+        at = invoke("Lnet/minecraft/world/entity/player/Player;getAttributeValue(Lnet/minecraft/core/Holder;)D")
+    )]
+    fn attack_speed(&self, env: &mut Env, original: f64) -> Result<f64> {
+        let modules = Client::get().modules();
+        if original >= NO_COOLDOWN_SPEED
+            || !modules.is_running_and(|_: &AutoWeapon| true)
+            || !is_local_player(env, self)?
+        {
+            return Ok(original);
+        }
+        let mut speed = None;
+        modules.is_running_and(|auto_weapon: &AutoWeapon| {
+            speed = auto_weapon.attack_speed(&GameWorld);
+            true
+        });
+        Ok(speed.unwrap_or(original))
     }
 
     /// Where an attack pushes entities to.

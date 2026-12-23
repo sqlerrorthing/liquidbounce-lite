@@ -38,6 +38,7 @@ mod shapes;
 mod simulation;
 mod status;
 mod target;
+mod weapon;
 mod world;
 
 use client::Client;

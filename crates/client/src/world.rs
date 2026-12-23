@@ -13,6 +13,7 @@ use module::events::Ctx;
 use crate::aabb::Aabb;
 use crate::item::Hand;
 use crate::target::EntityStatus;
+use crate::weapon::Weapons;
 use crate::{DVec3, PlayerView, Rotation};
 
 /// What of the blocks is in the way of a ray.
@@ -28,6 +29,9 @@ pub enum Shapes {
 pub trait World: fmt::Debug + Send + Sync {
     /// `None` outside of a world.
     fn player(&self) -> Option<LocalPlayer>;
+
+    /// What the player could attack with.
+    fn weapons(&self) -> Weapons;
 
     /// The entities whose hitboxes are at most `distance` away from the eyes of the player.
     fn entities(&self, distance: f64) -> Vec<Entity>;
@@ -55,12 +59,16 @@ pub trait World: fmt::Debug + Send + Sync {
     fn blocks_hits(&self, entity: i32) -> bool;
 }
 
-/// The kinds of weapons.
+/// The kinds of weapons, and of tools that can be used as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WeaponKind {
     Sword,
     Axe,
     Mace,
+    Spear,
+    Pickaxe,
+    Shovel,
+    Hoe,
     /// Everything else, and no item at all.
     #[default]
     Other,
@@ -278,6 +286,12 @@ impl WorldAccess {
 impl World for WorldAccess {
     fn player(&self) -> Option<LocalPlayer> {
         self.0.get()?.player()
+    }
+
+    fn weapons(&self) -> Weapons {
+        self.0
+            .get()
+            .map_or_else(Weapons::default, |world| world.weapons())
     }
 
     fn entities(&self, distance: f64) -> Vec<Entity> {

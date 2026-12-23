@@ -111,7 +111,7 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.world.entity.EntityFluidInteraction", 1),
     ("net.minecraft.world.entity.LivingEntity", 5),
     ("net.minecraft.world.entity.player.Inventory", 4),
-    ("net.minecraft.world.entity.player.Player", 12),
+    ("net.minecraft.world.entity.player.Player", 13),
     (
         "net.minecraft.world.entity.projectile.FireworkRocketEntity",
         1,

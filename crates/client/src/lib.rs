@@ -25,6 +25,7 @@ pub mod rotation;
 pub mod server;
 pub mod target;
 pub mod timer;
+pub mod weapon;
 pub mod world;
 
 use std::sync::OnceLock;
