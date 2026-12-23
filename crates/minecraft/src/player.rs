@@ -73,7 +73,7 @@ pub fn player_view(env: &mut Env, player: &LocalPlayer) -> Result<PlayerView> {
     let player: &Entity = player.as_ref();
     let eyes = player.get_eye_position(env)?;
     Ok(PlayerView {
-        eyes: client::Vec3::new(eyes.x(env)?, eyes.y(env)?, eyes.z(env)?),
+        eyes: client::DVec3::new(eyes.x(env)?, eyes.y(env)?, eyes.z(env)?),
         rotation: Rotation::new(player.get_y_rot(env)?, player.get_x_rot(env)?),
     })
 }
@@ -99,7 +99,7 @@ fn player_look(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Re
         None
     } else {
         let at = hit.get_location(env)?;
-        Some(client::Vec3::new(at.x(env)?, at.y(env)?, at.z(env)?))
+        Some(client::DVec3::new(at.x(env)?, at.y(env)?, at.z(env)?))
     };
     let sensitivity = minecraft.options(env)?.sensitivity(env)?.get2(env)?;
     let screen = minecraft.gui(env)?.screen(env)?;

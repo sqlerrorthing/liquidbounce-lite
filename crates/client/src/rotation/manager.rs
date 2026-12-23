@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use super::{MovementCorrection, ProcessContext, RequestPriority, RotationTarget};
 use crate::event::RotationUpdateEvent;
 use crate::request::RequestHandler;
-use crate::{PlayerView, Rotation, Vec3};
+use crate::{DVec3, PlayerView, Rotation};
 
 /// What the [`RotationManager`] needs to know about the player every tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,7 +19,7 @@ pub struct PlayerLook {
     pub last_rotation: Rotation,
     /// What the crosshair is on, or the end of the player's reach. `None` if the game has
     /// not looked yet.
-    pub crosshair: Option<Vec3>,
+    pub crosshair: Option<DVec3>,
     /// The mouse sensitivity in the game's options, 0 to 1.
     pub sensitivity: f64,
     /// Whether a container (the inventory, a chest, ...) is open.

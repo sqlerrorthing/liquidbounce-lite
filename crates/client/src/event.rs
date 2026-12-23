@@ -2,7 +2,7 @@
 
 use events::Event;
 
-use crate::{PlayerState, PlayerView, Vec3};
+use crate::{DVec3, PlayerState, PlayerView};
 
 /// Which part of the game asks whether the player sprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,5 +44,5 @@ pub struct RotationUpdateEvent {
     pub player: PlayerView,
     /// What the crosshair is on, or the end of the player's reach. `None` if the game has
     /// not looked yet.
-    pub crosshair: Option<Vec3>,
+    pub crosshair: Option<DVec3>,
 }

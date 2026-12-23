@@ -1,58 +1,6 @@
-use std::ops::{Add, Sub};
+use std::ops::Add;
 
-/// A point or direction in the world.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Vec3 {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-}
-
-impl Vec3 {
-    pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
-
-    pub const fn new(x: f64, y: f64, z: f64) -> Self {
-        Self { x, y, z }
-    }
-
-    /// The point `t` of the way to `other`.
-    pub fn lerp(self, other: Self, t: f64) -> Self {
-        Self::new(
-            self.x + (other.x - self.x) * t,
-            self.y + (other.y - self.y) * t,
-            self.z + (other.z - self.z) * t,
-        )
-    }
-
-    /// The point `distance` away in `direction`.
-    pub fn along(self, direction: Self, distance: f64) -> Self {
-        Self::new(
-            self.x + direction.x * distance,
-            self.y + direction.y * distance,
-            self.z + direction.z * distance,
-        )
-    }
-
-    pub fn length(self) -> f64 {
-        self.x.hypot(self.y).hypot(self.z)
-    }
-}
-
-impl Add for Vec3 {
-    type Output = Self;
-
-    fn add(self, other: Self) -> Self {
-        self.along(other, 1.0)
-    }
-}
-
-impl Sub for Vec3 {
-    type Output = Self;
-
-    fn sub(self, other: Self) -> Self {
-        Self::new(self.x - other.x, self.y - other.y, self.z - other.z)
-    }
-}
+use glam::DVec3;
 
 /// Brings an angle into `-180.0..180.0`; Minecraft's `Mth.wrapDegrees`.
 pub(crate) fn wrap_degrees(angle: f32) -> f32 {
@@ -82,7 +30,7 @@ impl Rotation {
     }
 
     /// The rotation that looks at `point` from `from` (the eyes).
-    pub fn looking_at(point: Vec3, from: Vec3) -> Self {
+    pub fn looking_at(point: DVec3, from: DVec3) -> Self {
         let to = point - from;
         Self {
             yaw: wrap_degrees(to.z.atan2(to.x).to_degrees() as f32 - 90.0),
@@ -96,10 +44,10 @@ impl Rotation {
     }
 
     /// The direction it looks in, of length 1.
-    pub fn direction_vector(self) -> Vec3 {
+    pub fn direction_vector(self) -> DVec3 {
         let (yaw_sin, yaw_cos) = f64::from(self.yaw).to_radians().sin_cos();
         let (pitch_sin, pitch_cos) = f64::from(self.pitch).to_radians().sin_cos();
-        Vec3::new(-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos)
+        DVec3::new(-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos)
     }
 
     /// What to add to get to `other`. Yaw takes the shorter way round; pitch does not
