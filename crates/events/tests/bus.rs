@@ -395,3 +395,16 @@ fn nested_guards_on_one_thread_return_none() {
     bus.emit(&mut Tick);
     assert_eq!(timer.read().unwrap().log, ["tick"]);
 }
+
+#[test]
+fn shared_values_belong_to_their_bus() {
+    #[derive(Clone, Default)]
+    struct Counter(Arc<AtomicUsize>);
+
+    let bus = EventBus::new();
+    bus.shared::<Counter>().0.fetch_add(1, Ordering::Relaxed);
+    let clone = bus.clone();
+    assert_eq!(clone.shared::<Counter>().0.load(Ordering::Relaxed), 1);
+    let other = EventBus::new();
+    assert_eq!(other.shared::<Counter>().0.load(Ordering::Relaxed), 0);
+}

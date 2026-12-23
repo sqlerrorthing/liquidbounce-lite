@@ -2,7 +2,7 @@
 
 use events::Event;
 
-use crate::PlayerState;
+use crate::{PlayerState, PlayerView, Vec3};
 
 /// Which part of the game asks whether the player sprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,4 +33,16 @@ pub struct PlayerJumpEvent {
     pub yaw: f32,
     #[event(cancel)]
     pub cancelled: bool,
+}
+
+/// Asks for rotations, at the start of every tick in a world and before the
+/// [`RotationManager`](crate::rotation::RotationManager) turns: what a handler requests
+/// with [`RotationCtx::rotate`](crate::rotation::RotationCtx::rotate) counts in this tick.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct RotationUpdateEvent {
+    /// The player's own view, whatever the manager made of it.
+    pub player: PlayerView,
+    /// What the crosshair is on, or the end of the player's reach. `None` if the game has
+    /// not looked yet.
+    pub crosshair: Option<Vec3>,
 }

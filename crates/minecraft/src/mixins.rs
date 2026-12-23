@@ -3,4 +3,5 @@
 //! target class. The hooks are LiquidBounce's.
 
 pub mod client;
+pub mod network;
 pub mod world;

@@ -5,15 +5,20 @@
 //! crate patches the game and emits these events from it.
 
 pub mod event;
+mod math;
 pub mod modules;
 mod movement;
+pub mod request;
+pub mod rotation;
 
 use std::sync::OnceLock;
 
 use events::EventBus;
 use module::ModuleManager;
 
-pub use movement::{DirectionalInput, PlayerState};
+pub use math::{Rotation, Vec3};
+pub use movement::{DirectionalInput, PlayerState, PlayerView};
+use rotation::RotationManager;
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
@@ -41,6 +46,11 @@ impl Client {
 
     pub fn modules(&self) -> &ModuleManager {
         &self.modules
+    }
+
+    /// Where the player looks for the server; handlers use [`rotation::RotationCtx`].
+    pub fn rotations(&self) -> RotationManager {
+        self.bus().shared()
     }
 }
 

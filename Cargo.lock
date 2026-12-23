@@ -521,7 +521,9 @@ version = "0.1.0"
 dependencies = [
  "configuration",
  "events",
+ "fastrand",
  "module",
+ "parking_lot",
  "serde_json",
 ]
 

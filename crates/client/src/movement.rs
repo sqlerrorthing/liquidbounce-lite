@@ -1,3 +1,5 @@
+use crate::{Rotation, Vec3};
+
 /// The movement keys that are down; LiquidBounce's `DirectionalInput`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DirectionalInput {
@@ -11,6 +13,25 @@ impl DirectionalInput {
     /// Whether the keys move the player; opposite keys cancel out.
     pub const fn is_moving(self) -> bool {
         self.forwards != self.backwards || self.left != self.right
+    }
+
+    /// The keys that move a player who is turned by `degrees` (clockwise, seen from
+    /// above) closest to where these keys moved before the turn.
+    pub fn turned(self, degrees: f32) -> Self {
+        let impulse = |positive: bool, negative: bool| f32::from(positive) - f32::from(negative);
+        let forward = impulse(self.forwards, self.backwards);
+        let left = impulse(self.left, self.right);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (forward, left) = (
+            (forward * cos + left * sin).round(),
+            (left * cos - forward * sin).round(),
+        );
+        Self {
+            forwards: forward > 0.0,
+            backwards: forward < 0.0,
+            left: left > 0.0,
+            right: left < 0.0,
+        }
     }
 
     /// The yaw the player moves towards when facing `yaw`; LiquidBounce's
@@ -37,4 +58,11 @@ pub struct PlayerState {
     pub sneaking: bool,
     /// Slowed down by the item in use (eating, blocking, ...).
     pub slowed_by_item: bool,
+}
+
+/// What the local player sees from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlayerView {
+    pub eyes: Vec3,
+    pub rotation: Rotation,
 }
