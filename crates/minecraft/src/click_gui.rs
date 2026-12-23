@@ -182,19 +182,7 @@ impl Overlay {
         let (width, height) = picture_size(env, &window)?;
         self.gui.frame(width, height);
 
-        // The mouse is in the window's units, which differ from pixels on some screens.
-        let mouse = minecraft.mouse_handler(env)?;
-        let units = (
-            window.get_screen_width(env)?,
-            window.get_screen_height(env)?,
-        );
-        let pixels = (window.get_width(env)?, window.get_height(env)?);
-        let scaled = |at: f64, pixels: i32, units: i32| at * f64::from(pixels) / f64::from(units);
-        let (x, y) = (mouse.xpos(env)?, mouse.ypos(env)?);
-        if units.0 > 0 && units.1 > 0 {
-            self.gui
-                .mouse_move(scaled(x, pixels.0, units.0), scaled(y, pixels.1, units.1));
-        }
+        self.move_mouse(env, minecraft)?;
 
         if let Some(text) = self.gui.take_copied() {
             let text = env.new_string(text)?;
@@ -211,6 +199,25 @@ impl Overlay {
             } else {
                 manager.stop_text_input_object(env, screen)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Tells the GUI where the mouse is.
+    fn move_mouse(&self, env: &mut Env, minecraft: &Minecraft) -> Result<()> {
+        let window = minecraft.get_window(env)?;
+        // The mouse is in the window's units, which differ from pixels on some screens.
+        let mouse = minecraft.mouse_handler(env)?;
+        let units = (
+            window.get_screen_width(env)?,
+            window.get_screen_height(env)?,
+        );
+        let pixels = (window.get_width(env)?, window.get_height(env)?);
+        let scaled = |at: f64, pixels: i32, units: i32| at * f64::from(pixels) / f64::from(units);
+        let (x, y) = (mouse.xpos(env)?, mouse.ypos(env)?);
+        if units.0 > 0 && units.1 > 0 {
+            self.gui
+                .mouse_move(scaled(x, pixels.0, units.0), scaled(y, pixels.1, units.1));
         }
         Ok(())
     }
@@ -345,6 +352,10 @@ impl Overlay {
             if !text.is_null() {
                 self.gui.set_clipboard(text.try_to_string(env)?);
             }
+        }
+        if input.device == InputDevice::Mouse {
+            // It may have moved since the last frame.
+            self.move_mouse(env, minecraft)?;
         }
         self.gui.button(input, modifiers);
         Ok(())
