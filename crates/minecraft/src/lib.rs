@@ -17,10 +17,13 @@
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
+mod actions;
 mod camera;
 mod click_gui;
 pub mod mixins;
 mod player;
+mod reach;
+mod status;
 
 use client::Client;
 use module::ModuleManager;

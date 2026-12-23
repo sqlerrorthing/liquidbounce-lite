@@ -1,14 +1,16 @@
 use client::event::{PlayerMoveEvent, PlayerTickEvent, SprintEvent, SprintSource};
-use client::modules::movement::{Ignore, Sprint};
+use client::modules::movement::{Ignore, NoJumpDelay, PushBy, Sprint};
 use client::{Client, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
 
-use crate::camera;
 use crate::net::minecraft::client::player::LocalPlayer;
-use crate::net::minecraft::world::entity::{Entity, MoverType};
+use crate::net::minecraft::world::entity::{Entity, LivingEntity, MoverType};
 use crate::net::minecraft::world::phys::{HitResult, Vec3};
-use crate::player::{is_local_player, pick_block, player_state, view_vector};
+use crate::player::{
+    is_local_player, pick_block, pick_entity, player_state, prevents_push, view_vector,
+};
+use crate::{camera, reach};
 
 #[mixin(target = LocalPlayer)]
 pub struct LocalPlayerMixin;
@@ -63,6 +65,27 @@ impl LocalPlayerMixin {
     fn tick(&self, env: &mut Env) -> Result<()> {
         let in_liquid = AsRef::<Entity>::as_ref(&**self).is_in_liquid(env)?;
         Client::get().bus().post(PlayerTickEvent { in_liquid });
+        Ok(())
+    }
+
+    /// The jump comes later in the same tick, if this lets it.
+    #[inject(method = "aiStep", at = head)]
+    fn remove_jump_delay(&self, env: &mut Env) -> Result<()> {
+        if Client::get()
+            .modules()
+            .is_running_and(|_: &NoJumpDelay| true)
+        {
+            AsRef::<LivingEntity>::as_ref(&**self).set_no_jump_delay(env, 0)?;
+        }
+        Ok(())
+    }
+
+    /// A block that the player is in pushes the player out.
+    #[inject(method = "moveTowardsClosestSpace", at = head, cancellable)]
+    fn push_out(env: &mut Env, _x: f64, _z: f64, ci: &mut CallbackInfo) -> Result<()> {
+        if prevents_push(PushBy::Blocks) {
+            ci.cancel(env)?;
+        }
         Ok(())
     }
 
@@ -143,7 +166,24 @@ impl LocalPlayerMixin {
         entity_range: f64,
         partial_ticks: f32,
     ) -> Result<HitResult<'env>> {
-        match pick_rotation() {
+        let rotation = pick_rotation();
+        if let Some(range) = reach::through_walls()
+            && is_local_player(env, &camera)?
+        {
+            let rotation = match rotation {
+                Some(rotation) => rotation,
+                None => Rotation::new(
+                    camera.get_view_y_rot(env, partial_ticks)?,
+                    camera.get_view_x_rot(env, partial_ticks)?,
+                ),
+            };
+            let range = f64::from(range).min(entity_range);
+            let hit = pick_entity(env, &camera, rotation, range)?;
+            if !hit.is_null() {
+                return Ok(hit.into());
+            }
+        }
+        match rotation {
             Some(rotation) if is_local_player(env, &camera)? => {
                 let range = block_range.max(entity_range);
                 pick_block(env, &camera, rotation, range, partial_ticks)

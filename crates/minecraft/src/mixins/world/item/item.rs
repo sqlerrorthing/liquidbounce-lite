@@ -1,4 +1,3 @@
-use client::Client;
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -6,7 +5,7 @@ use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::item::Item;
 use crate::net::minecraft::world::level::{ClipContext_Fluid, Level};
 use crate::net::minecraft::world::phys::Vec3;
-use crate::player::{is_local_player, view_vector};
+use crate::player::{is_local_player, use_rotation, view_vector};
 
 #[mixin(target = Item)]
 pub struct ItemMixin;
@@ -25,7 +24,7 @@ impl ItemMixin {
         player: Player<'env>,
         _fluid: ClipContext_Fluid<'env>,
     ) -> Result<Vec3<'env>> {
-        match Client::get().rotations().current() {
+        match use_rotation() {
             Some(rotation) if is_local_player(env, &player)? => view_vector(env, rotation),
             _ => Ok(original),
         }

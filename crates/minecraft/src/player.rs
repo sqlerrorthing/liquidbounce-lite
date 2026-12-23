@@ -2,20 +2,24 @@
 
 use std::cell::Cell;
 
+use client::event::ServerRotationEvent;
+use client::modules::movement::{NoPush, PushBy};
 use client::rotation::{MovementCorrection, PlayerLook};
 use client::{Client, DirectionalInput, MovementKeys, PlayerState, PlayerView, Rotation};
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
+use crate::net::minecraft::client::gui::screens::LevelLoadingScreen;
 use crate::net::minecraft::client::gui::screens::inventory::AbstractContainerScreen;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::client::{Minecraft, Options};
-use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::entity::player::Input;
+use crate::net::minecraft::world::entity::projectile::ProjectileUtil;
+use crate::net::minecraft::world::entity::{Entity, EntitySelector};
 use crate::net::minecraft::world::level::{
     BlockGetter, ClipContext, ClipContext_Block, ClipContext_Fluid,
 };
-use crate::net::minecraft::world::phys::{HitResult, Vec3};
+use crate::net::minecraft::world::phys::{EntityHitResult, HitResult, Vec3};
 
 // What the game's number options are.
 patchit::java_class! {
@@ -27,6 +31,9 @@ thread_local! {
     /// The keys the player holds, while the player's input has others to correct the
     /// movement.
     static HELD_INPUT: Cell<Option<DirectionalInput>> = const { Cell::new(None) };
+
+    /// Where the item in use is used to, if a module wants that somewhere in particular.
+    static USE_ROTATION: Cell<Option<Rotation>> = const { Cell::new(None) };
 }
 
 /// The local player, `None` outside of a world.
@@ -120,7 +127,7 @@ fn player_look(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Re
         Some(client::DVec3::new(at.x(env)?, at.y(env)?, at.z(env)?))
     };
     let sensitivity = minecraft.options(env)?.sensitivity(env)?.get2(env)?;
-    let screen = minecraft.gui(env)?.screen(env)?;
+    let container_open = is_container_open(env, minecraft)?;
     let entity: &Entity = player.as_ref();
     Ok(PlayerLook {
         view: player_view(env, player)?,
@@ -129,9 +136,68 @@ fn player_look(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Re
         sensitivity: env
             .cast_local::<JavaDouble>(sensitivity)?
             .double_value(env)?,
-        container_open: !screen.is_null()
-            && env.cast_local::<AbstractContainerScreen>(screen).is_ok(),
+        container_open,
     })
+}
+
+/// Whether the inventory, a chest, ... is on the screen.
+pub fn is_container_open(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
+    let screen = minecraft.gui(env)?.screen(env)?;
+    Ok(!screen.is_null() && env.cast_local::<AbstractContainerScreen>(screen).is_ok())
+}
+
+/// Runs `f`, which uses an item, with that item used to `rotation`.
+pub fn with_use_rotation<T>(rotation: Option<Rotation>, f: impl FnOnce() -> T) -> T {
+    USE_ROTATION.set(rotation);
+    let result = f();
+    USE_ROTATION.set(None);
+    result
+}
+
+/// Where the player uses items to, if not to where the camera looks.
+pub fn use_rotation() -> Option<Rotation> {
+    USE_ROTATION
+        .get()
+        .or_else(|| Client::get().rotations().current())
+}
+
+/// Whether a module keeps `by` from moving the player.
+pub fn prevents_push(by: PushBy) -> bool {
+    Client::get()
+        .modules()
+        .is_running_and(|no_push: &NoPush| no_push.prevents(by))
+}
+
+/// The hotbar slot the player uses instead of the selected one, if any.
+pub fn silent_slot() -> Option<i32> {
+    let slot = Client::get().hotbar().slot()?;
+    slot.try_into().ok()
+}
+
+/// Lets modules decide what is left of a rotation the server set, once the player has it.
+/// `camera` is the one before.
+pub fn keep_camera(env: &mut Env, player: &LocalPlayer, camera: Rotation) -> Result<()> {
+    let screen = Minecraft::get_instance(env)?.gui(env)?.screen(env)?;
+    if !screen.is_null() && env.cast_local::<LevelLoadingScreen>(screen).is_ok() {
+        return Ok(());
+    }
+    let rotation = player_view(env, player)?.rotation;
+    let event = Client::get().bus().post(ServerRotationEvent {
+        rotation,
+        keep_camera: false,
+    });
+    if event.keep_camera {
+        // That the server has its own rotation, or the camera's would only be sent once it
+        // moves.
+        player.set_y_rot_last(env, rotation.yaw)?;
+        player.set_x_rot_last(env, rotation.pitch)?;
+        let player: &Entity = player.as_ref();
+        player.set_y_rot(env, camera.yaw)?;
+        player.set_x_rot(env, camera.pitch)?;
+        // Or the camera would turn back from the server's rotation.
+        player.set_old_rot(env)?;
+    }
+    Ok(())
 }
 
 /// Looks somewhere with the camera itself, as if the mouse did it.
@@ -207,6 +273,34 @@ pub fn pick_block<'local>(
     let level = entity.level(env)?;
     let hit = env.cast_local::<BlockGetter>(level)?.clip(env, &context)?;
     Ok(hit.into())
+}
+
+/// The entity that `rotation` looks at, whatever is in front of it; `null` without one.
+pub fn pick_entity<'local>(
+    env: &mut Env<'local>,
+    entity: &Entity<'local>,
+    rotation: Rotation,
+    range: f64,
+) -> Result<EntityHitResult<'local>> {
+    let from = entity.get_eye_position(env)?;
+    let to = rotation_end(env, &from, rotation, range)?;
+    let offset = to.subtract_vec3(env, &from)?;
+    let area = entity
+        .get_bounding_box(env)?
+        .expand_towards_vec3(env, &offset)?
+        .inflate_double(env, 1.0)?;
+    let filter = EntitySelector::can_be_picked(env)?;
+    Ok(
+        ProjectileUtil::get_entity_hit_result_entity_vec3_vec3_aabb_predicate_double(
+            env,
+            entity,
+            &from,
+            &to,
+            &area,
+            &filter,
+            range * range,
+        )?,
+    )
 }
 
 fn rotation_end<'local>(

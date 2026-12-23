@@ -1,12 +1,39 @@
-use client::Client;
-use client::event::{HealthUpdateEvent, PlayerTeleportEvent};
+use std::cell::Cell;
+
+use client::event::{HealthUpdateEvent, PlayerTeleportEvent, ServerSlotEvent};
+use client::{Client, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::actions;
 use crate::net::minecraft::client::multiplayer::ClientPacketListener;
 use crate::net::minecraft::network::protocol::game::{
-    ClientboundPlayerPositionPacket, ClientboundSetHealthPacket,
+    ClientboundPlayerPositionPacket, ClientboundPlayerRotationPacket, ClientboundSetHealthPacket,
+    ClientboundSetHeldSlotPacket,
 };
+use crate::player::{keep_camera, local_player, player_view};
+
+thread_local! {
+    /// Where the camera looked before the packet that is being handled.
+    static CAMERA: Cell<Option<Rotation>> = const { Cell::new(None) };
+}
+
+fn remember_camera(env: &mut Env) -> Result<()> {
+    CAMERA.set(match local_player(env)? {
+        Some(player) => Some(player_view(env, &player)?.rotation),
+        None => None,
+    });
+    Ok(())
+}
+
+fn restore_camera(env: &mut Env) -> Result<()> {
+    if let Some(camera) = CAMERA.take()
+        && let Some(player) = local_player(env)?
+    {
+        keep_camera(env, &player, camera)?;
+    }
+    Ok(())
+}
 
 #[mixin(target = ClientPacketListener)]
 pub struct ClientPacketListenerMixin {
@@ -16,7 +43,7 @@ pub struct ClientPacketListenerMixin {
     last_health: f32,
 }
 
-/// Both methods start on the network's thread, which only hands them over to the game's:
+/// The methods start on the network's thread, which only hands them over to the game's:
 /// the hooks are after that.
 #[mixin_impl]
 impl ClientPacketListenerMixin {
@@ -46,5 +73,57 @@ impl ClientPacketListenerMixin {
     )]
     fn teleport(_packet: ClientboundPlayerPositionPacket) {
         Client::get().bus().post(PlayerTeleportEvent);
+    }
+
+    /// Remembers the camera until the server's rotation is accepted. A teleport does not
+    /// turn a player in a vehicle.
+    #[inject(
+        method = "handleMovePlayer",
+        at = invoke("Lnet/minecraft/client/multiplayer/ClientPacketListener;setValuesFromPositionPacket(Lnet/minecraft/world/entity/PositionMoveRotation;Ljava/util/Set;Lnet/minecraft/world/entity/Entity;Z)Z")
+    )]
+    fn before_teleport(env: &mut Env, _packet: ClientboundPlayerPositionPacket) -> Result<()> {
+        remember_camera(env)
+    }
+
+    #[inject(
+        method = "handleRotatePlayer",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn before_rotation(env: &mut Env, _packet: ClientboundPlayerRotationPacket) -> Result<()> {
+        remember_camera(env)
+    }
+
+    #[inject(method = "handleMovePlayer", at = return)]
+    fn after_teleport(env: &mut Env, _packet: ClientboundPlayerPositionPacket) -> Result<()> {
+        restore_camera(env)
+    }
+
+    #[inject(method = "handleRotatePlayer", at = return)]
+    fn after_rotation(env: &mut Env, _packet: ClientboundPlayerRotationPacket) -> Result<()> {
+        restore_camera(env)
+    }
+
+    #[inject(
+        method = "handleSetHeldSlot",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after),
+        cancellable
+    )]
+    fn select_slot(
+        env: &mut Env,
+        packet: ClientboundSetHeldSlotPacket,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
+        let slot = packet.slot(env)?;
+        let event = Client::get().bus().post(ServerSlotEvent {
+            slot,
+            cancelled: false,
+        });
+        if event.cancelled {
+            ci.cancel(env)?;
+            if let Some(player) = local_player(env)? {
+                actions::send_slot(env, &player)?;
+            }
+        }
+        Ok(())
     }
 }

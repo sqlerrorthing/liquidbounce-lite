@@ -1,6 +1,7 @@
 //! Mixins for `net.minecraft.client`.
 
 mod camera;
+mod delta_tracker;
 pub mod gui;
 mod keyboard_handler;
 mod minecraft;
@@ -11,6 +12,7 @@ pub mod player;
 pub mod renderer;
 
 pub use camera::CameraMixin;
+pub use delta_tracker::DeltaTrackerTimerMixin;
 pub use keyboard_handler::KeyboardHandlerMixin;
 pub use minecraft::MinecraftMixin;
 pub use mouse_handler::MouseHandlerMixin;
