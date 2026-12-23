@@ -15,11 +15,11 @@ use crate::model::Actions;
 
 /// Limits of a number that can be put on a slider.
 #[derive(Clone, Copy)]
-struct Scale {
-    min: f32,
-    max: f32,
-    step: f32,
-    whole: bool,
+pub(super) struct Scale {
+    pub(super) min: f32,
+    pub(super) max: f32,
+    pub(super) step: f32,
+    pub(super) whole: bool,
 }
 
 /// The control for a setting and the value both agreed on last. When the module's
@@ -32,7 +32,7 @@ pub(super) struct Editor {
 
 #[derive(Clone)]
 pub(super) enum Control {
-    Slider(Entity<SliderState>),
+    Slider(Entity<SliderState>, Scale),
     Text(Entity<InputState>),
     Color(Entity<ColorPickerState>),
 }
@@ -80,7 +80,7 @@ fn number(value: f32, whole: bool) -> Value {
     }
 }
 
-fn slider_json(value: SliderValue, whole: bool) -> Value {
+pub(super) fn slider_json(value: SliderValue, whole: bool) -> Value {
     match value {
         SliderValue::Single(value) => number(value, whole),
         SliderValue::Range(start, end) => {
@@ -194,7 +194,7 @@ impl Editor {
                 set(gui, value.clone(), value);
                 cx.notify();
             });
-            (Control::Slider(state), changes)
+            (Control::Slider(state, scale), changes)
         } else if let NodeValue::Color { value } = &node.value {
             let color = parse_color(value)?;
             let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(color));
@@ -250,7 +250,7 @@ impl Editor {
                 }
             }
             _ if self.value == value => return,
-            Control::Slider(state) => {
+            Control::Slider(state, _) => {
                 if let Some(value) = slider_value(&node.value) {
                     state.update(cx, |state, cx| state.set_value(value, window, cx));
                 }
@@ -267,24 +267,12 @@ impl Editor {
     }
 }
 
-/// A number as the GUI writes it, next to a slider.
-pub(super) fn slider_label(value: SliderValue, suffix: Option<&str>) -> String {
-    let suffix = suffix.unwrap_or_default();
-    // Two decimals are enough to read.
-    let show = |value: f32| exact((value * 100.0).round() / 100.0);
-    match value {
-        SliderValue::Single(value) => format!("{}{suffix}", show(value)),
-        SliderValue::Range(start, end) => format!("{} – {}{suffix}", show(start), show(end)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use configuration::NodeValue;
-    use gpui_component::slider::SliderValue;
     use serde_json::json;
 
-    use super::{color_json, current, parse, parse_color, slider_label};
+    use super::{color_json, current, parse, parse_color};
 
     fn float(value: f64, max: Option<f64>) -> NodeValue {
         NodeValue::Float {
@@ -314,8 +302,6 @@ mod tests {
     #[test]
     fn a_slider_does_not_add_noise() {
         assert_eq!(current(&float(f64::from(0.1_f32), Some(1.0))), json!(0.1));
-        assert_eq!(slider_label(SliderValue::Single(0.1), Some("s")), "0.1s");
-        assert_eq!(slider_label(SliderValue::Range(1.0, 2.5), None), "1 – 2.5");
     }
 
     #[test]

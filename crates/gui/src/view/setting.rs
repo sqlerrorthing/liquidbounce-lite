@@ -18,7 +18,7 @@ use gpui_component::{Icon, Sizable, h_flex, v_flex};
 use module::DynModule;
 use serde_json::{Value, json};
 
-use super::editor::{Control, slider_label};
+use super::editor::Control;
 use super::hint::hint;
 use super::theme::mix;
 use super::{ClickGui, join};
@@ -120,11 +120,16 @@ impl ClickGui {
             NodeValue::Int { suffix, .. }
             | NodeValue::Float { suffix, .. }
             | NodeValue::IntRange { suffix, .. }
-            | NodeValue::FloatRange { suffix, .. } => {
-                self.editor((name, path), &label, description, suffix.as_deref(), cx)
-            }
+            | NodeValue::FloatRange { suffix, .. } => self.editor(
+                (module, path),
+                &label,
+                description,
+                suffix.as_deref(),
+                window,
+                cx,
+            ),
             NodeValue::Text { .. } | NodeValue::Color { .. } => {
-                self.editor((name, path), &label, description, None, cx)
+                self.editor((module, path), &label, description, None, window, cx)
             }
             other => self.row(&id, &label, description, self.read_only(other)),
         }
@@ -245,7 +250,7 @@ impl ClickGui {
         id: &str,
         label: &str,
         description: Option<&str>,
-        value: Option<String>,
+        value: Option<AnyElement>,
         control: impl IntoElement,
     ) -> AnyElement {
         let value = div()
@@ -337,24 +342,27 @@ impl ClickGui {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn editor(
         &self,
-        (module, path): (&'static str, &str),
+        (module, path): (&Arc<dyn DynModule>, &str),
         label: &str,
         description: Option<&str>,
         suffix: Option<&str>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = self.palette;
-        let id = format!("{module}.{path}");
-        let Some(editor) = self.editors.get(&(module, path.to_owned())) else {
+        let id = format!("{}.{path}", module.name());
+        let Some(editor) = self.editors.get(&(module.name(), path.to_owned())) else {
             return self.row(&id, label, description, div());
         };
         match &editor.control {
-            Control::Slider(state) => {
-                let value = slider_label(state.read(cx).value(), suffix);
+            Control::Slider(state, scale) => {
+                let value = state.read(cx).value();
+                let value = self.number((module, path), value, suffix, *scale, window, cx);
                 // The thumb stays within the panel.
-                let slider = div().w_full().px_2().child(Slider::new(state));
+                let slider = div().w_full().px_2().pt_1().child(Slider::new(state));
                 self.stacked(&id, label, description, Some(value), slider)
             }
             Control::Text(state) => {

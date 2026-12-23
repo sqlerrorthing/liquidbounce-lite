@@ -367,11 +367,11 @@ fn settings_are_changed() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
     // The end of the range's slider, then an option each of the choices.
-    game.left((808.0, 242.0));
+    game.left((808.0, 246.0));
     assert!(game.aura(|aura| aura.range) > 5.8);
     // Its menu drops down, and is gone after a choice.
-    let field = (705.0, 360.0);
-    let second = (705.0, 360.0 + 14.0 + 4.0 + 5.0 + 26.0 + 13.0);
+    let field = (705.0, 368.0);
+    let second = (705.0, 368.0 + 14.0 + 4.0 + 5.0 + 26.0 + 13.0);
     game.left(field);
     game.left(second);
     assert_eq!(game.aura(|aura| aura.priority), Priority::Health);
@@ -381,18 +381,49 @@ fn settings_are_changed() {
     // A second click closes it, too.
     game.left(field);
     game.left(field);
-    game.left((695.0, 424.0));
+    game.left((695.0, 432.0));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Mobs)));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Players)));
     // Its settings fold up with it.
-    game.left((803.0, 456.0));
+    game.left((803.0, 464.0));
     assert!(!game.aura(|aura| aura.rotations.enabled));
 
     // Something else changes a setting while the GUI is open.
     game.aura(|aura| aura.range = 1.0);
     game.settle();
-    let thumb = game.pixel(624.0, 242.0);
+    let thumb = game.pixel(624.0, 246.0);
     assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
+}
+
+#[test]
+fn numbers_are_typed() {
+    let mut game = Game::new();
+    game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
+    // The numbers are to the left of their units, above the sliders.
+    let (range, cps) = ((768.0, 216.0), (805.0, 278.0));
+    let write = |game: &mut Game, at: (f64, f64), text: &str| {
+        game.left(at);
+        assert!(game.gui.wants_text(), "a field for {text}");
+        game.gui.text(text.into());
+        game.settle();
+    };
+    write(&mut game, range, "4,55");
+    game.key(keys::ENTER);
+    assert!((game.aura(|aura| aura.range) - 4.55).abs() < 0.001);
+    assert!(!game.gui.wants_text());
+
+    // A click elsewhere is enough, and the limits hold.
+    write(&mut game, cps, "5-90");
+    game.left(SEARCH);
+    assert_eq!(game.aura(|aura| aura.cps.clone()), 5..=20);
+
+    // Escape does not close the GUI and leaves the number, and so does nonsense.
+    write(&mut game, range, "2");
+    game.key(keys::ESCAPE);
+    assert!(game.own.as_dyn().is_enabled());
+    write(&mut game, range, "far");
+    game.key(keys::ENTER);
+    assert!((game.aura(|aura| aura.range) - 4.55).abs() < 0.001);
 }
 
 #[test]
@@ -406,7 +437,7 @@ fn a_group_folds_up() {
     };
     let before = bottom(&game).expect("the panel ends");
     // The name, not the switch next to it.
-    let name = (640.0, 456.0);
+    let name = (640.0, 464.0);
     game.left(name);
     let folded = bottom(&game).expect("the panel ends");
     assert!(folded < before - 60.0, "{before} -> {folded}");
@@ -419,18 +450,18 @@ fn a_group_folds_up() {
 fn texts_and_colors_are_edited() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    game.left((760.0, 636.0));
+    game.left((760.0, 648.0));
     game.key(keys::END);
     game.key(keys::BACKSPACE);
     game.gui.text("!".into());
     game.settle();
     assert_eq!(game.aura(|aura| aura.message.clone()), "Hell!");
 
-    game.left((720.0, 725.0));
+    game.left((720.0, 737.0));
     game.gui.text("Alex".into());
     game.settle();
     game.key(keys::ENTER);
     assert_eq!(game.aura(|aura| aura.friends.clone()), ["Steve", "Alex"]);
 
-    game.left((809.0, 577.0));
+    game.left((809.0, 589.0));
 }
