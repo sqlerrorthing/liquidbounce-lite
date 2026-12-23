@@ -1,6 +1,7 @@
 //! What GPUI runs on: the game instead of an operating system.
 //!
-//! There is one window, as large as the game's. The game's thread sends [`Message`]s
+//! There are two windows, both as large as the game's: the click GUI and the HUD below it.
+//! The game's thread sends [`Message`]s
 //! with input and a tick for each of its frames; a thread of its own runs GPUI and leaves
 //! what is to be drawn in [`Shared`].
 
@@ -27,7 +28,7 @@ use gpui::{
 };
 use parking_lot::Mutex;
 
-use crate::Frame;
+use crate::{Frame, PlacedPicture};
 use dispatcher::Dispatcher;
 use text::TextSystem;
 use window::{Window, WindowState};
@@ -41,10 +42,18 @@ pub(crate) enum Message {
     Input(PlatformInput),
     /// Typed text, after the layout and dead keys.
     Text(String),
-    Resize(Surface),
+    Resize(Layer, Surface),
     /// The game is about to draw a frame.
-    Frame,
+    Frame(Layer),
     Quit,
+}
+
+/// The windows, in the order they are opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Layer {
+    /// The click GUI, which gets all input.
+    Menu,
+    Hud,
 }
 
 /// The size of the game's window.
@@ -59,16 +68,49 @@ pub(crate) struct Surface {
 /// What both threads use.
 #[derive(Default)]
 pub(crate) struct Shared {
-    /// The newest one that the game did not take yet.
-    pub(crate) frame: Mutex<Option<Frame>>,
-    /// Whether a [`Message::Frame`] waits to be handled; a second one would be pointless.
-    pub(crate) frame_requested: AtomicBool,
+    /// For each [`Layer`].
+    pub(crate) outputs: [Output; 2],
+    /// Whether the HUD is being edited.
+    pub(crate) editing: AtomicBool,
     /// Whether a text field is focused.
     pub(crate) wants_text: AtomicBool,
     /// Whether the next key becomes the bind of a module.
     pub(crate) capturing: AtomicBool,
     pub(crate) cursor: Mutex<CursorStyle>,
     pub(crate) clipboard: Mutex<Clipboard>,
+}
+
+/// What comes out of a window.
+#[derive(Default)]
+pub(crate) struct Output {
+    /// The newest one that the game did not take yet.
+    pub(crate) frame: Mutex<Option<Frame>>,
+    /// Whether a [`Message::Frame`] waits to be handled; a second one would be pointless.
+    pub(crate) requested: AtomicBool,
+}
+
+impl Shared {
+    pub(crate) fn output(&self, layer: Layer) -> &Output {
+        &self.outputs[layer as usize]
+    }
+}
+
+/// The pictures the game draws into the HUD, as its view has painted them last.
+#[derive(Clone, Default)]
+pub(crate) struct Pictures(Rc<RefCell<Vec<PlacedPicture>>>);
+
+impl Pictures {
+    pub(crate) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    pub(crate) fn push(&self, picture: PlacedPicture) {
+        self.0.borrow_mut().push(picture);
+    }
+
+    fn get(&self) -> Vec<PlacedPicture> {
+        self.0.borrow().clone()
+    }
 }
 
 /// The game's clipboard belongs to its thread, so this is a copy.
@@ -86,8 +128,10 @@ pub(crate) struct GamePlatform {
     messages: Receiver<Message>,
     sender: Sender<Message>,
     shared: Arc<Shared>,
-    surface: Cell<Surface>,
-    window: RefCell<Option<Rc<WindowState>>>,
+    pictures: Pictures,
+    /// For each [`Layer`].
+    surfaces: [Cell<Surface>; 2],
+    windows: RefCell<Vec<Rc<WindowState>>>,
     handle: Cell<Option<AnyWindowHandle>>,
 }
 
@@ -98,6 +142,7 @@ impl GamePlatform {
         messages: Receiver<Message>,
         shared: Arc<Shared>,
         surface: Surface,
+        pictures: Pictures,
     ) -> Result<Self> {
         let dispatcher = Arc::new(Dispatcher::new(sender.clone())?);
         let text_system = TextSystem::new()?;
@@ -108,39 +153,41 @@ impl GamePlatform {
             messages,
             sender,
             shared,
-            surface: Cell::new(surface),
-            window: RefCell::default(),
+            pictures,
+            surfaces: [Cell::new(surface), Cell::new(surface)],
+            windows: RefCell::default(),
             handle: Cell::default(),
         })
     }
 
-    fn window(&self) -> Option<Rc<WindowState>> {
-        self.window.borrow().clone()
+    fn window(&self, layer: Layer) -> Option<Rc<WindowState>> {
+        self.windows.borrow().get(layer as usize).cloned()
     }
 
     fn handle(&self, message: Message) {
         match message {
             Message::Task(task) => _ = task.run(),
             Message::Input(input) => {
-                if let Some(window) = self.window() {
+                if let Some(window) = self.window(Layer::Menu) {
                     window.input(input);
                 }
             }
             Message::Text(text) => {
-                if let Some(window) = self.window() {
+                if let Some(window) = self.window(Layer::Menu) {
                     window.text(&text);
                 }
             }
-            Message::Resize(surface) => {
-                self.surface.set(surface);
-                if let Some(window) = self.window() {
+            Message::Resize(layer, surface) => {
+                self.surfaces[layer as usize].set(surface);
+                if let Some(window) = self.window(layer) {
                     window.resize(surface);
                 }
             }
-            Message::Frame => {
+            Message::Frame(layer) => {
                 // Before drawing: what comes after this has to be drawn again.
-                self.shared.frame_requested.store(false, Ordering::Release);
-                if let Some(window) = self.window() {
+                let output = self.shared.output(layer);
+                output.requested.store(false, Ordering::Release);
+                if let Some(window) = self.window(layer) {
                     window.frame();
                 }
             }
@@ -209,12 +256,19 @@ impl Platform for GamePlatform {
         handle: AnyWindowHandle,
         _: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
-        if self.window.borrow().is_some() {
-            bail!("the game has one window");
-        }
-        let window = Rc::new(WindowState::new(self.surface.get(), self.shared.clone()));
-        *self.window.borrow_mut() = Some(window.clone());
-        self.handle.set(Some(handle));
+        let mut windows = self.windows.borrow_mut();
+        let (layer, pictures) = match windows.len() {
+            0 => {
+                self.handle.set(Some(handle));
+                (Layer::Menu, Pictures::default())
+            }
+            1 => (Layer::Hud, self.pictures.clone()),
+            _ => bail!("the game has two windows"),
+        };
+        let surface = self.surfaces[layer as usize].get();
+        let shared = self.shared.clone();
+        let window = Rc::new(WindowState::new(layer, surface, shared, pictures));
+        windows.push(window.clone());
         Ok(Box::new(Window(window)))
     }
 

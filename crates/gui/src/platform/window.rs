@@ -1,4 +1,4 @@
-//! The one window, as large as the game's.
+//! A window, as large as the game's.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,13 +16,14 @@ use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 
-use super::{Shared, Surface};
-use crate::Frame;
+use super::{Layer, Pictures, Shared, Surface};
 use crate::scene::{Atlas, Instance, instances};
+use crate::{Frame, PlacedPicture};
 
 type Callback<F> = RefCell<Option<Box<F>>>;
 
 pub(super) struct WindowState {
+    layer: Layer,
     surface: Cell<Surface>,
     mouse: Cell<Point<Pixels>>,
     modifiers: Cell<Modifiers>,
@@ -30,7 +31,8 @@ pub(super) struct WindowState {
     accepts_text: Cell<bool>,
     input_handler: RefCell<Option<PlatformInputHandler>>,
     /// The last frame, to leave out one that is the same.
-    drawn: RefCell<(Surface, Vec<Instance>)>,
+    drawn: RefCell<(Surface, Vec<Instance>, Vec<PlacedPicture>)>,
+    pictures: Pictures,
     atlas: Arc<Atlas>,
     shared: Arc<Shared>,
     on_frame: Callback<dyn FnMut(RequestFrameOptions)>,
@@ -39,14 +41,21 @@ pub(super) struct WindowState {
 }
 
 impl WindowState {
-    pub(super) fn new(surface: Surface, shared: Arc<Shared>) -> Self {
+    pub(super) fn new(
+        layer: Layer,
+        surface: Surface,
+        shared: Arc<Shared>,
+        pictures: Pictures,
+    ) -> Self {
         Self {
+            layer,
+            pictures,
             surface: Cell::new(surface),
             mouse: Cell::default(),
             modifiers: Cell::default(),
             accepts_text: Cell::new(true),
             input_handler: RefCell::default(),
-            drawn: RefCell::new((surface, Vec::new())),
+            drawn: RefCell::new((surface, Vec::new(), Vec::new())),
             atlas: Arc::default(),
             shared,
             on_frame: RefCell::default(),
@@ -111,20 +120,23 @@ impl WindowState {
             callback(RequestFrameOptions::default());
             self.on_frame.borrow_mut().get_or_insert(callback);
         }
-        let wants_text = self.input_handler.borrow().is_some();
-        self.shared.wants_text.store(wants_text, Ordering::Relaxed);
+        if self.layer == Layer::Menu {
+            let wants_text = self.input_handler.borrow().is_some();
+            self.shared.wants_text.store(wants_text, Ordering::Relaxed);
+        }
     }
 
     /// Leaves the scene to the game, which draws it.
     fn draw(&self, scene: &Scene) {
         let surface = self.surface.get();
         let instances = instances(scene, surface.width, surface.height);
+        let pictures = self.pictures.get();
         let mut drawn = self.drawn.borrow_mut();
-        if drawn.0 == surface && drawn.1 == instances {
+        if drawn.0 == surface && drawn.1 == instances && drawn.2 == pictures {
             return;
         }
         let (atlas_size, mut uploads) = self.atlas.take_uploads();
-        let mut frame = self.shared.frame.lock();
+        let mut frame = self.shared.output(self.layer).frame.lock();
         // The game may have missed a frame, but it needs the sprites that came with it.
         if let Some(missed) = frame.take()
             && missed.atlas_size == atlas_size
@@ -137,8 +149,9 @@ impl WindowState {
             atlas_size,
             uploads,
             instances: instances.clone(),
+            pictures: pictures.clone(),
         });
-        *drawn = (surface, instances);
+        *drawn = (surface, instances, pictures);
     }
 }
 

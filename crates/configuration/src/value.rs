@@ -82,6 +82,17 @@ pub trait Value: EventListener + erased_serde::Serialize + Any {
         None
     }
 
+    /// The items of a list, which paths reach by their index (`texts.0.size`).
+    fn item(&self, index: usize) -> Option<&dyn Value> {
+        let _ = index;
+        None
+    }
+
+    fn item_mut(&mut self, index: usize) -> Option<&mut dyn Value> {
+        let _ = index;
+        None
+    }
+
     fn as_choice(&self) -> Option<&dyn Choice> {
         None
     }
@@ -360,5 +371,13 @@ where
         for item in self {
             item.normalize(field);
         }
+    }
+
+    fn item(&self, index: usize) -> Option<&dyn Value> {
+        self.get(index).map(|item| item as &dyn Value)
+    }
+
+    fn item_mut(&mut self, index: usize) -> Option<&mut dyn Value> {
+        self.get_mut(index).map(|item| item as &mut dyn Value)
     }
 }

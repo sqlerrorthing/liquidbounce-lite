@@ -3,7 +3,7 @@
 //! A new [`Frame`] is drawn into a texture, with one call for all of it. The game shows that
 //! texture until there is another one.
 
-use gui::{BACKDROP, FRAGMENT_SHADER, Frame, Instance, Pose, VERTEX_SHADER};
+use gui::{BACKDROP, FRAGMENT_SHADER, Frame, Instance, VERTEX_SHADER};
 use patchit::Result;
 use patchit::jni::{jni_sig, jni_str};
 use patchit::prelude::*;
@@ -21,7 +21,9 @@ use crate::net::minecraft::client::renderer::RenderPipelines;
 /// The corners of two triangles.
 const VERTICES: i32 = 6;
 
-pub(super) struct Renderer {
+pub(crate) struct Renderer {
+    /// What it draws, for the names of its things on the GPU.
+    name: &'static str,
     pipeline: Pipeline,
     /// Takes the pixels as they are.
     sampler: Global<GpuSampler<'static>>,
@@ -33,13 +35,14 @@ pub(super) struct Renderer {
 }
 
 impl Renderer {
-    pub(super) fn new(env: &mut Env) -> Result<Self> {
-        let pipeline = pipeline(env)?;
+    pub(crate) fn new(env: &mut Env, name: &'static str) -> Result<Self> {
+        let pipeline = pipeline(env, name)?;
         let samplers = RenderSystem::get_sampler_cache(env)?;
         let (nearest, linear) = (FilterMode::nearest(env)?, FilterMode::linear(env)?);
         let sampler = samplers.get_clamp_to_edge_filter_mode(env, &nearest)?;
         let smooth = samplers.get_clamp_to_edge_filter_mode(env, &linear)?;
         Ok(Self {
+            name,
             pipeline,
             sampler: env.new_global_ref(&sampler)?,
             smooth: env.new_global_ref(&smooth)?,
@@ -50,13 +53,13 @@ impl Renderer {
 
     /// Draws `frame` into the picture. An empty one leaves the picture as it was, and
     /// returns `false`.
-    pub(super) fn draw(&mut self, env: &mut Env, frame: &Frame) -> Result<bool> {
+    pub(crate) fn draw(&mut self, env: &mut Env, frame: &Frame) -> Result<bool> {
         let encoder = RenderSystem::get_device(env)?.create_command_encoder(env)?;
         let atlas_size = (frame.atlas_size, frame.atlas_size);
         let sprites = Texture::sized(
             &mut self.sprites,
             env,
-            "ClickGUI sprites",
+            &format!("{} sprites", self.name),
             atlas_size,
             false,
         )?;
@@ -74,7 +77,7 @@ impl Renderer {
             return Ok(false);
         }
         let picture = (frame.width, frame.height);
-        let picture = Texture::sized(&mut self.picture, env, "ClickGUI", picture, false)?;
+        let picture = Texture::sized(&mut self.picture, env, self.name, picture, false)?;
         let instances = gpu::upload(env, &frame.instances, Usage::Vertices)?;
         let count = i32::try_from(frame.instances.len()).unwrap_or(i32::MAX);
         let canvas = Canvas {
@@ -93,30 +96,41 @@ impl Renderer {
         Ok(true)
     }
 
-    /// Dims what the game has drawn so far, and lays the picture over it.
+    /// Dims what the game has drawn so far, as much as [`BACKDROP`] does at an `opacity` of 1.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::cast_sign_loss
     )]
-    pub(super) fn show(
+    pub(super) fn dim(env: &mut Env, graphics: &GuiGraphicsExtractor, opacity: f32) -> Result<()> {
+        let (width, height) = (graphics.gui_width(env)?, graphics.gui_height(env)?);
+        let alpha = ((BACKDROP >> 24) as f32 * opacity).round() as u32;
+        let backdrop = (alpha << 24) | (BACKDROP & 0x00FF_FFFF);
+        graphics.fill_int_int_int_int_int(env, 0, 0, width, height, backdrop.cast_signed())?;
+        Ok(())
+    }
+
+    /// Lays the picture over what the game has drawn so far.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss
+    )]
+    pub(crate) fn show(
         &self,
         env: &mut Env,
         graphics: &GuiGraphicsExtractor,
-        Pose { scale, opacity }: Pose,
+        scale: f32,
+        opacity: f32,
     ) -> Result<()> {
         let Some(picture) = &self.picture else {
             return Ok(());
         };
         let (width, height) = (graphics.gui_width(env)?, graphics.gui_height(env)?);
-        let alpha = |of: u32| (of as f32 * opacity).round() as u32;
-        let backdrop = (alpha(BACKDROP >> 24) << 24) | (BACKDROP & 0x00FF_FFFF);
-        graphics.fill_int_int_int_int_int(env, 0, 0, width, height, backdrop.cast_signed())?;
-
         let view = picture.color(env)?;
         let pipeline = RenderPipelines::gui_textured_premultiplied_alpha(env)?;
         // The colors are multiplied by the alpha, so all channels fade.
-        let tint = u32::from_ne_bytes([alpha(255) as u8; 4]).cast_signed();
+        let tint = u32::from_ne_bytes([(255.0 * opacity).round() as u8; 4]).cast_signed();
         let is_scaled = (scale - 1.0).abs() > f32::EPSILON;
         let sampler = if is_scaled {
             &self.smooth
@@ -156,7 +170,7 @@ impl Renderer {
 }
 
 /// How to draw [`Instance`]s.
-fn pipeline(env: &mut Env) -> Result<Pipeline> {
+fn pipeline(env: &mut Env, name: &str) -> Result<Pipeline> {
     let shaders = Shaders {
         vertex: VERTEX_SHADER,
         fragment: FRAGMENT_SHADER,
@@ -165,19 +179,25 @@ fn pipeline(env: &mut Env) -> Result<Pipeline> {
         samplers: &["Sprites"],
         uniforms: &[],
     };
-    gpu::pipeline(env, "click_gui", shaders, bindings, |env, builder| {
-        // Once for each instance, not for each vertex.
-        let mut format = VertexFormat::builder(env, 1)?;
-        let four_floats = GpuFormat::rgba32_float(env)?;
-        for name in Instance::ATTRIBUTES {
-            let name = env.new_string(name)?;
-            format = format.add_attribute_string_gpu_format(env, &name, &four_floats)?;
-        }
-        let format = format.build(env)?;
-        let blend = BlendFunction::translucent_premultiplied_alpha(env)?;
-        let blend = ColorTargetState::new_blend_function(env, &blend)?;
-        Ok(builder
-            .with_vertex_binding(env, 0, &format)?
-            .with_color_target_state_color_target_state(env, &blend)?)
-    })
+    gpu::pipeline(
+        env,
+        &name.to_lowercase(),
+        shaders,
+        bindings,
+        |env, builder| {
+            // Once for each instance, not for each vertex.
+            let mut format = VertexFormat::builder(env, 1)?;
+            let four_floats = GpuFormat::rgba32_float(env)?;
+            for name in Instance::ATTRIBUTES {
+                let name = env.new_string(name)?;
+                format = format.add_attribute_string_gpu_format(env, &name, &four_floats)?;
+            }
+            let format = format.build(env)?;
+            let blend = BlendFunction::translucent_premultiplied_alpha(env)?;
+            let blend = ColorTargetState::new_blend_function(env, &blend)?;
+            Ok(builder
+                .with_vertex_binding(env, 0, &format)?
+                .with_color_target_state_color_target_state(env, &blend)?)
+        },
+    )
 }

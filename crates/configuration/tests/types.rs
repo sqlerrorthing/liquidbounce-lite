@@ -235,3 +235,26 @@ fn configs_listen_through_handlers_methods() {
     });
     assert_eq!(ticks, Some((2, 2)));
 }
+
+#[test]
+fn the_items_of_a_list_are_reached_by_their_index() {
+    #[derive(Config)]
+    struct Label {
+        #[config(range = 1..=100, default = 14)]
+        size: u32,
+    }
+    #[derive(Config)]
+    struct Labels {
+        labels: Vec<Label>,
+    }
+
+    let mut labels = Labels {
+        labels: vec![Label { size: 1 }, Label { size: 2 }],
+    };
+    labels.set("labels.1.size", 30_u32).unwrap();
+    assert_eq!(labels.get::<u32>("labels.1.size"), Some(&30));
+    assert_eq!(labels.get::<u32>("labels.0.size"), Some(&1));
+    labels.set("labels.1.size", 101_u32).unwrap();
+    assert_eq!(labels.labels[1].size, 100, "the field's limits count");
+    assert!(labels.get::<u32>("labels.2.size").is_none());
+}

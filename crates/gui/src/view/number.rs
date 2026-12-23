@@ -16,7 +16,7 @@ use module::DynModule;
 
 use super::ClickGui;
 use super::editor::{Scale, slider_json};
-use super::theme::mix;
+use crate::theme::mix;
 
 const HEIGHT: f32 = 22.0;
 

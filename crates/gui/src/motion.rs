@@ -1,4 +1,4 @@
-//! What moves in the GUI. Every moving value has a name and follows its target like a
+//! What moves. Every moving value has a name and follows its target like a
 //! spring, so one that changes its mind halfway goes on from where it is.
 
 use std::cell::{Cell, RefCell};
@@ -8,11 +8,9 @@ use std::time::Instant;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, IntoElement, ParentElement, Pixels, SpringConfig,
-    SpringState, Styled, Window, div,
+    AnyElement, Bounds, Div, IntoElement, ParentElement, Pixels, SpringConfig, SpringState, Styled,
+    Window, div,
 };
-
-use super::ClickGui;
 
 /// Without overshooting: for colors, and for what goes away. Most of the way takes less
 /// than a tenth of a second.
@@ -71,16 +69,16 @@ struct Springs {
 
 /// The moving values of the GUI.
 #[derive(Default)]
-pub(super) struct Motion(RefCell<Springs>);
+pub(crate) struct Motion(RefCell<Springs>);
 
 impl Motion {
     /// Everything is where it should be the next time.
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
 
     /// Forgets what the last frame did not have, and with it that the mouse was there.
-    pub(super) fn next_frame(&mut self) {
+    pub(crate) fn next_frame(&mut self) {
         let Springs {
             springs,
             places,
@@ -96,7 +94,7 @@ impl Motion {
     }
 
     /// The value `id` on its way to `target`. A new one is there already.
-    fn follow(&self, id: &str, target: f32, lively: bool, window: &Window) -> f32 {
+    pub(crate) fn follow(&self, id: &str, target: f32, lively: bool, window: &Window) -> f32 {
         let mut springs = self.0.borrow_mut();
         let (now, frame) = (Instant::now(), springs.frame);
         let Some(spring) = springs.springs.get_mut(id) else {
@@ -129,26 +127,34 @@ impl Motion {
     }
 
     /// How much `id` is on, from 0 to 1.
-    pub(super) fn switch(&self, id: &str, is_on: bool, window: &Window) -> f32 {
+    pub(crate) fn switch(&self, id: &str, is_on: bool, window: &Window) -> f32 {
         let target = f32::from(u8::from(is_on));
         self.follow(id, target, false, window).clamp(0.0, 1.0)
     }
 
     /// The same for something that folds out. It can be a bit more than 1 for a moment.
-    pub(super) fn fold(&self, id: &str, is_open: bool, window: &Window) -> f32 {
+    pub(crate) fn fold(&self, id: &str, is_open: bool, window: &Window) -> f32 {
         let target = f32::from(u8::from(is_open));
         self.follow(id, target, is_open, window).max(0.0)
     }
 
+    /// The same for something that was not there before: a new one comes from 0.
+    pub(crate) fn appear(&self, id: &str, is_there: bool, window: &Window) -> f32 {
+        if !self.0.borrow().springs.contains_key(id) {
+            self.follow(id, 0.0, false, window);
+        }
+        self.fold(id, is_there, window)
+    }
+
     /// Whether some of the fold `id` still shows.
-    pub(super) fn shows(&self, id: &str) -> bool {
+    pub(crate) fn shows(&self, id: &str) -> bool {
         let springs = self.0.borrow();
         let spring = springs.springs.get(id);
         spring.is_some_and(|spring| spring.state(Instant::now()).position > 0.0)
     }
 
     /// Cuts `content` off where the fold `id` ends for now.
-    pub(super) fn wrap(&self, id: &str, shown: f32, content: impl IntoElement) -> AnyElement {
+    pub(crate) fn wrap(&self, id: &str, shown: f32, content: impl IntoElement) -> AnyElement {
         let place = self.place(id);
         #[allow(clippy::float_cmp)]
         let height = (shown != 1.0).then(|| place.get().size.height * shown);
@@ -178,14 +184,14 @@ impl Motion {
 
     /// Where the thing `id` was in the last frame. Its name has to be that of a moving
     /// value, too.
-    pub(super) fn place(&self, id: &str) -> Place {
+    pub(crate) fn place(&self, id: &str) -> Place {
         let mut springs = self.0.borrow_mut();
         springs.places.entry(id.to_owned()).or_default().clone()
     }
 
     /// Shows `content`. With another `key` it is something new: that fades in, while the
     /// height goes from that of the old one to its own.
-    pub(super) fn swap(
+    pub(crate) fn swap(
         &self,
         id: &str,
         key: &str,
@@ -226,28 +232,20 @@ impl Motion {
             .into_any_element()
     }
 
+    /// Tells whether the mouse is over `id`.
+    pub(crate) fn set_hovered(&mut self, id: &str, is_hovered: bool) {
+        let hovered = &mut self.0.get_mut().hovered;
+        if is_hovered {
+            hovered.insert(id.to_owned());
+        } else {
+            hovered.remove(id);
+        }
+    }
+
     /// How much the mouse is over `id`, from 0 to 1. Its element has to
-    /// [report](ClickGui::hovering) the mouse.
-    pub(super) fn hover(&self, id: &str, window: &Window) -> f32 {
+    /// [report](Self::set_hovered) the mouse.
+    pub(crate) fn hover(&self, id: &str, window: &Window) -> f32 {
         let is_hovered = self.0.borrow().hovered.contains(id);
         self.switch(id, is_hovered, window)
-    }
-}
-
-impl ClickGui {
-    /// For `on_hover` of the element with that name.
-    pub(super) fn hovering(
-        id: String,
-        cx: &Context<Self>,
-    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
-        cx.listener(move |gui, is_hovered: &bool, _, cx| {
-            let hovered = &mut gui.motion.0.get_mut().hovered;
-            if *is_hovered {
-                hovered.insert(id.clone());
-            } else {
-                hovered.remove(&id);
-            }
-            cx.notify();
-        })
     }
 }

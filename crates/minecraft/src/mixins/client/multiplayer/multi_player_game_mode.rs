@@ -3,12 +3,12 @@ use client::event::StopBreakingEvent;
 use patchit::Result;
 use patchit::prelude::*;
 
-use crate::breaking;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::core::BlockPos;
 use crate::net::minecraft::world::entity::Entity;
 use crate::player::{local_player, silent_slot, use_rotation};
 use crate::target::is_enemy;
+use crate::{breaking, hud};
 
 // By name: the bindings leave out lambdas, so a target with bindings has no such method.
 #[mixin(target = "net/minecraft/client/multiplayer/MultiPlayerGameMode")]
@@ -48,6 +48,7 @@ impl MultiPlayerGameModeMixin {
             && is_enemy(env, &target, &player)?
         {
             Client::get().combat().attacked();
+            hud::attacked(env, &target)?;
         }
         Ok(())
     }

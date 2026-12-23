@@ -3,6 +3,8 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use client::hud::{HorizontalAnchor, HudData, HudPlayer, HudState, Placement, VerticalAnchor};
+use client::modules::render::Hud;
 use configuration::{Color, Config, MultiChoice, Toggleable};
 use gui::{CursorStyle, Gui, Instance, Kind, Look};
 use module::events::EventBus;
@@ -393,6 +395,63 @@ fn settings_are_changed() {
     game.settle();
     let thumb = game.pixel(624.0, 246.0);
     assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
+}
+
+#[test]
+fn the_hud_is_arranged() {
+    let mut game = Game::new();
+    let hud = game.modules.register(Hud::default());
+    let send = |game: &Game| {
+        let data = HudData {
+            player: Some(HudPlayer::default()),
+            ..HudData::default()
+        };
+        game.gui.set_hud(HudState::read(&game.modules, data));
+        game.gui.hud_frame(WIDTH, HEIGHT);
+    };
+    let placement = || hud.read().unwrap().elements.watermark.placement;
+    send(&game);
+    game.settle();
+
+    game.left((1200.0, 42.0));
+    assert!(game.gui.is_editing());
+    send(&game);
+    game.settle();
+
+    // By its middle, into the lower right part of the screen.
+    let press = |game: &Game, action| game.gui.button(Input::mouse(keys::MOUSE_LEFT, action), 0);
+    game.gui.mouse_move(60.0, 33.0);
+    press(&game, InputAction::Press);
+    game.gui.mouse_move(1500.0, 903.0);
+    game.settle();
+    press(&game, InputAction::Release);
+    game.settle();
+    let moved = placement();
+    assert_eq!(moved.horizontal, HorizontalAnchor::Right);
+    assert_eq!(moved.vertical, VerticalAnchor::Bottom);
+    assert_eq!(
+        (moved.horizontal_offset % 10, moved.vertical_offset % 10),
+        (0, 0)
+    );
+
+    // It is still selected.
+    send(&game);
+    game.key(keys::LEFT);
+    let expected = Placement {
+        horizontal_offset: moved.horizontal_offset + 1,
+        ..moved
+    };
+    assert_eq!(placement(), expected);
+    game.key(keys::DELETE);
+    assert!(!hud.read().unwrap().elements.watermark.enabled);
+
+    // One Escape closes the list of elements, the next one leaves the menu.
+    game.left((1010.0, 42.0));
+    assert!(game.gui.wants_text());
+    game.key(keys::ESCAPE);
+    assert!(game.own.as_dyn().is_enabled());
+    game.key(keys::ESCAPE);
+    assert!(!game.own.as_dyn().is_enabled());
 }
 
 #[test]

@@ -1,4 +1,5 @@
-//! The click GUI: a list of the modules with their settings, over the running game.
+//! The HUD, and the click GUI: a list of the modules with their settings and an editor for
+//! the HUD, over the running game.
 //!
 //! It is made with [gpui-kit](gpui_component), but there is no window of its own. [`Gui`]
 //! runs GPUI on a thread, with the game's input. What GPUI wants to have drawn becomes a
@@ -15,11 +16,14 @@
 //! Nothing here touches the JVM, so it is tested without the game. The `minecraft` crate
 //! connects both.
 
+mod hud;
 mod keys;
 mod model;
+mod motion;
 mod platform;
 mod pop;
 mod scene;
+mod theme;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -30,20 +34,22 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use client::hud::{HudState, Picture};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::channel::oneshot;
 use gpui::{
-    AppContext, Application, Capslock, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    App, AppContext, Application, Capslock, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, Styled, TaskExt, WindowOptions, point, px,
-    rgba,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Styled, TaskExt, Window, WindowOptions, point,
+    px, rgba,
 };
 use gpui_component::Root;
 use module::{Bind, DynModule, Input, InputAction, InputDevice, ModuleManager};
 
+use hud::{HudModel, HudView};
 use model::Actions;
-use platform::{GamePlatform, Message, Shared, Surface};
+use platform::{GamePlatform, Layer, Message, Pictures, Shared, Surface};
 use view::{ClickGui, Command};
 
 pub use gpui::CursorStyle;
@@ -83,6 +89,25 @@ pub struct Frame {
     pub uploads: Vec<Upload>,
     /// What to draw, in this order.
     pub instances: Vec<Instance>,
+    /// What only the game can draw, over the rest. Only the HUD has these.
+    pub pictures: Vec<PlacedPicture>,
+}
+
+/// A picture the game draws into the HUD.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedPicture {
+    pub picture: Picture,
+    /// The left and top edge in pixels.
+    pub position: [f32; 2],
+    /// The width and height in pixels.
+    pub size: f32,
+}
+
+/// What the game's thread asks for.
+enum Order {
+    Menu(Command),
+    /// `None` hides the HUD.
+    Hud(Option<Box<HudState>>),
 }
 
 struct Click {
@@ -97,7 +122,7 @@ struct Click {
 pub struct Gui {
     thread: JoinHandle<()>,
     messages: Sender<Message>,
-    commands: UnboundedSender<Command>,
+    orders: UnboundedSender<Order>,
     shared: Arc<Shared>,
     actions: Actions,
     look: Cell<Look>,
@@ -108,6 +133,9 @@ pub struct Gui {
     pressed: Cell<Option<MouseButton>>,
     modifiers: Cell<Modifiers>,
     click: RefCell<Option<Click>>,
+    /// What the GUI thread knows.
+    hud: RefCell<Option<HudState>>,
+    hud_surface: Cell<Surface>,
 }
 
 impl Gui {
@@ -122,7 +150,7 @@ impl Gui {
         look: Look,
     ) -> std::io::Result<Self> {
         let (messages, received) = mpsc::channel();
-        let (commands, new_commands) = unbounded();
+        let (orders, new_orders) = unbounded();
         let shared = Arc::new(Shared::default());
         let actions = Actions::default();
         let size = (1, 1);
@@ -135,12 +163,21 @@ impl Gui {
                 let (messages, shared, actions) =
                     (messages.clone(), shared.clone(), actions.clone());
                 move || {
-                    let platform = GamePlatform::new(messages, received, shared.clone(), surface);
-                    let view = move |window: &mut _, cx: &mut gpui::App| {
-                        cx.new(|cx| ClickGui::new(modules, own, actions, shared, look, window, cx))
+                    let pictures = Pictures::default();
+                    let platform = GamePlatform::new(
+                        messages,
+                        received,
+                        shared.clone(),
+                        surface,
+                        pictures.clone(),
+                    );
+                    let view = move |hud: Entity<HudModel>, window: &mut _, cx: &mut App| {
+                        cx.new(|cx| {
+                            ClickGui::new(modules, own, actions, shared, hud, look, window, cx)
+                        })
                     };
                     match platform {
-                        Ok(platform) => run(platform, new_commands, view),
+                        Ok(platform) => run(platform, new_orders, look, pictures, view),
                         Err(error) => eprintln!("[liquidbounce] cannot start the GUI: {error:#}"),
                     }
                 }
@@ -148,7 +185,7 @@ impl Gui {
         Ok(Self {
             thread,
             messages,
-            commands,
+            orders,
             shared,
             actions,
             look: Cell::new(look),
@@ -158,6 +195,8 @@ impl Gui {
             pressed: Cell::default(),
             modifiers: Cell::default(),
             click: RefCell::default(),
+            hud: RefCell::default(),
+            hud_surface: Cell::new(surface),
         })
     }
 
@@ -181,6 +220,7 @@ impl Gui {
         self.command(Command::Close);
         self.shared.capturing.store(false, Ordering::Relaxed);
         self.shared.wants_text.store(false, Ordering::Relaxed);
+        self.shared.editing.store(false, Ordering::Relaxed);
         self.request_frame();
     }
 
@@ -214,7 +254,43 @@ impl Gui {
     /// sprites are lost.
     #[must_use]
     pub fn take_frame(&self) -> Option<Frame> {
-        self.shared.frame.lock().take()
+        self.take(Layer::Menu)
+    }
+
+    /// The same for the HUD.
+    #[must_use]
+    pub fn take_hud_frame(&self) -> Option<Frame> {
+        self.take(Layer::Hud)
+    }
+
+    fn take(&self, layer: Layer) -> Option<Frame> {
+        self.shared.output(layer).frame.lock().take()
+    }
+
+    /// Changes what the HUD shows; `None` hides it.
+    pub fn set_hud(&self, state: Option<HudState>) {
+        let mut hud = self.hud.borrow_mut();
+        if *hud != state {
+            self.order(Order::Hud(state.clone().map(Box::new)));
+            *hud = state;
+        }
+    }
+
+    /// To be called for each frame of the game with the size of its window, before
+    /// [`Self::frame`]. Has the HUD draw if needed.
+    pub fn hud_frame(&self, width: u32, height: u32) {
+        let scale = self.hud.borrow().as_ref().map_or(1.0, |hud| hud.scale);
+        let surface = hud_surface((width, height), scale);
+        if self.hud_surface.replace(surface) != surface {
+            self.send(Message::Resize(Layer::Hud, surface));
+        }
+        self.request(Layer::Hud);
+    }
+
+    /// Whether the HUD is being edited, and should be seen well.
+    #[must_use]
+    pub fn is_editing(&self) -> bool {
+        self.shared.editing.load(Ordering::Relaxed)
     }
 
     /// Whether a text field is focused.
@@ -381,7 +457,7 @@ impl Gui {
     fn resize(&self) {
         let surface = surface(self.size.get(), self.look.get().scale);
         self.surface.set(surface);
-        self.send(Message::Resize(surface));
+        self.send(Message::Resize(Layer::Menu, surface));
     }
 
     /// The mouse in the GUI's logical pixels.
@@ -393,8 +469,13 @@ impl Gui {
     }
 
     fn request_frame(&self) {
-        if !self.shared.frame_requested.swap(true, Ordering::AcqRel) {
-            self.send(Message::Frame);
+        self.request(Layer::Menu);
+    }
+
+    fn request(&self, layer: Layer) {
+        let output = self.shared.output(layer);
+        if !output.requested.swap(true, Ordering::AcqRel) {
+            self.send(Message::Frame(layer));
         }
     }
 
@@ -408,7 +489,11 @@ impl Gui {
     }
 
     fn command(&self, command: Command) {
-        _ = self.commands.unbounded_send(command);
+        self.order(Order::Menu(command));
+    }
+
+    fn order(&self, order: Order) {
+        _ = self.orders.unbounded_send(order);
     }
 }
 
@@ -427,28 +512,52 @@ fn surface((width, height): (u32, u32), scale: f32) -> Surface {
     }
 }
 
+/// The HUD has the same size on every screen, too, but may be cut off by a small one.
+#[allow(clippy::cast_precision_loss)]
+fn hud_surface((width, height): (u32, u32), scale: f32) -> Surface {
+    Surface {
+        width,
+        height,
+        scale: (height as f32 / 1080.0).max(0.6) * scale,
+    }
+}
+
 fn run(
     platform: GamePlatform,
-    mut commands: UnboundedReceiver<Command>,
-    view: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<ClickGui> + 'static,
+    mut orders: UnboundedReceiver<Order>,
+    look: Look,
+    pictures: Pictures,
+    view: impl FnOnce(Entity<HudModel>, &mut Window, &mut App) -> Entity<ClickGui> + 'static,
 ) {
     Application::with_platform(std::rc::Rc::new(platform))
-        .with_assets(view::Assets)
+        .with_assets(theme::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
+            let hud = cx.new(|cx| HudModel::new(look, cx));
             let (opened, gui) = oneshot::channel();
+            let model = hud.clone();
             let window = cx.open_window(WindowOptions::default(), |window, cx| {
-                let view = view(window, cx);
+                let view = view(model, window, cx);
                 _ = opened.send(view.clone());
                 // The game is behind it.
                 cx.new(|cx| Root::new(view, window, cx).bg(gpui::transparent_black()))
             });
+            let model = hud.clone();
+            let hud_window = cx.open_window(WindowOptions::default(), |_, cx| {
+                cx.new(|cx| HudView::new(model, pictures, cx))
+            });
             cx.spawn(async move |cx| -> Result<()> {
                 let (window, gui) = (window.await?, gui.await?);
-                while let Some(command) = commands.next().await {
-                    window.update(cx, |_, window, cx| {
-                        gui.update(cx, |gui, cx| gui.handle(command, window, cx));
-                    })?;
+                hud_window.await?;
+                while let Some(order) = orders.next().await {
+                    match order {
+                        Order::Menu(command) => window.update(cx, |_, window, cx| {
+                            gui.update(cx, |gui, cx| gui.handle(command, window, cx));
+                        })?,
+                        Order::Hud(state) => cx.update(|cx| {
+                            hud.update(cx, |hud, cx| hud.set_state(state, cx));
+                        }),
+                    }
                 }
                 Ok(())
             })

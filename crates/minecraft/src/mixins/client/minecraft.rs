@@ -57,7 +57,7 @@ impl MinecraftMixin {
             actions::run(env, self, &player)?;
             inventory::update(env, self, &player)?;
         }
-        Ok(())
+        click_gui::with(|overlay| overlay.hud.tick(env, self))
     }
 
     /// Modules may need the hands for something else.

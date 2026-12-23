@@ -24,6 +24,7 @@ mod camera;
 mod chams;
 mod click_gui;
 mod gpu;
+mod hud;
 mod inventory;
 mod java;
 pub mod mixins;
