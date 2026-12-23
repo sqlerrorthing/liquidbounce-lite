@@ -1,4 +1,4 @@
-use std::ops::Add;
+use std::ops::{Add, RangeInclusive};
 
 use glam::DVec3;
 
@@ -12,6 +12,23 @@ pub(crate) fn wrap_degrees(angle: f32) -> f32 {
     } else {
         wrapped
     }
+}
+
+/// A random number of `range`.
+pub(crate) fn random(range: &RangeInclusive<f32>) -> f32 {
+    range.start() + (range.end() - range.start()) * fastrand::f32()
+}
+
+/// Whether something with a chance of `percent` happens.
+pub(crate) fn chance(percent: u32) -> bool {
+    fastrand::u32(0..100) < percent
+}
+
+/// A random number of the standard normal distribution.
+pub(crate) fn gaussian() -> f64 {
+    // Not 0, which has no logarithm.
+    let radius = (-2.0 * (1.0 - fastrand::f64()).ln()).sqrt();
+    radius * (std::f64::consts::TAU * fastrand::f64()).cos()
 }
 
 /// Where something looks, in degrees. Yaw 0 looks towards +z and grows clockwise; pitch

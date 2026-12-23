@@ -177,6 +177,11 @@ impl RotationManager {
             .filter(|_| correction != MovementCorrection::Off)
     }
 
+    /// `rotation` as the user's mouse could turn the player to it; LiquidBounce's `normalize`.
+    pub fn normalized(&self, rotation: Rotation) -> Rotation {
+        self.0.lock().in_mouse_steps(rotation)
+    }
+
     /// Stops all rotations for at least `ticks` ticks, for actions that need the player to
     /// look somewhere in particular. LiquidBounce's `pauseRotationForAtLeast`.
     pub fn pause_for_at_least(&self, ticks: u32) {

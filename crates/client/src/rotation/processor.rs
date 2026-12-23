@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use super::AimBox;
 use crate::Rotation;
 use crate::event::RotationUpdateEvent;
+use crate::math::{chance, random};
 
 /// What processors know besides the rotations.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -31,16 +32,6 @@ pub trait RotationProcessor: fmt::Debug + Send + Sync {
     /// The rotation to have next, `current` being the one of now. `goal` is where to turn
     /// to, or what the processor before this one made of it.
     fn process(&self, cx: &ProcessContext, current: Rotation, goal: Rotation) -> Rotation;
-}
-
-/// A random number of `range`.
-pub(super) fn random(range: &RangeInclusive<f32>) -> f32 {
-    range.start() + (range.end() - range.start()) * fastrand::f32()
-}
-
-/// Whether something with a chance of `percent` happens.
-fn chance(percent: u32) -> bool {
-    fastrand::u32(0..100) < percent
 }
 
 /// Halts aiming for a moment every now and then.

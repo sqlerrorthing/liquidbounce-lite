@@ -2,7 +2,7 @@
 
 use events::Event;
 
-use crate::item::{Equipment, Tool};
+use crate::item::{Equipment, Hand, Tool};
 use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation};
 
 /// Which part of the game asks whether the player sprints.
@@ -110,10 +110,56 @@ pub struct MovementInputEvent {
     pub keys: MovementKeys,
 }
 
+/// Decides whether the player jumps onto the blocks it walks into, as the game does with the
+/// auto-jump option.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoJumpEvent {
+    pub allowed: bool,
+}
+
 /// The local player is moved, by itself or by something else.
 #[derive(Event, Debug, Clone, Copy, PartialEq)]
 pub struct PlayerMoveEvent {
     pub movement: DVec3,
+}
+
+/// The local player is about to attack an entity.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttackEntityEvent {
+    /// The id of the entity.
+    pub entity: i32,
+    #[event(cancel)]
+    pub cancelled: bool,
+}
+
+/// The player blocks, because a module asked for a
+/// [`Block`](crate::action::PlayerAction::Block).
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockingEvent {
+    /// The hand with the item that blocks.
+    pub hand: Hand,
+}
+
+/// The user presses the key that attacks, and no screen is open: the game attacks too.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttackKeyEvent;
+
+/// The packets that modules tell apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketKind {
+    /// Uses an item, without a block or an entity.
+    UseItem,
+    /// Selects a hotbar slot.
+    SelectSlot,
+    /// Exchanges the items in the hands.
+    SwapHands,
+    Other,
+}
+
+/// The game sends a packet to the server.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketEvent {
+    pub packet: PacketKind,
 }
 
 /// The server puts the local player somewhere else.
