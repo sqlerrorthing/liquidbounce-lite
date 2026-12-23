@@ -2,11 +2,10 @@ use configuration::{Config, Modes, Toggleable};
 use events::Ctx;
 use module::{Module, handlers, module};
 
-use crate::action::{ActionCtx, PlayerAction};
 use crate::combat::CombatManager;
-use crate::event::{BlockBreakingEvent, InventoryEvent, StopBreakingEvent, WorldChangeEvent};
+use crate::event::{BlockBreakingEvent, StopBreakingEvent, WorldChangeEvent};
 use crate::hotbar::SilentHotbar;
-use crate::inventory::{HotbarSwap, InventoryConstraints};
+use crate::inventory::HotbarSwap;
 use crate::item::Tool;
 use crate::registry;
 
@@ -22,20 +21,13 @@ pub enum Filter {
     Blacklist,
 }
 
-/// Also takes tools from the inventory. They go back once you do not need them any more.
-#[derive(Config, Debug)]
-pub struct ConsiderInventory {
-    pub constraints: InventoryConstraints,
-    #[config(skip)]
-    swap: HotbarSwap,
-}
-
 /// The fastest tool for the block.
 #[derive(Config, Debug)]
 pub struct DynamicTool {
     /// Also uses tools that are about to break.
     pub ignore_durability: bool,
-    pub consider_inventory: Toggleable<ConsiderInventory>,
+    /// Also takes tools from the inventory. They go back once you do not need them any more.
+    pub consider_inventory: Toggleable<HotbarSwap>,
 }
 
 /// Always the same slot.
@@ -104,9 +96,8 @@ impl Module for AutoTool {
     fn on_disabled(&mut self, cx: &mut Ctx<'_, Self>) {
         cx.bus().shared::<SilentHotbar>().release::<Self>();
         self.breaking = None;
-        let left = self.inventory_mut().and_then(|it| it.swap.reset());
-        if let Some(action) = left {
-            cx.act(action);
+        if let Some(swap) = self.hotbar_swap() {
+            swap.reset();
         }
     }
 }
@@ -145,21 +136,9 @@ impl AutoTool {
         self.clear_request();
     }
 
-    #[on]
-    fn swap_items(&mut self, event: &InventoryEvent, cx: &mut Ctx<'_, Self>) {
-        let swap_back = self.swap_back_delay;
-        let in_combat = cx.bus().shared::<CombatManager>().is_in_combat();
-        if let Some(action) = self.swap_action(event, in_combat, swap_back) {
-            cx.act(action);
-        }
-    }
-
     #[on(WorldChangeEvent)]
     fn world_changed(&mut self) {
         self.breaking = None;
-        if let Some(inventory) = self.inventory_mut() {
-            inventory.swap.reset();
-        }
     }
 }
 
@@ -204,16 +183,16 @@ impl AutoTool {
                 }
                 match slot {
                     Some(slot) if slot >= 9 => {
-                        considered.swap.request(slot);
+                        considered.request(slot, self.swap_back_delay);
                         None
                     }
                     Some(slot) => {
-                        considered.swap.clear_request();
-                        considered.swap.keep();
+                        considered.clear_request();
+                        considered.keep(self.swap_back_delay);
                         Some(slot)
                     }
                     None => {
-                        considered.swap.clear_request();
+                        considered.clear_request();
                         None
                     }
                 }
@@ -221,33 +200,17 @@ impl AutoTool {
         }
     }
 
-    fn inventory_mut(&mut self) -> Option<&mut Toggleable<ConsiderInventory>> {
-        // Items may still be on their way back after the mode has changed.
+    fn hotbar_swap(&mut self) -> Option<&mut HotbarSwap> {
+        // The mode may have changed since.
         match self.tool_selector.mode_mut(0)? {
-            ToolSelector::Dynamic(mode) => Some(&mut mode.consider_inventory),
+            ToolSelector::Dynamic(mode) => Some(&mut *mode.consider_inventory),
             ToolSelector::Static(_) => None,
         }
     }
 
     fn clear_request(&mut self) {
-        if let Some(inventory) = self.inventory_mut() {
-            inventory.swap.clear_request();
-        }
-    }
-
-    fn swap_action(
-        &mut self,
-        event: &InventoryEvent,
-        in_combat: bool,
-        swap_back: u32,
-    ) -> Option<PlayerAction> {
-        let inventory = self.inventory_mut()?;
-        let is_enabled = inventory.enabled;
-        let ConsiderInventory { constraints, swap } = &mut **inventory;
-        if is_enabled {
-            swap.tick(event, in_combat, constraints, swap_back)
-        } else {
-            swap.reset()
+        if let Some(swap) = self.hotbar_swap() {
+            swap.clear_request();
         }
     }
 }

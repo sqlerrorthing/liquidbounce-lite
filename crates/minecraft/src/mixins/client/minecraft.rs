@@ -10,7 +10,7 @@ use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::{HitResult, HitResult_Type, Vec3};
 use crate::player::{local_player, movement_keys, player_view, update_rotation};
-use crate::{actions, breaking, camera, click_gui, reach, status};
+use crate::{actions, camera, click_gui, inventory, reach, status};
 
 #[mixin(target = Minecraft)]
 pub struct MinecraftMixin;
@@ -21,6 +21,17 @@ impl MinecraftMixin {
     #[inject(method = "runTick", at = head)]
     fn sync_click_gui(&self, env: &mut Env) -> Result<()> {
         click_gui::with(|overlay| overlay.sync(env, self))
+    }
+
+    /// The delays of clicks end between ticks too.
+    #[inject(method = "runTick", at = head)]
+    fn click(&self, env: &mut Env) -> Result<()> {
+        if let Some(player) = local_player(env)?
+            && !self.is_paused(env)?
+        {
+            inventory::update(env, self, &player)?;
+        }
+        Ok(())
     }
 
     #[inject(method = "tick", at = head)]
@@ -43,8 +54,8 @@ impl MinecraftMixin {
         {
             status::update_player(env, self, &player, keys)?;
             status::update_equipment(env, self, &player)?;
-            breaking::update_inventory(env, self, &player)?;
             actions::run(env, self, &player)?;
+            inventory::update(env, self, &player)?;
         }
         Ok(())
     }

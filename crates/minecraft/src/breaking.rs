@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use client::event::{BlockBreakingEvent, InventoryEvent};
+use client::event::BlockBreakingEvent;
 use client::item::Tool;
 use client::modules::world::AutoTool;
 use client::{Client, DVec3};
@@ -13,12 +13,11 @@ use patchit::{Env, Error, Result};
 
 use crate::java::define_class;
 use crate::net::minecraft::client::Minecraft;
-use crate::net::minecraft::client::gui::screens::inventory::AbstractContainerScreen;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::registries::BuiltInRegistries;
 use crate::net::minecraft::core::{BlockPos, Vec3i};
+use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::entity::player::Player;
-use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::net::minecraft::world::item::ItemStack;
 use crate::net::minecraft::world::item::enchantment::Enchantments;
 use crate::net::minecraft::world::level::block::state::{
@@ -26,7 +25,7 @@ use crate::net::minecraft::world::level::block::state::{
 };
 use crate::net::minecraft::world::level::chunk::ChunkAccess;
 use crate::net::minecraft::world::level::{Level, LevelHeightAccessor};
-use crate::player::{player_view, silent_slot};
+use crate::player::{player_view, selected_slot};
 use crate::status::{enchantment_level, unsigned};
 
 patchit::java_class! {
@@ -125,68 +124,6 @@ fn read_tool(env: &mut Env, stack: &ItemStack, block: &BlockState) -> Result<Too
         durability: max_damage.saturating_sub(unsigned(stack.get_damage_value(env)?)),
         max_damage,
     })
-}
-
-/// The hotbar slot the player uses for the server.
-fn selected_slot(env: &mut Env, player: &LocalPlayer) -> Result<usize> {
-    let slot = match silent_slot() {
-        Some(slot) => slot,
-        None => {
-            let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
-            inventory.get_selected_slot(env)?
-        }
-    };
-    Ok(slot.try_into().unwrap_or(0))
-}
-
-/// Emits an [`InventoryEvent`].
-pub fn update_inventory(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Result<()> {
-    if !Client::get().modules().is_running_and(|_: &AutoTool| true) {
-        return Ok(());
-    }
-    let user: &Player = player.as_ref();
-    let (menu, own_menu) = (user.container_menu(env)?, user.inventory_menu(env)?);
-    let is_own = env.is_same_object(&menu, &own_menu)?;
-    let carries = !menu.get_carried(env)?.is_empty(env)?;
-    let game_mode = minecraft.game_mode(env)?;
-    // A horse has the slots instead.
-    let clickable = is_own && !carries && !game_mode.is_server_controlled_inventory(env)?;
-
-    let inventory = user.get_inventory(env)?;
-    let mut empty_hotbar_slot = None;
-    for slot in 0..9 {
-        if inventory.get_item(env, slot)?.is_empty(env)? {
-            empty_hotbar_slot = usize::try_from(slot).ok();
-            break;
-        }
-    }
-    let screen = minecraft.gui(env)?.screen(env)?;
-    let movement = player.input(env)?.move_vector(env)?;
-    let living: &LivingEntity = player.as_ref();
-    let event = InventoryEvent {
-        clickable,
-        inventory_open: !screen.is_null()
-            && is_own
-            && env.cast_local::<AbstractContainerScreen>(screen).is_ok(),
-        empty_hotbar_slot,
-        selected_slot: selected_slot(env, player)?,
-        moving: movement.x(env)? != 0.0 || movement.y(env)? != 0.0 || living.jumping(env)?,
-        rotating: is_rotating(env, player.as_ref())?,
-        using_item: living.is_using_item(env)?,
-        breaking: game_mode.is_destroying(env)?,
-    };
-    Client::get().bus().post(event);
-    Ok(())
-}
-
-fn is_rotating(env: &mut Env, player: &Entity) -> Result<bool> {
-    let rotations = Client::get().rotations();
-    if let Some(rotation) = rotations.current() {
-        return Ok(rotations.last() != Some(rotation));
-    }
-    #[allow(clippy::float_cmp)] // Nothing has changed them.
-    Ok(player.get_y_rot(env)? != player.y_rot_o(env)?
-        || player.get_x_rot(env)? != player.x_rot_o(env)?)
 }
 
 /// How far the nearest bed is, if there is one within `range`.

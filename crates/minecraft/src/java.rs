@@ -8,7 +8,11 @@ use crate::net::minecraft::client::Minecraft;
 
 patchit::java_class! {
     pub JavaList => java.util.List,
-    methods { static fn of() -> JavaList },
+    methods {
+        static fn of() -> JavaList,
+        fn size() -> jint,
+        fn get(index: jint) -> JObject,
+    },
 }
 
 patchit::java_class! {

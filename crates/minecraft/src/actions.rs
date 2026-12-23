@@ -9,9 +9,9 @@ use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::network::protocol::Packet;
 use crate::net::minecraft::network::protocol::game::{
-    ServerboundContainerClosePacket, ServerboundMovePlayerPacket_Pos,
-    ServerboundMovePlayerPacket_PosRot, ServerboundMovePlayerPacket_Rot,
-    ServerboundMovePlayerPacket_StatusOnly, ServerboundSetCarriedItemPacket,
+    ServerboundMovePlayerPacket_Pos, ServerboundMovePlayerPacket_PosRot,
+    ServerboundMovePlayerPacket_Rot, ServerboundMovePlayerPacket_StatusOnly,
+    ServerboundSetCarriedItemPacket,
 };
 use crate::net::minecraft::world::effect::{MobEffectInstance, MobEffects};
 use crate::net::minecraft::world::entity::player::Player;
@@ -76,20 +76,6 @@ fn run_action(
             let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
             let slot = MENU_HOTBAR + inventory.get_selected_slot(env)?;
             swap(env, minecraft, player, slot, SWAP_WITH_OFFHAND)?;
-        }
-        PlayerAction::SwapSlots { slot, hotbar } => {
-            // The menu has the same numbers for the inventory without the hotbar.
-            let (slot, hotbar) = (i32::try_from(slot), i32::try_from(hotbar));
-            if let (Ok(slot @ 9..MENU_HOTBAR), Ok(hotbar)) = (slot, hotbar) {
-                swap(env, minecraft, player, slot, hotbar)?;
-            }
-        }
-        PlayerAction::CloseInventory => {
-            let menu = AsRef::<Player>::as_ref(player).inventory_menu(env)?;
-            let menu = AsRef::<AbstractContainerMenu>::as_ref(&menu).container_id(env)?;
-            let packet = ServerboundContainerClosePacket::new_int(env, menu)?;
-            let packet = env.cast_local::<Packet>(packet)?;
-            send(env, player, &packet)?;
         }
     }
     Ok(())

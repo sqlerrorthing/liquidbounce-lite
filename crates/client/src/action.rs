@@ -47,13 +47,6 @@ pub enum PlayerAction {
     SetNightVision(bool),
     /// Exchanges the items in the two hands, as a click in the inventory.
     SwapHands,
-    /// Exchanges the item in a slot of the inventory, 9 to 35, with one in the hotbar.
-    SwapSlots {
-        slot: usize,
-        hotbar: usize,
-    },
-    /// Tells the server that the inventory is closed.
-    CloseInventory,
 }
 
 /// The actions that wait for the game.
