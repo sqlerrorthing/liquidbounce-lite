@@ -3,6 +3,7 @@
 
 mod choice;
 mod client;
+mod curve;
 mod editor;
 mod hint;
 mod module;

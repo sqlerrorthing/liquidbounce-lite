@@ -1696,6 +1696,7 @@ dependencies = [
  "cosmic-text",
  "etagere",
  "futures",
+ "glam",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

@@ -132,7 +132,7 @@ impl ClickGui {
                 window,
                 cx,
             ),
-            NodeValue::Text { .. } | NodeValue::Color { .. } => {
+            NodeValue::Text { .. } | NodeValue::Color { .. } | NodeValue::Curve { .. } => {
                 self.editor((module, path), &label, description, None, window, cx)
             }
             other => self.row(&id, &label, description, self.read_only(other)),
@@ -142,7 +142,7 @@ impl ClickGui {
     /// The row of something with settings or options of its own, which are folded up at first.
     /// While `has_settings`, a click on its name folds them. Returns whether they show, too.
     #[allow(clippy::too_many_arguments)]
-    fn fold_row(
+    pub(super) fn fold_row(
         &self,
         id: &str,
         label: &str,
@@ -191,7 +191,7 @@ impl ClickGui {
     }
 
     /// `row`, and below it the settings that belong to it while they show.
-    fn fold<E: IntoElement>(
+    pub(super) fn fold<E: IntoElement>(
         &self,
         id: &str,
         row: AnyElement,
@@ -394,6 +394,7 @@ impl ClickGui {
                     .child(ColorPicker::new(state).small().anchor(Anchor::TopRight));
                 self.row(&id, label, description, picker)
             }
+            Control::Curve(state) => self.curve(&id, label, description, state, window, cx),
         }
     }
 

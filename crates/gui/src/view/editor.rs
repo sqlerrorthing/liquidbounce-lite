@@ -1,4 +1,5 @@
-//! The controls that keep a state of their own: sliders, text fields and color pickers.
+//! The controls that keep a state of their own: sliders, text fields, color pickers and
+//! curves.
 
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use module::DynModule;
 use serde_json::{Value, json};
 
 use super::ClickGui;
+use super::curve::CurveState;
 use crate::model::Actions;
 
 /// Limits of a number that can be put on a slider.
@@ -35,6 +37,7 @@ pub(super) enum Control {
     Slider(Entity<SliderState>, Scale),
     Text(Entity<InputState>),
     Color(Entity<ColorPickerState>),
+    Curve(Entity<CurveState>),
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
@@ -151,7 +154,10 @@ fn current(value: &NodeValue) -> Value {
     match (scale(value), slider_value(value), value) {
         (Some(scale), Some(value), _) => slider_json(value, scale.whole),
         (_, _, NodeValue::Color { value }) => parse_color(value).map_or(Value::Null, color_json),
-        _ => text(value).map_or(Value::Null, Value::from),
+        _ => CurveState::new(value)
+            .map(|curve| curve.value())
+            .or_else(|| text(value).map(Value::from))
+            .unwrap_or_default(),
     }
 }
 
@@ -207,6 +213,14 @@ impl Editor {
                 }
             });
             (Control::Color(state), changes)
+        } else if let Some(state) = CurveState::new(&node.value) {
+            let state = cx.new(|_| state);
+            let changes = cx.observe(&state, move |gui, state, cx| {
+                let value = state.read(cx).value();
+                set(gui, value.clone(), value);
+                cx.notify();
+            });
+            (Control::Curve(state), changes)
         } else {
             let value = text(&node.value)?;
             let like = node.value.clone();
@@ -260,6 +274,11 @@ impl Editor {
                     && let Some(color) = parse_color(value)
                 {
                     state.update(cx, |state, cx| state.set_value(color, window, cx));
+                }
+            }
+            Control::Curve(state) => {
+                if let Some(value) = CurveState::new(&node.value) {
+                    state.update(cx, |state, _| *state = value);
                 }
             }
         }
