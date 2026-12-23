@@ -242,8 +242,16 @@ mod tests {
     }
 
     #[test]
-    fn two_points_make_a_line() {
-        let curve = Curve::new([(0.0, 0.0), (1.0, 100.0)]);
-        assert!((curve.at(0.25) - 25.0).abs() < 1.0e-4);
+    fn has_the_heights_of_the_original() {
+        // From LiquidBounce's `CurveUtilTest`.
+        let line = Curve::new([(0.0, 0.0), (10.0, 100.0)]);
+        let curve = Curve::new([(0.0, 0.0), (1.0, 10.0), (2.0, 20.0)]).with_tension(0.5);
+        for (curve, x, y) in [
+            (&line, 2.5, 25.0),
+            (&curve, 0.5, 5.0),
+            (&curve, 1.5, 16.875),
+        ] {
+            assert!((curve.at(x) - y).abs() < 1.0e-5, "{}", curve.at(x));
+        }
     }
 }
