@@ -307,7 +307,10 @@ impl HudLayer {
         };
         if !stack.is_empty(env)? {
             graphics.item_item_stack_int_int(env, &stack, 0, 0)?;
-            graphics.item_decorations_font_item_stack_int_int(env, font, &stack, 0, 0)?;
+            // The target's armor has a bar of its own.
+            if !matches!(picture, Picture::TargetArmor(_)) {
+                graphics.item_decorations_font_item_stack_int_int(env, font, &stack, 0, 0)?;
+            }
         }
         Ok(())
     }
