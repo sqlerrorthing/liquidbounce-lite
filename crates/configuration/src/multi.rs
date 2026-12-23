@@ -10,7 +10,7 @@ use serde::{Serialize, Serializer};
 
 use crate::{Choice, Field, Kind, NodeValue, Setting, Value, Variant};
 
-/// Options of a [`MultiChoice`].
+/// Options of a [`MultiChoice`] and an [`OrderedChoice`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MultiChoiceOptions {
     /// At least one option stays selected (the enum's default when it would be empty);
@@ -214,6 +214,162 @@ impl<'de> Visitor<'de> for NamesVisitor {
     }
 }
 
+/// Options of a unit-variant `#[derive(Config)]` enum in the order in which they were
+/// selected; LiquidBounce's `multiEnumChoice` with a `SequencedSet`. The first one counts
+/// most, for whatever they are for.
+///
+/// A GUI shows it like a [`MultiChoice`].
+///
+/// ```
+/// use configuration::{Config, OrderedChoice};
+///
+/// #[derive(Config, Debug, PartialEq)]
+/// enum Priority { Health, Distance, Age }
+///
+/// #[derive(Config)]
+/// struct Aura {
+///     #[config(not_empty, default = [Priority::Distance].into_iter().collect())]
+///     priority: OrderedChoice<Priority>,
+/// }
+///
+/// let mut aura = Aura::default();
+/// aura.priority.insert(Priority::Health);
+/// assert!(aura.priority.iter().eq(&[Priority::Distance, Priority::Health]));
+/// ```
+pub struct OrderedChoice<E>(Vec<E>);
+
+impl<E: Choice + Default> OrderedChoice<E> {
+    pub fn contains(&self, option: &E) -> bool {
+        self.0
+            .iter()
+            .any(|selected| selected.selected() == option.selected())
+    }
+
+    /// Selects an option after those that are selected already. Returns whether it was not
+    /// yet.
+    pub fn insert(&mut self, option: E) -> bool {
+        let is_new = !self.contains(&option);
+        if is_new {
+            self.0.push(option);
+        }
+        is_new
+    }
+
+    /// The selected options, the first selected one first.
+    pub fn iter(&self) -> std::slice::Iter<'_, E> {
+        self.0.iter()
+    }
+
+    fn names(&self) -> Vec<&'static str> {
+        self.0.iter().map(Choice::selected_name).collect()
+    }
+}
+
+impl<E: Clone> Clone for OrderedChoice<E> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<E> Default for OrderedChoice<E> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<'a, E> IntoIterator for &'a OrderedChoice<E> {
+    type Item = &'a E;
+    type IntoIter = std::slice::Iter<'a, E>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<E: Choice + Default> FromIterator<E> for OrderedChoice<E> {
+    fn from_iter<I: IntoIterator<Item = E>>(iter: I) -> Self {
+        let mut list = Self::default();
+        for option in iter {
+            list.insert(option);
+        }
+        list
+    }
+}
+
+impl<E: Choice + Default> fmt::Debug for OrderedChoice<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.names()).finish()
+    }
+}
+
+impl<E> Setting for OrderedChoice<E> {
+    type Options = MultiChoiceOptions;
+    const OPTIONS: MultiChoiceOptions = MultiChoiceOptions { not_empty: false };
+}
+
+impl<E: Send + Sync + 'static> EventListener for OrderedChoice<E> {}
+
+impl<E: Choice + Default> Serialize for OrderedChoice<E> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let human = serializer.is_human_readable();
+        serializer.collect_seq(self.0.iter().map(|option| {
+            let variant = &option.variants()[option.selected()];
+            if human {
+                variant.key
+            } else {
+                variant.binary_key
+            }
+        }))
+    }
+}
+
+impl<E: Choice + Default + Send + Sync + 'static> Value for OrderedChoice<E> {
+    fn kind(&self) -> Kind {
+        Kind::MultiChoice
+    }
+
+    fn deserialize_in_place<'de>(
+        &mut self,
+        field: &Field,
+        deserializer: &mut dyn erased_serde::Deserializer<'de>,
+    ) -> Result<(), erased_serde::Error> {
+        let names: Vec<String> = erased_serde::deserialize(deserializer)?;
+        // Options that no longer exist are dropped.
+        let options = names.iter().filter_map(|name| {
+            let mut option = E::default();
+            option.select_name(name).then_some(option)
+        });
+        *self = options.collect();
+        self.normalize(field);
+        Ok(())
+    }
+
+    fn export(&self, field: &Field) -> NodeValue {
+        let names = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect();
+        NodeValue::MultiChoice {
+            value: names(self.names()),
+            choices: names(E::default().names()),
+            not_empty: is_never_empty(field),
+        }
+    }
+
+    fn normalize(&mut self, field: &Field) {
+        if self.0.is_empty() && is_never_empty(field) {
+            self.0.push(E::default());
+        }
+    }
+
+    fn to_tag(&self) -> Option<String> {
+        Some(self.names().join(", "))
+    }
+}
+
+fn is_never_empty(field: &Field) -> bool {
+    field
+        .options::<MultiChoiceOptions>()
+        .is_some_and(|options| options.not_empty)
+}
+
 impl<E: Choice + Default + 'static> Value for MultiChoice<E> {
     fn kind(&self) -> Kind {
         Kind::MultiChoice
@@ -234,18 +390,12 @@ impl<E: Choice + Default + 'static> Value for MultiChoice<E> {
         NodeValue::MultiChoice {
             value: self.names().into_iter().map(str::to_owned).collect(),
             choices: Self::variants().iter().map(|v| v.name.to_owned()).collect(),
-            not_empty: field
-                .options::<MultiChoiceOptions>()
-                .is_some_and(|o| o.not_empty),
+            not_empty: is_never_empty(field),
         }
     }
 
     fn normalize(&mut self, field: &Field) {
-        if self.is_empty()
-            && field
-                .options::<MultiChoiceOptions>()
-                .is_some_and(|o| o.not_empty)
-        {
+        if self.is_empty() && is_never_empty(field) {
             self.insert(E::default());
         }
     }

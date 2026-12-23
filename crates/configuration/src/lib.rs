@@ -110,7 +110,7 @@ pub use error::{Error, SetError, SetErrorReason};
 pub use field::{Field, FieldMut, FieldRef};
 pub use group::{Group, Identifier, change, find, find_mut, visit, visit_mut};
 pub use modes::Modes;
-pub use multi::{MultiChoice, MultiChoiceOptions};
+pub use multi::{MultiChoice, MultiChoiceOptions, OrderedChoice};
 pub use options::{NumberOptions, Setting, TextOptions};
 pub use schema::{Node, NodeValue, Values};
 pub use seed::InPlace;
@@ -143,6 +143,8 @@ pub mod choices {
 /// * `skip`: not a value (not persisted, shown or subscribed)
 /// * `listener`: not a value, but subscribed as a child listener (e.g. a
 ///   [`ComputedOn`](events::ComputedOn))
+/// * `flatten`: the fields of this group appear as if they were fields of the struct, to
+///   add settings to a shared group. No two may have the same name.
 /// * `on_changed = path`: `fn(&mut Self)`, called after this field changed through
 ///   [`Config::set`], [`change`], loading or an update (LiquidBounce's `onChanged`;
 ///   fix up dependent values here)
