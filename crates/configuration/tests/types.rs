@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use configuration::events::{Ctx, Event, EventBus};
 use configuration::{
-    Color, Config, Group, Kind, Modes, MultiChoice, NodeValue, Toggleable, handlers,
+    Color, Config, Group, Kind, Modes, MultiChoice, NodeValue, OrderedChoice, Toggleable, handlers,
 };
 use serde_json::json;
 
@@ -257,4 +257,63 @@ fn the_items_of_a_list_are_reached_by_their_index() {
     labels.set("labels.1.size", 101_u32).unwrap();
     assert_eq!(labels.labels[1].size, 100, "the field's limits count");
     assert!(labels.get::<u32>("labels.2.size").is_none());
+}
+
+#[derive(Config)]
+struct Reach {
+    #[config(range = 0.0..=5.0, default = 1.0)]
+    increase: f32,
+    #[config(range = 0.0..=8.0, on_changed = Self::changed, visible = Self::is_far)]
+    walls: f32,
+    #[config(skip)]
+    changes: u32,
+}
+
+impl Reach {
+    fn changed(&mut self) {
+        self.changes += 1;
+    }
+
+    fn is_far(&self) -> bool {
+        self.increase > 2.0
+    }
+}
+
+#[derive(Config)]
+struct ScanReach {
+    #[config(flatten)]
+    reach: Reach,
+    #[config(range = 0.0..=7.0, default = 2.0)]
+    scan: f32,
+    order: OrderedChoice<Target>,
+}
+
+#[test]
+fn flattened_groups_and_ordered_choices() {
+    let mut reach = ScanReach::default();
+    reach
+        .update(json!({ "increase": 3.0, "walls": 9.0, "scan": 4.0, "order": ["Animals", "Mobs"] }))
+        .unwrap();
+    assert_eq!((reach.reach.increase, reach.reach.walls), (3.0, 8.0));
+    assert_eq!(reach.reach.changes, 1);
+    reach.set("walls", 2.0f32).unwrap();
+    assert_eq!(reach.reach.changes, 2);
+
+    reach.order.insert(Target::Players);
+    reach.order.insert(Target::Mobs);
+    let json = serde_json::to_value(&reach).unwrap();
+    let order = json!(["Animals", "Mobs", "Players"]);
+    assert_eq!(
+        json,
+        json!({ "increase": 3.0, "walls": 2.0, "scan": 4.0, "order": order })
+    );
+
+    let mut loaded = ScanReach::default();
+    loaded.load_bytes(&reach.to_bytes().unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(&loaded).unwrap(), json);
+
+    let schema = reach.export_schema("Reach");
+    assert!(schema.find("walls").unwrap().visible);
+    reach.set("increase", 1.0f32).unwrap();
+    assert!(!reach.export_schema("Reach").find("walls").unwrap().visible);
 }

@@ -10,7 +10,9 @@ use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::{HitResult, HitResult_Type, Vec3};
 use crate::player::{local_player, movement_keys, player_view, update_rotation};
-use crate::{actions, camera, click_gui, inventory, reach, status};
+use crate::{
+    actions, auto_blocking, camera, click_gui, inventory, packets, reach, simulation, status,
+};
 
 #[mixin(target = Minecraft)]
 pub struct MinecraftMixin;
@@ -21,6 +23,11 @@ impl MinecraftMixin {
     #[inject(method = "runTick", at = head)]
     fn sync_click_gui(&self, env: &mut Env) -> Result<()> {
         click_gui::with(|overlay| overlay.sync(env, self))
+    }
+
+    #[inject(method = "runTick", at = head)]
+    fn send_packets(&self, env: &mut Env) -> Result<()> {
+        packets::update(env, self)
     }
 
     /// The delays of clicks end between ticks too.
@@ -36,6 +43,7 @@ impl MinecraftMixin {
 
     #[inject(method = "tick", at = head)]
     fn tick(&self, env: &mut Env) -> Result<()> {
+        simulation::forget();
         Client::get().start_tick();
         update_rotation(env, self)?;
         let player = local_player(env)?;
@@ -60,10 +68,29 @@ impl MinecraftMixin {
         click_gui::with(|overlay| overlay.hud.tick(env, self))
     }
 
+    /// Screens of the game keep the player from hitting something. Modules may do so while the
+    /// `ClickGUI` is open.
+    #[wrap_with_condition(
+        method = "tick",
+        at = field("Lnet/minecraft/client/Minecraft;missTime:I", put, ordinal = 0)
+    )]
+    fn blocks_hits(_minecraft: Minecraft, _ticks: i32) -> bool {
+        !click_gui::is_shown()
+    }
+
     /// Asked before each tick of a frame.
     #[modify_expression_value(method = "runTick", at = invoke("Ljava/lang/Math;min(II)I"))]
     fn frame_ticks(ticks: i32, #[local(name = "i")] index: i32) -> i32 {
         Client::get().timer().frame_ticks(ticks, index)
+    }
+
+    /// The game would stop using the item, as the user does not hold the key down.
+    #[modify_expression_value(
+        method = "handleKeybinds",
+        at = invoke("Lnet/minecraft/client/player/LocalPlayer;isUsingItem()Z", ordinal = 0)
+    )]
+    fn is_using_item(original: bool) -> bool {
+        original && !auto_blocking::is_blocking()
     }
 
     /// Modules may need the hands for something else.
@@ -102,9 +129,11 @@ impl MinecraftMixin {
         at = head
     )]
     fn change_world(level: ClientLevel, _stop_sound: bool) {
+        simulation::forget();
         Client::get().change_world();
         if level.is_null() {
-            Client::get().modules().on_disconnect();
+            Client::get().disconnect();
+            packets::forget_held();
         }
     }
 

@@ -1,0 +1,42 @@
+name: DLL
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  TARGET: x86_64-pc-windows-gnu
+
+jobs:
+  build:
+    # Cross-compiled, because Windows runners cost twice the minutes. The version is fixed
+    # so that MinGW does not change by itself.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust and MinGW
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The Minecraft client jar that the build script downloads.
+          cache-directories: crates/minecraft/libs
+
+      - name: Build
+        run: cargo build --release --locked -p inject --target "$TARGET"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: liquidbounce-dll
+          path: target/${{ env.TARGET }}/release/liquidbounce.dll
+          if-no-files-found: error
+          retention-days: 3

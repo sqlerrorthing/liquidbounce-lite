@@ -13,9 +13,9 @@ use crate::theme::{category_icon, mix};
 
 pub(super) const WIDTH: f32 = 232.0;
 const HEADER_HEIGHT: f32 = 42.0;
-const GAP: f32 = 12.0;
-/// Below the search field.
-const TOP: f32 = 84.0;
+pub(super) const GAP: f32 = 12.0;
+/// Below the tabs and the search.
+pub(super) const TOP: f32 = 84.0;
 
 pub(super) struct Panel {
     pub(super) is_open: bool,
@@ -153,12 +153,7 @@ impl ClickGui {
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|gui, _, window, cx| {
-                        // Leaves a text field, unless the click was on one.
-                        if !window.default_prevented() {
-                            gui.focus.focus(window, cx);
-                        }
-                    }),
+                    cx.listener(|gui, _, window, cx| gui.leave_field(window, cx)),
                 )
                 .rounded(px(12.0))
                 .border_1()

@@ -1,4 +1,4 @@
-use client::event::{PlayerMoveEvent, PlayerTickEvent, SprintEvent, SprintSource};
+use client::event::{AutoJumpEvent, PlayerMoveEvent, PlayerTickEvent, SprintEvent, SprintSource};
 use client::modules::movement::{Ignore, NoJumpDelay, PushBy, Sprint};
 use client::modules::render::DoRender;
 use client::{Client, Rotation};
@@ -10,7 +10,7 @@ use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity, MoverType};
 use crate::net::minecraft::world::phys::{HitResult, Vec3};
 use crate::player::{
-    is_local_player, pick_block, pick_entity, player_state, prevents_push, view_vector,
+    dvec3, is_local_player, pick_block, pick_entity, player_state, prevents_push, view_vector,
 };
 use crate::{camera, reach};
 
@@ -94,7 +94,7 @@ impl LocalPlayerMixin {
 
     #[inject(method = "move", at = head)]
     fn moved(env: &mut Env, _by: MoverType, movement: Vec3) -> Result<()> {
-        let movement = client::DVec3::new(movement.x(env)?, movement.y(env)?, movement.z(env)?);
+        let movement = dvec3(env, &movement)?;
         Client::get().bus().post(PlayerMoveEvent { movement });
         Ok(())
     }
@@ -212,6 +212,11 @@ impl LocalPlayerMixin {
             Some(rotation) if is_local_player(env, &camera)? => view_vector(env, rotation),
             _ => Ok(original),
         }
+    }
+
+    #[modify_return_value(method = "isAutoJumpEnabled")]
+    fn auto_jump(allowed: bool) -> bool {
+        Client::get().bus().post(AutoJumpEvent { allowed }).allowed
     }
 
     /// The totem that flies over the screen when it saved the player.

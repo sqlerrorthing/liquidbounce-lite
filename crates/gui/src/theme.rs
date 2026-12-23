@@ -124,7 +124,8 @@ gpui_kit_assets::icon_assets!(
         // The categories.
         Box, Bug, Eye, Footprints, Gamepad2, Globe, Puzzle, Settings, Swords, User,
         // The rest of the GUI.
-        ArrowLeft, ChevronDown, Close, Keyboard, LayoutDashboard, RotateCcw, Search, Trash,
+        ArrowLeft, ChevronDown, Close, Keyboard, LayoutDashboard, LayoutGrid, RotateCcw, Search,
+        Trash,
         // The HUD and what can be added to it.
         Bell, CircleAlert, CircleCheck, Drumstick, Heart, Info, Power, Shield, Sparkles, Wind,
         // The components of gpui-kit.

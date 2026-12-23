@@ -11,7 +11,7 @@ use crate::net::minecraft::resources::Identifier;
 use crate::net::minecraft::world::entity::LivingEntity;
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::Vec3;
-use crate::{camera, click_gui, hud, reach};
+use crate::{camera, click_gui, hud, reach, shapes};
 
 fn cancel_if_replaced(
     env: &mut Env,
@@ -40,6 +40,15 @@ impl HudMixin {
         _delta: DeltaTracker,
     ) -> Result<()> {
         click_gui::with(|overlay| overlay.draw_closing(env, &graphics))
+    }
+
+    #[inject(method = "extractHotbarAndDecorations", at = head)]
+    fn draw_shapes(
+        env: &mut Env,
+        graphics: GuiGraphicsExtractor,
+        _delta: DeltaTracker,
+    ) -> Result<()> {
+        shapes::collect_overlay(env, &graphics)
     }
 
     /// Below the chat and the list of players.

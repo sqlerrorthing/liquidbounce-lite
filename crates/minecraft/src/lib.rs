@@ -19,24 +19,32 @@ include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
 mod actions;
 mod anti_blind;
+mod auto_blocking;
 mod breaking;
 mod camera;
 mod chams;
 mod click_gui;
 mod gpu;
 mod hud;
+mod interaction;
 mod inventory;
 mod java;
+mod keys;
 pub mod mixins;
+mod packets;
 mod player;
 mod reach;
+mod shapes;
+mod simulation;
 mod status;
 mod target;
+mod world;
 
 use client::Client;
 use module::ModuleManager;
 use patchit::agent::AgentBuilder;
 use patchit::{Error, Result};
+use world::GameWorld;
 
 /// The game's jar the bindings were generated from; for tests that run its classes.
 #[doc(hidden)]
@@ -45,6 +53,7 @@ pub const CLIENT_JAR: &str = env!("MINECRAFT_CLIENT_JAR");
 /// Registers the modules and the mixins, and applies the agent's options.
 pub fn setup(agent: &mut AgentBuilder) -> Result<()> {
     agent.add_all()?;
+    Client::get().set_world(GameWorld);
     let modules = Client::get().modules();
     if let Some(path) = agent.option("config") {
         load_config(modules, path).map_err(|e| Error::msg(format!("config {path}: {e}")))?;

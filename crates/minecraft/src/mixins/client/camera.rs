@@ -82,7 +82,7 @@ impl CameraMixin {
         Ok(match camera::free_camera(env, &entity)? {
             Some(camera) => {
                 let position = camera.position_at(partial_ticks);
-                (vec3(env, position.x, position.y, position.z)?,)
+                (vec3(env, position)?,)
             }
             None => (original,),
         })

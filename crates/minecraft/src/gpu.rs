@@ -6,6 +6,7 @@
 use std::fmt;
 use std::sync::OnceLock;
 
+use configuration::Color;
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy, Opcode};
 use patchit::jni::objects::JByteBuffer;
 use patchit::jni::{JValue, jni_sig, jni_str};
@@ -24,6 +25,7 @@ use crate::com::mojang::renderpearl::api::pipeline::{
 use crate::com::mojang::renderpearl::api::textures::{GpuSampler, GpuTextureView};
 use crate::com::mojang::renderpearl::util::UncheckedAutoCloseable;
 use crate::java::define_class;
+use crate::net::minecraft::client::Minecraft;
 
 pub type Pipeline = Global<CompiledRenderPipeline<'static>>;
 
@@ -95,10 +97,9 @@ pub fn pipeline(
 #[derive(Clone, Copy)]
 pub struct Canvas<'a> {
     pub color: &'a GpuTextureView<'a>,
+    pub depth: Option<&'a GpuTextureView<'a>>,
     /// Starts with nothing instead of what is there.
     pub clear: bool,
-    /// Starts with nothing in front of anything.
-    pub depth: Option<&'a GpuTextureView<'a>>,
 }
 
 impl fmt::Debug for Canvas<'_> {
@@ -201,6 +202,14 @@ impl Texture {
         Ok(Self { target, size })
     }
 
+    /// A picture from RGBA rows.
+    pub fn from_pixels(env: &mut Env, name: &str, size: (u32, u32), pixels: &[u8]) -> Result<Self> {
+        let texture = Self::new(env, name, size, false)?;
+        let encoder = RenderSystem::get_device(env)?.create_command_encoder(env)?;
+        texture.write(env, &encoder, (0, 0), size, pixels)?;
+        Ok(texture)
+    }
+
     /// The texture in `slot`, made anew if its size has to change.
     pub fn sized<'a>(
         slot: &'a mut Option<Self>,
@@ -300,6 +309,22 @@ unsafe fn buffer<'local, T>(env: &mut Env<'local>, data: &[T]) -> Result<JByteBu
     let (start, length) = (data.as_ptr().cast_mut().cast(), size_of_val(data));
     // SAFETY: the caller keeps `data`.
     Ok(unsafe { env.new_direct_byte_buffer(start, length)? })
+}
+
+/// Where the game draws the world.
+pub fn scene<'local>(env: &mut Env<'local>) -> Result<RenderTarget<'local>> {
+    let game_renderer = Minecraft::get_instance(env)?.game_renderer(env)?;
+    Ok(game_renderer.main_render_target(env)?)
+}
+
+pub fn size(env: &mut Env, target: &RenderTarget) -> Result<(u32, u32)> {
+    let (width, height) = (target.width(env)?, target.height(env)?);
+    Ok((width.unsigned_abs(), height.unsigned_abs()))
+}
+
+/// The channels of a color for a shader.
+pub fn floats(color: Color) -> [f32; 4] {
+    [color.r, color.g, color.b, color.a].map(|channel| f32::from(channel) / 255.0)
 }
 
 pub fn int(value: u32) -> i32 {
@@ -419,10 +444,24 @@ fn define_shaders<'local>(env: &mut Env<'local>) -> Result<JClass<'local>> {
                         "(Ljava/lang/Object;)Ljava/util/Optional;",
                     )
                     .astore(5)
+                    // The game's depth is reversed: 0 is the farthest.
+                    .dconst(0.0)
+                    .invokestatic(
+                        "java/util/OptionalDouble",
+                        "of",
+                        "(D)Ljava/util/OptionalDouble;",
+                    )
+                    .astore(6)
                     .jump(Opcode::Goto, create)
                     .place(keep)
                     .invokestatic("java/util/Optional", "empty", "()Ljava/util/Optional;")
                     .astore(5)
+                    .invokestatic(
+                        "java/util/OptionalDouble",
+                        "empty",
+                        "()Ljava/util/OptionalDouble;",
+                    )
+                    .astore(6)
                     .place(create)
                     .aload(1)
                     .aload(0)
@@ -438,13 +477,7 @@ fn define_shaders<'local>(env: &mut Env<'local>) -> Result<JClass<'local>> {
                     .areturn()
                     .place(has_depth)
                     .aload(4)
-                    // The game's depth is reversed: 0 is the farthest.
-                    .dconst(0.0)
-                    .invokestatic(
-                        "java/util/OptionalDouble",
-                        "of",
-                        "(D)Ljava/util/OptionalDouble;",
-                    )
+                    .aload(6)
                     .invokeinterface(
                         "com/mojang/renderpearl/api/commands/CommandEncoder",
                         "createRenderPass",

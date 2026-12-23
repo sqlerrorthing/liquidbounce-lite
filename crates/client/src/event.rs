@@ -3,8 +3,9 @@
 use events::Event;
 use module::Input;
 
-use crate::item::{Equipment, Tool};
-use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation};
+use crate::item::{Equipment, Hand, Tool};
+use crate::render::{Camera, Drawing, OverlayShape};
+use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation, Vec2};
 
 /// Which part of the game asks whether the player sprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,10 +118,56 @@ pub struct MovementInputEvent {
     pub keys: MovementKeys,
 }
 
+/// Decides whether the player jumps onto the blocks it walks into, as the game does with the
+/// auto-jump option.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoJumpEvent {
+    pub allowed: bool,
+}
+
 /// The local player is moved, by itself or by something else.
 #[derive(Event, Debug, Clone, Copy, PartialEq)]
 pub struct PlayerMoveEvent {
     pub movement: DVec3,
+}
+
+/// The local player is about to attack an entity.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttackEntityEvent {
+    /// The id of the entity.
+    pub entity: i32,
+    #[event(cancel)]
+    pub cancelled: bool,
+}
+
+/// The player blocks, because a module asked for a
+/// [`Block`](crate::action::PlayerAction::Block).
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockingEvent {
+    /// The hand with the item that blocks.
+    pub hand: Hand,
+}
+
+/// The user presses the key that attacks, and no screen is open: the game attacks too.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttackKeyEvent;
+
+/// The packets that modules tell apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketKind {
+    /// Uses an item, without a block or an entity.
+    UseItem,
+    /// Selects a hotbar slot.
+    SelectSlot,
+    /// Exchanges the items in the hands.
+    SwapHands,
+    Other,
+}
+
+/// The game sends a packet to the server.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketEvent {
+    pub packet: PacketKind,
 }
 
 /// The server puts the local player somewhere else.
@@ -190,4 +237,45 @@ pub struct RotationUpdateEvent {
     /// What the crosshair is on, or the end of the player's reach. `None` if the game has
     /// not looked yet.
     pub crosshair: Option<DVec3>,
+}
+
+/// The game has drawn the world, and handlers draw into it.
+#[derive(Event, Debug, Clone, PartialEq)]
+pub struct WorldRenderEvent {
+    pub camera: Camera,
+    /// How much of the current tick is over, from 0 to 1.
+    pub partial_ticks: f32,
+    /// What to draw, the lowest one first.
+    pub drawings: Vec<Drawing>,
+}
+
+impl WorldRenderEvent {
+    /// Draws a [`Shape`](crate::render::Shape). Nothing covers it, unless it is
+    /// [`covered`](crate::render::Shape::covered).
+    pub fn draw(&mut self, drawing: impl Into<Drawing>) {
+        self.drawings.push(drawing.into());
+    }
+}
+
+/// The game draws the HUD, and handlers draw below it.
+#[derive(Event, Debug, Clone, PartialEq)]
+pub struct OverlayRenderEvent {
+    pub camera: Camera,
+    /// How much of the current tick is over, from 0 to 1.
+    pub partial_ticks: f32,
+    /// The size of the screen, in the pixels of the game's GUI.
+    pub size: Vec2,
+    /// What to draw, the lowest one first.
+    pub shapes: Vec<OverlayShape>,
+}
+
+impl OverlayRenderEvent {
+    pub fn draw(&mut self, shape: OverlayShape) {
+        self.shapes.push(shape);
+    }
+
+    /// Where a point of the world is on the screen. `None` if it is behind the camera.
+    pub fn project(&self, point: DVec3) -> Option<Vec2> {
+        self.camera.project(point, self.size)
+    }
 }

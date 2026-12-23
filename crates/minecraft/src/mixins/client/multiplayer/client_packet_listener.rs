@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::time::Instant;
 
 use client::event::{HealthUpdateEvent, PlayerTeleportEvent, ServerSlotEvent};
 use client::inventory::InventoryPacket;
@@ -11,9 +12,11 @@ use crate::net::minecraft::client::multiplayer::ClientPacketListener;
 use crate::net::minecraft::network::protocol::game::{
     ClientboundContainerClosePacket, ClientboundContainerSetContentPacket,
     ClientboundContainerSetSlotPacket, ClientboundOpenScreenPacket,
-    ClientboundPlayerPositionPacket, ClientboundPlayerRotationPacket,
+    ClientboundPlayerPositionPacket, ClientboundPlayerRotationPacket, ClientboundRespawnPacket,
     ClientboundSetCursorItemPacket, ClientboundSetHealthPacket, ClientboundSetHeldSlotPacket,
+    ClientboundSetTimePacket,
 };
+use crate::net::minecraft::world::level::Level;
 use crate::player::{keep_camera, local_player, player_view};
 use crate::{actions, inventory};
 
@@ -69,6 +72,30 @@ impl ClientPacketListenerMixin {
             previous_health,
         });
         Ok(())
+    }
+
+    #[inject(
+        method = "handleSetTime",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn time(&self, env: &mut Env, _packet: ClientboundSetTimePacket) -> Result<()> {
+        let level = self.get_level(env)?;
+        let tick_rate = AsRef::<Level>::as_ref(&level)
+            .tick_rate_manager(env)?
+            .tickrate(env)?;
+        let server = Client::get().server();
+        server.time_updated(Instant::now(), f64::from(tick_rate));
+        Ok(())
+    }
+
+    /// The server makes a new player, whose cooldown starts.
+    #[inject(
+        method = "handleRespawn",
+        at = invoke("Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = after)
+    )]
+    fn respawn(_packet: ClientboundRespawnPacket) {
+        let client = Client::get();
+        client.combat().restart_cooldown(&client.timer());
     }
 
     #[inject(

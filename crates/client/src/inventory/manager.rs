@@ -152,6 +152,11 @@ impl InventoryManager {
         self.0.lock().clicks.is_locked(stack)
     }
 
+    /// Whether the server takes the player's inventory for open, on the screen or not.
+    pub fn is_open_on_server(&self) -> bool {
+        self.0.lock().is_open_on_server
+    }
+
     /// Called by the game when a tick starts, before [`run`](Self::run).
     pub(crate) fn tick(&self) {
         let mut state = self.0.lock();

@@ -14,10 +14,10 @@ use client::modules::render::Hud as HudModule;
 use gui::{Gui, PlacedPicture};
 use patchit::Result;
 use patchit::jni::objects::JObject;
-use patchit::jni::{jni_sig, jni_str};
 use patchit::prelude::*;
 
 use crate::click_gui::{self, Renderer, picture_size};
+use crate::java::Matrix3x2fStack;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::gui::components::PlayerFaceExtractor;
 use crate::net::minecraft::client::gui::{Font, GuiGraphicsExtractor};
@@ -49,7 +49,7 @@ pub(crate) fn replaces(what: impl FnOnce(&Elements) -> bool) -> bool {
 }
 
 /// The player attacks an enemy.
-pub(crate) fn attacked<'local>(env: &mut Env<'local>, entity: &Entity<'local>) -> Result<()> {
+pub(crate) fn attacked(env: &mut Env, entity: &Entity) -> Result<()> {
     let entity = env.new_local_ref(entity)?;
     let Ok(target) = env.cast_local::<LivingEntity>(entity) else {
         return Ok(());
@@ -192,6 +192,7 @@ impl HudLayer {
         let font = minecraft.font(env)?;
         let scale = minecraft.get_window(env)?.get_gui_scale(env)?.max(1) as f32;
         let transform = graphics.pose(env)?;
+        let transform = env.cast_local::<Matrix3x2fStack>(transform)?;
         for placed in &*pictures {
             let size = match placed.picture {
                 Picture::Effect(_) => EFFECT_SIZE as f32,
@@ -200,31 +201,11 @@ impl HudLayer {
             env.with_local_frame(32, |env| {
                 let [x, y] = placed.position.map(|at| at / scale);
                 let factor = placed.size / scale / size;
-                env.call_method(
-                    &transform,
-                    jni_str!(jni = patchit::jni, "pushMatrix"),
-                    jni_sig!(jni = patchit::jni, "()Lorg/joml/Matrix3x2fStack;"),
-                    &[],
-                )?;
-                for (name, [x, y]) in [
-                    (jni_str!(jni = patchit::jni, "translate"), [x, y]),
-                    (jni_str!(jni = patchit::jni, "scale"), [factor, factor]),
-                ] {
-                    env.call_method(
-                        &transform,
-                        name,
-                        jni_sig!(jni = patchit::jni, "(FF)Lorg/joml/Matrix3x2f;"),
-                        &[x.into(), y.into()],
-                    )?;
-                }
-                let drawn = self.picture(env, graphics, &font, player.as_ref(), &placed.picture);
-                drawn?;
-                env.call_method(
-                    &transform,
-                    jni_str!(jni = patchit::jni, "popMatrix"),
-                    jni_sig!(jni = patchit::jni, "()Lorg/joml/Matrix3x2fStack;"),
-                    &[],
-                )?;
+                transform.push_matrix(env)?;
+                transform.translate(env, x, y)?;
+                transform.scale(env, factor, factor)?;
+                self.picture(env, graphics, &font, player.as_ref(), &placed.picture)?;
+                transform.pop_matrix(env)?;
                 Ok::<_, patchit::Error>(())
             })?;
         }

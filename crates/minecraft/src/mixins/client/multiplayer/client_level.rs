@@ -10,6 +10,7 @@ use crate::net::minecraft::core::particles::{ParticleOptions, ParticleTypes};
 use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::phys::AABB;
 use crate::player::prevents_push;
+use crate::simulation;
 
 #[mixin(target = ClientLevel)]
 pub struct ClientLevelMixin;
@@ -48,6 +49,15 @@ impl ClientLevelMixin {
         let explosion = ParticleTypes::explosion(env)?;
         let emitter = ParticleTypes::explosion_emitter(env)?;
         if env.is_same_object(&kind, &explosion)? || env.is_same_object(&kind, &emitter)? {
+            ci.cancel(env)?;
+        }
+        Ok(())
+    }
+
+    /// A copy of a player must not splash into the water, ...
+    #[inject(method = "doAddParticle", at = head, cancellable)]
+    fn hide_simulated(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        if simulation::is_ticking() {
             ci.cancel(env)?;
         }
         Ok(())

@@ -5,7 +5,9 @@ use std::cell::Cell;
 use client::event::ServerRotationEvent;
 use client::modules::movement::{NoPush, PushBy};
 use client::rotation::{MovementCorrection, PlayerLook};
-use client::{Client, DirectionalInput, MovementKeys, PlayerState, PlayerView, Rotation};
+use client::world::Shapes;
+use client::{Client, DVec3, DirectionalInput, MovementKeys, PlayerState, PlayerView, Rotation};
+use patchit::jni::refs::Reference;
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
@@ -21,7 +23,7 @@ use crate::net::minecraft::world::entity::{Entity, EntitySelector};
 use crate::net::minecraft::world::level::{
     BlockGetter, ClipContext, ClipContext_Block, ClipContext_Fluid,
 };
-use crate::net::minecraft::world::phys::{EntityHitResult, HitResult, Vec3};
+use crate::net::minecraft::world::phys::{BlockHitResult, EntityHitResult, HitResult, Vec3};
 
 // What the game's number options are.
 patchit::java_class! {
@@ -94,7 +96,7 @@ pub fn player_view(env: &mut Env, player: &LocalPlayer) -> Result<PlayerView> {
     let player: &Entity = player.as_ref();
     let eyes = player.get_eye_position(env)?;
     Ok(PlayerView {
-        eyes: client::DVec3::new(eyes.x(env)?, eyes.y(env)?, eyes.z(env)?),
+        eyes: dvec3(env, &eyes)?,
         rotation: Rotation::new(player.get_y_rot(env)?, player.get_x_rot(env)?),
     })
 }
@@ -113,8 +115,13 @@ pub fn movement_keys(env: &mut Env, options: &Options) -> Result<MovementKeys> {
     })
 }
 
-pub fn vec3<'local>(env: &mut Env<'local>, x: f64, y: f64, z: f64) -> Result<Vec3<'local>> {
+pub fn vec3<'local>(env: &mut Env<'local>, vector: DVec3) -> Result<Vec3<'local>> {
+    let DVec3 { x, y, z } = vector;
     Ok(Vec3::new_double_double_double(env, x, y, z)?)
+}
+
+pub fn dvec3(env: &mut Env, vector: &Vec3) -> Result<DVec3> {
+    Ok(DVec3::new(vector.x(env)?, vector.y(env)?, vector.z(env)?))
 }
 
 /// Lets the rotation manager turn, in a world.
@@ -138,7 +145,7 @@ fn player_look(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Re
         None
     } else {
         let at = hit.get_location(env)?;
-        Some(client::DVec3::new(at.x(env)?, at.y(env)?, at.z(env)?))
+        Some(dvec3(env, &at)?)
     };
     let sensitivity = minecraft.options(env)?.sensitivity(env)?.get2(env)?;
     let container_open = is_container_open(env, minecraft)?;
@@ -156,19 +163,23 @@ fn player_look(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Re
 
 /// Whether the inventory, a chest, ... is on the screen.
 pub fn is_container_open(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
-    let screen = minecraft.gui(env)?.screen(env)?;
-    Ok(!screen.is_null() && env.cast_local::<AbstractContainerScreen>(screen).is_ok())
+    is_screen_open::<AbstractContainerScreen>(env, minecraft)
 }
 
-/// Whether the survival inventory or a chest is on the screen.
-pub fn is_inventory_or_chest_open(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
+/// Whether the survival inventory is on the screen.
+pub fn is_inventory_open(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
+    is_screen_open::<InventoryScreen>(env, minecraft)
+}
+
+/// Whether a chest is on the screen.
+pub fn is_chest_open(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
+    is_screen_open::<ContainerScreen>(env, minecraft)
+}
+
+/// Whether what is on the screen is a `T`.
+fn is_screen_open<T: Reference>(env: &mut Env, minecraft: &Minecraft) -> Result<bool> {
     let screen = minecraft.gui(env)?.screen(env)?;
-    if screen.is_null() {
-        return Ok(false);
-    }
-    let same = env.new_local_ref(&screen)?;
-    Ok(env.cast_local::<InventoryScreen>(screen).is_ok()
-        || env.cast_local::<ContainerScreen>(same).is_ok())
+    Ok(!screen.is_null() && env.as_cast::<T>(&screen).is_ok())
 }
 
 /// Runs `f`, which uses an item, with that item used to `rotation`.
@@ -282,22 +293,34 @@ pub fn view_vector<'local>(env: &mut Env<'local>, rotation: Rotation) -> Result<
 /// What `Entity.pick` finds, with another rotation.
 pub fn pick_block<'local>(
     env: &mut Env<'local>,
-    entity: &Entity<'local>,
+    entity: &Entity,
     rotation: Rotation,
     range: f64,
     partial_ticks: f32,
 ) -> Result<HitResult<'local>> {
     let from = entity.get_eye_position_float(env, partial_ticks)?;
     let to = rotation_end(env, &from, rotation, range)?;
-    let (block, fluid) = (
-        ClipContext_Block::outline(env)?,
-        ClipContext_Fluid::none(env)?,
-    );
+    Ok(clip(env, entity, &from, &to, Shapes::Outline)?.into())
+}
+
+/// The first block between two points, whatever fluids are there too. Some blocks have
+/// another shape for some entities.
+pub fn clip<'local>(
+    env: &mut Env<'local>,
+    entity: &Entity,
+    from: &Vec3,
+    to: &Vec3,
+    shapes: Shapes,
+) -> Result<BlockHitResult<'local>> {
+    let shapes = match shapes {
+        Shapes::Outline => ClipContext_Block::outline(env)?,
+        Shapes::Collider => ClipContext_Block::collider(env)?,
+    };
+    let fluids = ClipContext_Fluid::none(env)?;
     let context =
-        ClipContext::new_vec3_vec3_block_fluid_entity(env, &from, &to, &block, &fluid, entity)?;
+        ClipContext::new_vec3_vec3_block_fluid_entity(env, from, to, &shapes, &fluids, entity)?;
     let level = entity.level(env)?;
-    let hit = env.cast_local::<BlockGetter>(level)?.clip(env, &context)?;
-    Ok(hit.into())
+    Ok(AsRef::<BlockGetter>::as_ref(&level).clip(env, &context)?)
 }
 
 /// The entity that `rotation` looks at, whatever is in front of it; `null` without one.

@@ -2,12 +2,12 @@ use client::{Client, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
 
-use crate::inventory;
 use crate::net::minecraft::network::Connection;
 use crate::net::minecraft::network::protocol::Packet;
 use crate::net::minecraft::network::protocol::game::{
     ServerboundAcceptTeleportationPacket, ServerboundMovePlayerPacket, ServerboundUseItemPacket,
 };
+use crate::{inventory, packets};
 
 #[mixin(target = Connection)]
 pub struct ConnectionMixin;
@@ -31,6 +31,19 @@ impl ConnectionMixin {
     )]
     fn track_inventory(env: &mut Env, packet: Packet, ci: &mut CallbackInfo) -> Result<()> {
         if !inventory::sending(env, &packet)? {
+            ci.cancel(env)?;
+        }
+        Ok(())
+    }
+
+    /// Comes last, as the packet may be sent much later.
+    #[inject(
+        method = "send(Lnet/minecraft/network/protocol/Packet;)V",
+        at = head,
+        cancellable
+    )]
+    fn hold_back(&self, env: &mut Env, packet: Packet, ci: &mut CallbackInfo) -> Result<()> {
+        if !packets::sending(env, self, &packet)? {
             ci.cancel(env)?;
         }
         Ok(())

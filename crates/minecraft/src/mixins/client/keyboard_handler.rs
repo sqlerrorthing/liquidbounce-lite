@@ -2,9 +2,9 @@ use module::{Input, InputAction};
 use patchit::Result;
 use patchit::prelude::*;
 
-use crate::click_gui;
 use crate::net::minecraft::client::KeyboardHandler;
 use crate::net::minecraft::client::input::KeyEvent;
+use crate::{click_gui, keys};
 
 #[mixin(target = KeyboardHandler)]
 pub struct KeyboardHandlerMixin;
@@ -18,9 +18,15 @@ impl KeyboardHandlerMixin {
             1 => InputAction::Press,
             _ => InputAction::Repeat,
         };
+        let minecraft = self.minecraft(env)?;
+        if action == InputAction::Press {
+            let attack = minecraft.options(env)?.key_attack(env)?;
+            if attack.matches_key_event(env, &event)? {
+                keys::attack_pressed(env, &minecraft)?;
+            }
+        }
         let input = Input::key(event.key(env)?, action);
         let modifiers = event.modifiers(env)?;
-        let minecraft = self.minecraft(env)?;
         click_gui::with(|overlay| overlay.input(env, &minecraft, input, modifiers))
     }
 

@@ -1,8 +1,14 @@
 //! Which entities modules care about; LiquidBounce's `Targets`.
 
+pub mod renderer;
+mod selector;
+
 use configuration::{Choice, Config, MultiChoice};
 
 use crate::registry;
+
+pub use renderer::TargetRenderer;
+pub use selector::{TargetPriority, TargetSelector, distance_squared};
 
 /// The kinds of entities.
 #[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]

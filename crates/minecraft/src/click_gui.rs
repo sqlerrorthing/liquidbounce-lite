@@ -52,6 +52,14 @@ pub(crate) fn with(f: impl FnOnce(&Overlay) -> Result<()>) -> Result<()> {
     })
 }
 
+/// Whether the GUI is the screen that shows.
+pub(crate) fn is_shown() -> bool {
+    OVERLAY.with(|overlay| {
+        let overlay = overlay.get().and_then(Option::as_ref);
+        overlay.is_some_and(|overlay| overlay.is_open() && !overlay.is_covered.get())
+    })
+}
+
 pub(crate) struct Overlay {
     pub(crate) hud: HudLayer,
     module: ModuleHandle<ClickGui>,

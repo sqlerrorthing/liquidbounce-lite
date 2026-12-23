@@ -71,6 +71,18 @@ pub struct Fly {
 
 impl Module for Fly {}
 
+/// What the client itself does.
+#[module(category = Client, not_activatable)]
+#[derive(Debug)]
+pub struct Behavior {
+    #[config(default = 100, range = 0..=1000)]
+    delay: u32,
+    #[config(default = vec!["Alex".to_owned()])]
+    friends: Vec<String>,
+}
+
+impl Module for Behavior {}
+
 /// Shows this.
 #[module(category = Render, name = "ClickGUI", bind = Bind::key(keys::RIGHT_SHIFT))]
 #[derive(Debug)]
@@ -91,6 +103,7 @@ impl Game {
         let modules = ModuleManager::new(EventBus::new());
         modules.register(KillAura::default());
         modules.register(Fly::default());
+        modules.register(Behavior::default());
         let own = modules.register(Own::default());
         own.as_dyn().enable();
         let look = Look::new(1.0, Color::rgb(70, 119, 255));
@@ -172,12 +185,19 @@ impl Game {
 
 // Where things are while the GUI is as it was opened: a panel for each category, 232
 // pixels wide, side by side in the middle.
-const SEARCH: (f64, f64) = (1000.0, 42.0);
+const SEARCH: (f64, f64) = (862.0, 42.0);
+const SEARCH_FIELD: (f64, f64) = (980.0, 42.0);
+const MODULES_TAB: (f64, f64) = (929.0, 42.0);
+const CLIENT_TAB: (f64, f64) = (1027.0, 42.0);
 const COMBAT: (f64, f64) = (700.0, 105.0);
 const KILL_AURA: (f64, f64) = (680.0, 148.0);
 const FLY: (f64, f64) = (920.0, 148.0);
 const FLY_BIND: (f64, f64) = (985.0, 184.0);
 const FLY_BIND_ACTION: (f64, f64) = (1034.0, 184.0);
+
+// In the settings of KillAura, while everything is folded up.
+const TARGETS: (f64, f64) = (640.0, 405.0);
+const ROTATIONS: (f64, f64) = (640.0, 437.0);
 
 impl Game {
     fn left(&mut self, (x, y): (f64, f64)) {
@@ -253,11 +273,44 @@ fn a_category_folds_up_and_moves() {
 }
 
 #[test]
+fn the_client_has_a_tab() {
+    let mut game = Game::new();
+    let is_panel = |game: &Game| game.pixel(620.0, 100.0)[3] > 0.8;
+    // Between two panels.
+    let is_page = |game: &Game| game.pixel(838.0, 100.0)[3] > 0.8;
+    // Its category is not next to the other three, which are in the middle.
+    assert!(is_panel(&game) && !is_page(&game));
+
+    game.left(CLIENT_TAB);
+    assert!(is_page(&game) && !is_panel(&game));
+    // Its settings show without a click on it: the end of the slider.
+    let delay = |game: &Game| game.modules.with(|it: &mut Behavior| it.delay);
+    assert_eq!(delay(&game), Some(100));
+    game.left((935.0, 163.0));
+    assert!(delay(&game) > Some(900), "{:?}", delay(&game));
+    // The panels are really gone.
+    game.left(FLY);
+    assert!(!game.is_enabled::<Fly>());
+
+    // The search is for the tab that shows.
+    game.left(SEARCH);
+    game.gui.text("fly".into());
+    game.settle();
+    assert!(!is_page(&game));
+    game.key(keys::ESCAPE);
+    game.left(MODULES_TAB);
+    game.left(FLY);
+    assert!(game.is_enabled::<Fly>());
+}
+
+#[test]
 fn modules_are_searched() {
     let mut game = Game::new();
     assert!(!game.gui.wants_text());
     game.left(SEARCH);
     assert!(game.gui.wants_text());
+    game.gui.mouse_move(SEARCH_FIELD.0, SEARCH_FIELD.1);
+    game.settle();
     assert_eq!(game.gui.cursor(), CursorStyle::IBeam);
     game.gui.text("fly".into());
     game.settle();
@@ -265,13 +318,54 @@ fn modules_are_searched() {
     assert!(game.is_enabled::<Fly>());
     assert!(!game.gui.wants_text());
 
-    game.left(SEARCH);
+    game.left(SEARCH_FIELD);
     game.gui
         .button(Input::key(keys::A, InputAction::Press), 0x40);
     game.gui
         .button(Input::key(keys::C, InputAction::Press), 0x40);
     game.settle();
     assert_eq!(game.gui.take_copied().as_deref(), Some("fly"));
+}
+
+#[test]
+fn the_search_opens_with_a_key() {
+    let mut game = Game::new();
+    // It covers the tab that is chosen.
+    let is_field = |game: &Game| game.pixel(890.0, 42.0)[2] < 0.5;
+    assert!(!is_field(&game), "it is an icon");
+    let ctrl_f = |game: &mut Game| {
+        let press = |action| Input::key(keys::F, action);
+        game.gui.button(press(InputAction::Press), 0x40);
+        game.gui.button(press(InputAction::Release), 0x40);
+        game.settle();
+    };
+    ctrl_f(&mut game);
+    assert!(is_field(&game) && game.gui.wants_text());
+    game.gui.text("fly".into());
+    game.settle();
+    game.left(FLY);
+    assert!(game.is_enabled::<Fly>());
+    assert!(is_field(&game), "it has text");
+
+    // Escape ends the search first, and closes the GUI then.
+    game.key(keys::ESCAPE);
+    assert!(!is_field(&game));
+    // So does the same key, and the cross that the icon has become.
+    for _ in 0..2 {
+        ctrl_f(&mut game);
+        assert!(is_field(&game));
+        ctrl_f(&mut game);
+        assert!(!is_field(&game) && !game.gui.wants_text());
+    }
+    game.left(SEARCH);
+    assert!(is_field(&game));
+    game.gui.text("fly".into());
+    game.settle();
+    game.left(SEARCH);
+    assert!(!is_field(&game) && !game.gui.wants_text());
+    assert!(game.own.as_dyn().is_enabled());
+    game.key(keys::ESCAPE);
+    assert!(!game.own.as_dyn().is_enabled());
 }
 
 #[test]
@@ -286,7 +380,13 @@ fn text_is_selected() {
                 .zip(accent)
                 .all(|(is, accent)| (is - accent).abs() < 0.01);
             let is_quad = (instance.kind[0] - Kind::Quad as u8 as f32).abs() < 0.5;
-            is_quad && is_accent && a > 0.3 && right - left > 4.0 && top > 20.0 && bottom < 64.0
+            is_quad
+                && is_accent
+                && a > 0.3
+                && left > 885.0
+                && right - left > 4.0
+                && top > 20.0
+                && bottom < 64.0
         };
         let widths = game.instances.iter().filter(is_selection);
         widths.map(|it| it.area[2] - it.area[0]).sum()
@@ -300,14 +400,14 @@ fn text_is_selected() {
     assert!(width < 1.0, "nothing is selected: {width}");
 
     // With the mouse, from the left end to the right.
-    game.gui.mouse_move(825.0, SEARCH.1);
+    game.gui.mouse_move(891.0, SEARCH.1);
     game.frame();
     let mouse = |action| Input::mouse(keys::MOUSE_LEFT, action);
     game.gui.button(mouse(InputAction::Press), 0);
-    game.gui.mouse_move(840.0, SEARCH.1);
+    game.gui.mouse_move(909.0, SEARCH.1);
     game.settle();
     let part = selected(&game);
-    game.gui.mouse_move(1000.0, SEARCH.1);
+    game.gui.mouse_move(1060.0, SEARCH.1);
     game.settle();
     assert!(part > 4.0, "a part is selected: {part}");
     assert!(selected(&game) > part + 20.0, "all of it is selected");
@@ -383,10 +483,10 @@ fn settings_are_changed() {
     // A second click closes it, too.
     game.left(field);
     game.left(field);
+    game.left(TARGETS);
     game.left((695.0, 432.0));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Mobs)));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Players)));
-    // Its settings fold up with it.
     game.left((803.0, 464.0));
     assert!(!game.aura(|aura| aura.rotations.enabled));
 
@@ -413,7 +513,7 @@ fn the_hud_is_arranged() {
     send(&game);
     game.settle();
 
-    game.left((1200.0, 42.0));
+    game.left((1120.0, 42.0));
     assert!(game.gui.is_editing());
     send(&game);
     game.settle();
@@ -489,38 +589,53 @@ fn numbers_are_typed() {
 fn a_group_folds_up() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    // How far down the panel goes.
+    // How far down the panel goes. All groups are folded up.
     let bottom = |game: &Game| {
         let mut rows = (200..HEIGHT).step_by(2).map(|y| y as f32);
         rows.find(|y| game.pixel(610.0, *y)[3] < 0.5)
     };
-    let before = bottom(&game).expect("the panel ends");
-    // The name, not the switch next to it.
-    let name = (640.0, 464.0);
-    game.left(name);
     let folded = bottom(&game).expect("the panel ends");
-    assert!(folded < before - 60.0, "{before} -> {folded}");
-    assert!(game.aura(|aura| aura.rotations.enabled));
-    game.left(name);
-    assert_eq!(bottom(&game), Some(before));
+    let is_enabled = |game: &Game| game.aura(|aura| aura.rotations.enabled);
+    // The name, not the switch next to it.
+    game.left(ROTATIONS);
+    let unfolded = bottom(&game).expect("the panel ends");
+    assert!(unfolded > folded + 60.0, "{folded} -> {unfolded}");
+    assert!(is_enabled(&game));
+
+    // The switch does not fold it, and it folds while it is off.
+    game.left((803.0, ROTATIONS.1));
+    assert!(!is_enabled(&game));
+    assert_eq!(bottom(&game), Some(unfolded));
+    game.left(ROTATIONS);
+    assert_eq!(bottom(&game), Some(folded));
+    game.left(ROTATIONS);
+    assert_eq!(bottom(&game), Some(unfolded));
+    assert!(!is_enabled(&game));
+    game.left(ROTATIONS);
+
+    // So does a multiple choice.
+    game.left(TARGETS);
+    assert!(bottom(&game) > Some(folded + 20.0));
+    game.left(TARGETS);
+    assert_eq!(bottom(&game), Some(folded));
 }
 
 #[test]
 fn texts_and_colors_are_edited() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    game.left((760.0, 648.0));
+    game.left((760.0, 528.0));
     game.key(keys::END);
     game.key(keys::BACKSPACE);
     game.gui.text("!".into());
     game.settle();
     assert_eq!(game.aura(|aura| aura.message.clone()), "Hell!");
 
-    game.left((720.0, 737.0));
+    game.left((720.0, 617.0));
     game.gui.text("Alex".into());
     game.settle();
     game.key(keys::ENTER);
     assert_eq!(game.aura(|aura| aura.friends.clone()), ["Steve", "Alex"]);
 
-    game.left((809.0, 589.0));
+    game.left((809.0, 469.0));
 }

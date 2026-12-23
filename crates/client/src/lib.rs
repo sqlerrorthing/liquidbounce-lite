@@ -4,21 +4,28 @@
 //! Nothing here touches the JVM, so modules are tested by posting events. The `minecraft`
 //! crate patches the game and emits these events from it.
 
+mod aabb;
 pub mod action;
+pub mod blink;
+pub mod clicking;
 pub mod combat;
 pub mod event;
 pub mod hotbar;
 pub mod hud;
+pub mod input;
 pub mod inventory;
 pub mod item;
 mod math;
 pub mod modules;
 mod movement;
 pub mod registry;
+pub mod render;
 pub mod request;
 pub mod rotation;
+pub mod server;
 pub mod target;
 pub mod timer;
+pub mod world;
 
 use std::sync::OnceLock;
 
@@ -28,16 +35,20 @@ use event::WorldChangeEvent;
 use events::EventBus;
 use hotbar::SilentHotbar;
 use hud::Notifications;
+use input::InputTracker;
 use inventory::InventoryManager;
 use module::ModuleManager;
 
-pub use glam::{DVec3, Vec2};
+pub use aabb::Aabb;
+pub use glam::{DVec3, Mat4, Vec2, Vec3};
 pub use math::Rotation;
 pub use movement::{
     DirectionalInput, MovementKeys, PlayerState, PlayerStatus, PlayerView, UsedItem,
 };
 use rotation::RotationManager;
+use server::ServerObserver;
 use timer::Timer;
+use world::{World, WorldAccess};
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
@@ -87,6 +98,16 @@ impl Client {
         self.bus().shared()
     }
 
+    /// How well the server keeps up.
+    pub fn server(&self) -> ServerObserver {
+        self.bus().shared()
+    }
+
+    /// What the user did with the mouse and the keys lately.
+    pub fn input(&self) -> InputTracker {
+        self.bus().shared()
+    }
+
     /// What the player does in the inventory.
     pub fn inventory(&self) -> InventoryManager {
         self.bus().shared()
@@ -95,6 +116,11 @@ impl Client {
     /// What the HUD tells the user.
     pub fn notifications(&self) -> Notifications {
         self.bus().shared()
+    }
+
+    /// Called once by the game, which answers what modules ask about the world.
+    pub fn set_world(&self, world: impl World + 'static) {
+        self.bus().shared::<WorldAccess>().set(world);
     }
 
     /// What modules want the player to do.
@@ -117,10 +143,17 @@ impl Client {
         self.rotations().reset();
         self.hotbar().reset();
         self.timer().change_world();
-        self.combat().reset();
+        self.combat().change_world(&self.timer());
         self.inventory().reset();
         self.actions().take();
         self.bus().post(WorldChangeEvent);
+    }
+
+    /// Called by the game when the player leaves the server, after
+    /// [`change_world`](Self::change_world).
+    pub fn disconnect(&self) {
+        self.server().disconnected();
+        self.modules.on_disconnect();
     }
 }
 

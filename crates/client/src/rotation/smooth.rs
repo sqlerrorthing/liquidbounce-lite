@@ -7,10 +7,9 @@ use std::ops::RangeInclusive;
 
 use configuration::{Config, Toggleable};
 
-use super::processor::random;
 use super::{ProcessContext, RotationProcessor};
 use crate::Rotation;
-use crate::math::wrap_degrees;
+use crate::math::{random, wrap_degrees};
 
 /// The first processor of a target: decides how far to turn per tick.
 pub trait Smoother: RotationProcessor {
