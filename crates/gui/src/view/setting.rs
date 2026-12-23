@@ -1,14 +1,14 @@
 //! A module's settings, a row for each.
 
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
-use std::time::Duration;
 
 use configuration::{Node, NodeValue};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Context, Div, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Window, div, ease_out_quint, px,
+    Anchor, AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    radians,
 };
 use gpui_component::color_picker::ColorPicker;
 use gpui_component::input::{Input, InputState};
@@ -59,60 +59,36 @@ impl ClickGui {
             }
             NodeValue::Toggle { enabled, fields } => {
                 let switch = self.switch(id.clone(), *enabled, module, join(path, "enabled"), cx);
-                let fold = format!("nested-{id}");
-                let shown = self.motion.fold(&fold, *enabled, window);
-                let row = self.row(&id, &label, description, switch);
-                if shown <= 0.0 {
-                    return row;
-                }
-                let nested = self.nested(self.settings(module, path, fields, window, cx));
-                let nested = self.motion.wrap(&fold, shown, nested);
-                v_flex()
-                    .w_full()
-                    .child(row)
-                    .child(nested)
-                    .into_any_element()
+                let (row, open) =
+                    self.fold_row(&id, &label, description, *enabled, switch, window, cx);
+                self.fold(&id, row, open, window, || {
+                    self.nested(self.settings(module, path, fields, window, cx))
+                })
             }
             NodeValue::Group { fields } => {
-                let nested = self.nested(self.settings(module, path, fields, window, cx));
-                let row = self.row(&id, &label, description, div());
-                v_flex()
-                    .w_full()
-                    .child(row)
-                    .child(nested)
-                    .into_any_element()
+                let (row, open) = self.fold_row(&id, &label, description, true, div(), window, cx);
+                self.fold(&id, row, open, window, || {
+                    self.nested(self.settings(module, path, fields, window, cx))
+                })
             }
-            NodeValue::Choice { value, choices } | NodeValue::Mode { value, choices, .. } => {
-                let options = choices.iter().map(|choice| {
-                    let (module, path, choice) = (module.clone(), path.to_owned(), choice.clone());
-                    self.option(
-                        format!("{id}.{choice}"),
-                        title(&choice),
-                        *value == choice,
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |gui, _, _, _| {
-                        gui.actions.select(&module, &path, choice.clone());
-                    }))
-                });
-                let options = self.options(options);
-                let nested = self.settings(module, path, node.value.fields(), window, cx);
-                let choice = self.stacked(&id, &label, description, None, options);
-                if nested.is_empty() {
-                    return choice;
-                }
-                // Those of another choice fade in.
-                let nested = self.nested(nested).with_animation(
-                    SharedString::from(format!("nested-{id}-{value}")),
-                    Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                    |nested, shown| nested.opacity(shown).mt(px(-6.0) * (1.0 - shown)),
-                );
-                v_flex()
-                    .w_full()
-                    .child(choice)
-                    .child(nested)
-                    .into_any_element()
+            NodeValue::Choice { value, choices } => {
+                let menu = self.dropdown(&id, module, path, value, choices, window, cx);
+                self.stacked(&id, &label, description, None, menu)
+            }
+            NodeValue::Mode { value, choices, .. } => {
+                let fields = node.value.fields();
+                let has_fields = fields.iter().any(|field| field.visible);
+                let (row, open) =
+                    self.fold_row(&id, &label, description, has_fields, div(), window, cx);
+                let menu = self.dropdown(&id, module, path, value, choices, window, cx);
+                let choice = v_flex().w_full().pb_1p5().child(row).child(menu);
+                // It stays while the settings of the last choice go away.
+                let open = open || !has_fields;
+                self.fold(&id, choice.into_any_element(), open, window, || {
+                    let nested = self.nested(self.settings(module, path, fields, window, cx));
+                    self.motion
+                        .swap(&format!("mode-{id}"), value, nested, window)
+                })
             }
             NodeValue::MultiChoice { value, choices, .. } => {
                 let options = choices.iter().map(|choice| {
@@ -154,11 +130,95 @@ impl ClickGui {
         }
     }
 
+    /// The row of something with settings of its own. While `has_settings`, a click on its
+    /// name folds them. Returns whether they show, too.
+    #[allow(clippy::too_many_arguments)]
+    fn fold_row(
+        &self,
+        id: &str,
+        label: &str,
+        description: Option<&str>,
+        has_settings: bool,
+        control: impl IntoElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, bool) {
+        let palette = self.palette;
+        let is_open = !self.folded.contains(id);
+        let name = format!("name-{id}");
+        let hovered = self.motion.hover(&name, window);
+        let foldable = self
+            .motion
+            .switch(&format!("foldable-{id}"), has_settings, window);
+        let open = self.motion.fold(&format!("open-{id}"), is_open, window);
+        let fold = id.to_owned();
+        let name = h_flex()
+            .id(SharedString::from(name.clone()))
+            .on_hover(Self::hovering(name, cx))
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(div().min_w_0().truncate().child(label.to_owned()))
+            .child(
+                Icon::empty()
+                    .path("icons/chevron-down.svg")
+                    .size(px(13.0))
+                    .flex_none()
+                    .text_color(mix(palette.faint, palette.text, hovered).opacity(foldable))
+                    // To the right when folded up.
+                    .rotate(radians(FRAC_PI_2 * (open - 1.0))),
+            )
+            .when(has_settings, |name| {
+                name.cursor_pointer()
+                    .on_click(cx.listener(move |gui, _, _, cx| {
+                        if !gui.folded.remove(&fold) {
+                            gui.folded.insert(fold.clone());
+                        }
+                        cx.notify();
+                    }))
+            });
+        let row = self.row_of(id, name, description, control);
+        (row, has_settings && is_open)
+    }
+
+    /// `row`, and below it the settings that belong to it while they show.
+    fn fold<E: IntoElement>(
+        &self,
+        id: &str,
+        row: AnyElement,
+        is_open: bool,
+        window: &Window,
+        settings: impl FnOnce() -> E,
+    ) -> AnyElement {
+        let fold = format!("nested-{id}");
+        let shown = self.motion.fold(&fold, is_open, window);
+        if shown <= 0.0 {
+            return row;
+        }
+        let settings = self.motion.wrap(&fold, shown, settings());
+        v_flex()
+            .w_full()
+            .child(row)
+            .child(settings)
+            .into_any_element()
+    }
+
     /// A name on the left and a control on the right.
     pub(super) fn row(
         &self,
         id: &str,
         label: &str,
+        description: Option<&str>,
+        control: impl IntoElement,
+    ) -> AnyElement {
+        let name = div().flex_1().min_w_0().truncate().child(label.to_owned());
+        self.row_of(id, name, description, control)
+    }
+
+    fn row_of(
+        &self,
+        id: &str,
+        name: impl IntoElement,
         description: Option<&str>,
         control: impl IntoElement,
     ) -> AnyElement {
@@ -169,7 +229,7 @@ impl ClickGui {
             .py_1()
             .gap_2()
             .text_size(px(12.0))
-            .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
+            .child(name)
             .child(control);
         match description {
             Some(description) => hint(row, description.to_owned(), self.palette),
@@ -294,7 +354,7 @@ impl ClickGui {
             Control::Slider(state) => {
                 let value = slider_label(state.read(cx).value(), suffix);
                 // The thumb stays within the panel.
-                let slider = div().w_full().px_1p5().child(Slider::new(state));
+                let slider = div().w_full().px_2().child(Slider::new(state));
                 self.stacked(&id, label, description, Some(value), slider)
             }
             Control::Text(state) => {

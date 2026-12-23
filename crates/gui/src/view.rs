@@ -1,6 +1,7 @@
 //! The GUI itself: a panel for each category, from which its modules fold out, and from
 //! these their settings.
 
+mod choice;
 mod editor;
 mod hint;
 mod module;
@@ -18,8 +19,8 @@ use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
 use gpui::{
     AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, Styled,
-    Subscription, Task, Window, canvas, div, px,
+    KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    Render, ScrollEvent, Styled, Subscription, Task, Window, canvas, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, Sizable, h_flex};
@@ -27,6 +28,7 @@ use gpui_component::{Icon, Sizable, h_flex};
 use crate::Look;
 use crate::model::{self, Actions, ModuleState};
 use crate::platform::Shared;
+use choice::Dropdown;
 use editor::Editor;
 use motion::Motion;
 use panel::Panel;
@@ -81,6 +83,9 @@ pub(crate) struct ClickGui {
     moved: Vec<Category>,
     /// The modules whose settings show.
     unfolded: HashSet<&'static str>,
+    /// The names of the groups of settings that are folded up.
+    folded: HashSet<String>,
+    dropdown: Option<Dropdown>,
     motion: Motion,
     /// The module that gets the next key.
     capturing: Option<&'static str>,
@@ -122,6 +127,8 @@ impl ClickGui {
             panels: HashMap::new(),
             moved: Vec::new(),
             unfolded: HashSet::new(),
+            folded: HashSet::new(),
+            dropdown: None,
             motion: Motion::default(),
             capturing: None,
             search,
@@ -138,6 +145,7 @@ impl ClickGui {
             Command::Close => {
                 self.refreshing = None;
                 self.drag = None;
+                self.dropdown = None;
                 self.capture(None);
                 window.blur(cx);
             }
@@ -316,6 +324,26 @@ impl ClickGui {
                         }
                     }
                 });
+                window.on_mouse_event({
+                    let gui = gui.clone();
+                    move |event: &MouseDownEvent, phase, _, cx| {
+                        if phase.capture() {
+                            gui.update(cx, |gui, cx| {
+                                gui.leave_dropdown(|menu| menu.contains(event.position), cx);
+                            });
+                        }
+                    }
+                });
+                window.on_mouse_event({
+                    let gui = gui.clone();
+                    move |event: &ScrollEvent, phase, _, cx| {
+                        if phase.capture() {
+                            gui.update(cx, |gui, cx| {
+                                gui.leave_dropdown(|menu| menu.scrolls(event.position), cx);
+                            });
+                        }
+                    }
+                });
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                     if phase.capture() {
                         gui.update(cx, Self::drop);
@@ -323,6 +351,13 @@ impl ClickGui {
                 });
             },
         )
+    }
+
+    /// Closes the menu that is open, unless it is `used`.
+    fn leave_dropdown(&mut self, used: impl Fn(&Dropdown) -> bool, cx: &mut Context<Self>) {
+        if self.dropdown.as_ref().is_some_and(|menu| !used(menu)) {
+            self.close_dropdown(cx);
+        }
     }
 
     fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -386,8 +421,8 @@ impl Render for ClickGui {
             .track_focus(&self.focus)
             .text_color(palette.text)
             .text_size(px(14.0))
-            .on_key_down(cx.listener(|gui, event: &KeyDownEvent, _, _| {
-                if event.keystroke.key == "escape" {
+            .on_key_down(cx.listener(|gui, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && !gui.close_dropdown(cx) {
                     gui.close();
                 }
             }))
