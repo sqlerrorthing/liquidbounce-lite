@@ -14,8 +14,8 @@ use super::{ClickGui, Drag};
 pub(super) const WIDTH: f32 = 232.0;
 const HEADER_HEIGHT: f32 = 42.0;
 pub(super) const GAP: f32 = 12.0;
-/// Below the search field.
-pub(super) const TOP: f32 = 128.0;
+/// Below the tabs and the search.
+pub(super) const TOP: f32 = 84.0;
 
 pub(super) struct Panel {
     pub(super) is_open: bool,
@@ -248,10 +248,10 @@ mod tests {
 
     #[test]
     fn panels_are_in_the_middle() {
-        assert_eq!(place(0, 1, 1920.0), point(px(844.0), px(128.0)));
-        assert_eq!(place(0, 3, 1920.0), point(px(600.0), px(128.0)));
-        assert_eq!(place(2, 3, 1920.0), point(px(1088.0), px(128.0)));
+        assert_eq!(place(0, 1, 1920.0), point(px(844.0), px(84.0)));
+        assert_eq!(place(0, 3, 1920.0), point(px(600.0), px(84.0)));
+        assert_eq!(place(2, 3, 1920.0), point(px(1088.0), px(84.0)));
         // One does not fit next to the others.
-        assert_eq!(place(2, 3, 520.0), point(px(22.0), px(182.0)));
+        assert_eq!(place(2, 3, 520.0), point(px(22.0), px(138.0)));
     }
 }

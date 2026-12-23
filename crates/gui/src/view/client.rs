@@ -1,4 +1,4 @@
-//! The tabs above the search field, and the one with the settings of the client itself:
+//! The tabs above the panels, and the one with the settings of the client itself:
 //! every module of [`Category::Client`] is a section there, instead of a row in a panel.
 
 use gpui::prelude::FluentBuilder;
@@ -60,7 +60,7 @@ impl Tab {
 }
 
 impl ClickGui {
-    /// The choice of a tab, above the search field.
+    /// The choice of a tab, in the middle.
     pub(super) fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = self.palette;
         let tabs = Tab::ALL.map(|tab| {
@@ -97,7 +97,7 @@ impl ClickGui {
         h_flex()
             .id("tabs")
             .occlude()
-            .h(px(44.0))
+            .h(px(super::BAR_HEIGHT))
             .p(px(5.0))
             .gap_1()
             .rounded(px(12.0))

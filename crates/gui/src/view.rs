@@ -19,13 +19,15 @@ use std::time::Duration;
 
 use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, ScrollEvent, Styled, Subscription, Task, Window, canvas, div, px,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Render, ScrollEvent, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    canvas, div, px, relative,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Icon, Sizable, h_flex, v_flex};
+use gpui_component::{Icon, Sizable, h_flex};
 
 use crate::Look;
 use crate::model::{self, Actions, ModuleState};
@@ -42,6 +44,9 @@ pub(crate) use theme::Assets;
 
 /// The least room that is enough, in logical pixels.
 pub(crate) const MIN_SIZE: (f32, f32) = (2.0 * panel::WIDTH, 400.0);
+
+/// Of what is above the panels.
+const BAR_HEIGHT: f32 = 44.0;
 
 /// How often to look whether something else has changed a module.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(200);
@@ -305,34 +310,98 @@ impl ClickGui {
         categories
     }
 
-    /// The search field.
+    /// To the right of the tabs: an icon that becomes the search field while it is used.
     fn bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+        const FIELD: f32 = 240.0;
+        const ICON: f32 = 16.0;
+        // Around the icon, next to the border.
+        const PADDING: f32 = (BAR_HEIGHT - ICON) / 2.0 - 1.0;
         let palette = self.palette;
-        let is_used = self.search.focus_handle(cx).is_focused(window)
-            || !self.search.read(cx).value().is_empty();
-        let used = self.motion.switch("bar", is_used, window);
-        h_flex()
-            .id("bar")
+        let is_open = self.is_searching(window, cx);
+        let used = self.motion.switch("search", is_open, window);
+        let hovered = self.motion.hover("search-icon", window);
+        let width = self.motion.fold("search-width", is_open, window);
+        let width = (FIELD - BAR_HEIGHT).mul_add(width, BAR_HEIGHT);
+        let bar = h_flex()
+            .id("search")
+            .on_hover(Self::hovering("search-icon".to_owned(), cx))
             .occlude()
-            .h(px(44.0))
-            .w(px(340.0))
-            .px_2()
+            .absolute()
+            .top_0()
+            .left(relative(1.0))
+            .ml_2()
+            .h(px(BAR_HEIGHT))
+            .w(px(width))
+            .overflow_hidden()
+            .pl(px(PADDING))
             .rounded(px(12.0))
             .border_1()
             .border_color(mix(palette.border, palette.accent.opacity(0.7), used))
             .bg(palette.window)
             .child(
-                Input::new(&self.search)
-                    .small()
-                    .appearance(false)
-                    .cleanable(true)
-                    .prefix(
-                        Icon::empty()
-                            .path("icons/search.svg")
-                            .size(px(14.0))
-                            .text_color(mix(palette.faint, palette.accent, used)),
-                    ),
+                Icon::empty()
+                    .path("icons/search.svg")
+                    .size(px(ICON))
+                    .flex_none()
+                    .text_color(mix(
+                        mix(palette.muted, palette.text, hovered),
+                        palette.accent,
+                        used,
+                    )),
             )
+            .when(used > 0.0, |bar| {
+                bar.child(
+                    div()
+                        .flex_none()
+                        .w(px(FIELD - PADDING - ICON - 2.0))
+                        .opacity(used)
+                        .child(
+                            Input::new(&self.search)
+                                .small()
+                                .appearance(false)
+                                .cleanable(true),
+                        ),
+                )
+            });
+        if is_open {
+            // A click next to the text belongs to the field, too.
+            return bar.cursor_text().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|gui, _, window, cx| {
+                    gui.start_search(window, cx);
+                    window.prevent_default();
+                }),
+            );
+        }
+        let bar = bar
+            .cursor_pointer()
+            .on_click(cx.listener(|gui, _, window, cx| gui.start_search(window, cx)));
+        hint::hint(bar, "Search (Ctrl+F)", palette)
+    }
+
+    /// Whether the search field shows: while it is typed in, and as long as it has text.
+    fn is_searching(&self, window: &Window, cx: &App) -> bool {
+        let search = self.search.read(cx);
+        search.focus_handle(cx).is_focused(window) || !search.value().is_empty()
+    }
+
+    fn start_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_dropdown(cx);
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Returns whether there was a search to end.
+    fn end_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.is_searching(window, cx) {
+            return false;
+        }
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.focus.focus(window, cx);
+        cx.notify();
+        true
     }
 
     /// Follows the mouse over the whole window: the panel under it keeps its events from
@@ -447,22 +516,36 @@ impl Render for ClickGui {
             .track_focus(&self.focus)
             .text_color(palette.text)
             .text_size(px(14.0))
-            .on_key_down(cx.listener(|gui, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && !gui.close_dropdown(cx) {
+            // Before a text field gets it.
+            .capture_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key == "f" && keystroke.modifiers.secondary(cx) {
+                    gui.start_search(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && !gui.close_dropdown(cx)
+                    && !gui.end_search(window, cx)
+                {
                     gui.close();
                 }
             }))
             .child(Self::track_drag(cx))
             .children(self.tab(window, cx))
             .child(
-                v_flex()
+                h_flex()
                     .absolute()
-                    .top(px(16.0))
+                    .top(px(20.0))
                     .w_full()
-                    .items_center()
-                    .gap_2()
-                    .child(self.tabs(window, cx))
-                    .child(self.bar(window, cx)),
+                    .justify_center()
+                    .child(
+                        div()
+                            .relative()
+                            .child(self.tabs(window, cx))
+                            .child(self.bar(window, cx)),
+                    ),
             )
             .into_any_element()
     }

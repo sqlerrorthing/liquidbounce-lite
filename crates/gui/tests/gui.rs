@@ -114,7 +114,7 @@ impl Game {
         };
         game.gui.frame(WIDTH, HEIGHT);
         game.gui.open();
-        game.until("the GUI shows", |game| game.pixel(700.0, 144.0)[3] > 0.8);
+        game.until("the GUI shows", |game| game.pixel(700.0, 100.0)[3] > 0.8);
         game.settle();
         game
     }
@@ -183,14 +183,14 @@ impl Game {
 
 // Where things are while the GUI is as it was opened: a panel for each category, 232
 // pixels wide, side by side in the middle.
-const SEARCH: (f64, f64) = (1000.0, 90.0);
-const MODULES_TAB: (f64, f64) = (900.0, 38.0);
-const CLIENT_TAB: (f64, f64) = (1010.0, 38.0);
-const COMBAT: (f64, f64) = (700.0, 149.0);
-const KILL_AURA: (f64, f64) = (680.0, 192.0);
-const FLY: (f64, f64) = (920.0, 192.0);
-const FLY_BIND: (f64, f64) = (985.0, 228.0);
-const FLY_BIND_ACTION: (f64, f64) = (1034.0, 228.0);
+const SEARCH: (f64, f64) = (1080.0, 42.0);
+const MODULES_TAB: (f64, f64) = (900.0, 42.0);
+const CLIENT_TAB: (f64, f64) = (1010.0, 42.0);
+const COMBAT: (f64, f64) = (700.0, 105.0);
+const KILL_AURA: (f64, f64) = (680.0, 148.0);
+const FLY: (f64, f64) = (920.0, 148.0);
+const FLY_BIND: (f64, f64) = (985.0, 184.0);
+const FLY_BIND_ACTION: (f64, f64) = (1034.0, 184.0);
 
 impl Game {
     fn left(&mut self, (x, y): (f64, f64)) {
@@ -224,7 +224,7 @@ fn it_lies_over_the_game_until_it_is_closed() {
     game.until("nothing is drawn", |game| game.instances.is_empty());
 
     game.gui.open();
-    game.until("it shows again", |game| game.pixel(700.0, 144.0)[3] > 0.8);
+    game.until("it shows again", |game| game.pixel(700.0, 100.0)[3] > 0.8);
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn a_click_toggles_a_module() {
 #[test]
 fn a_category_folds_up_and_moves() {
     let mut game = Game::new();
-    let is_module = |game: &Game| game.pixel(640.0, 192.0)[3] > 0.8;
+    let is_module = |game: &Game| game.pixel(640.0, 148.0)[3] > 0.8;
     assert!(is_module(&game));
     game.left(COMBAT);
     assert!(!is_module(&game));
@@ -268,9 +268,9 @@ fn a_category_folds_up_and_moves() {
 #[test]
 fn the_client_has_a_tab() {
     let mut game = Game::new();
-    let is_panel = |game: &Game| game.pixel(620.0, 144.0)[3] > 0.8;
+    let is_panel = |game: &Game| game.pixel(620.0, 100.0)[3] > 0.8;
     // Between two panels.
-    let is_page = |game: &Game| game.pixel(838.0, 144.0)[3] > 0.8;
+    let is_page = |game: &Game| game.pixel(838.0, 100.0)[3] > 0.8;
     // Its category is not next to the other three, which are in the middle.
     assert!(is_panel(&game) && !is_page(&game));
 
@@ -279,7 +279,7 @@ fn the_client_has_a_tab() {
     // Its settings show without a click on it: the end of the slider.
     let delay = |game: &Game| game.modules.with(|it: &mut Behavior| it.delay);
     assert_eq!(delay(&game), Some(100));
-    game.left((935.0, 207.0));
+    game.left((935.0, 163.0));
     assert!(delay(&game) > Some(900), "{:?}", delay(&game));
     // The panels are really gone.
     game.left(FLY);
@@ -318,6 +318,36 @@ fn modules_are_searched() {
 }
 
 #[test]
+fn the_search_opens_with_a_key() {
+    let mut game = Game::new();
+    let is_field = |game: &Game| game.pixel(1200.0, 42.0)[3] > 0.8;
+    assert!(!is_field(&game), "it is an icon");
+    let ctrl_f = |game: &mut Game| {
+        let press = |action| Input::key(keys::F, action);
+        game.gui.button(press(InputAction::Press), 0x40);
+        game.gui.button(press(InputAction::Release), 0x40);
+        game.settle();
+    };
+    ctrl_f(&mut game);
+    assert!(is_field(&game) && game.gui.wants_text());
+    game.gui.text("fly".into());
+    game.settle();
+    game.left(FLY);
+    assert!(game.is_enabled::<Fly>());
+    assert!(is_field(&game), "it has text");
+
+    // Escape ends the search first, and closes the GUI then.
+    game.key(keys::ESCAPE);
+    assert!(!is_field(&game));
+    ctrl_f(&mut game);
+    game.key(keys::ESCAPE);
+    assert!(!is_field(&game) && !game.gui.wants_text());
+    assert!(game.own.as_dyn().is_enabled());
+    game.key(keys::ESCAPE);
+    assert!(!game.own.as_dyn().is_enabled());
+}
+
+#[test]
 fn text_is_selected() {
     /// How wide the accent color is painted in the search field.
     fn selected(game: &Game) -> f32 {
@@ -329,7 +359,13 @@ fn text_is_selected() {
                 .zip(accent)
                 .all(|(is, accent)| (is - accent).abs() < 0.01);
             let is_quad = (instance.kind[0] - Kind::Quad as u8 as f32).abs() < 0.5;
-            is_quad && is_accent && a > 0.3 && right - left > 4.0 && top > 68.0 && bottom < 112.0
+            is_quad
+                && is_accent
+                && a > 0.3
+                && left > 1055.0
+                && right - left > 4.0
+                && top > 20.0
+                && bottom < 64.0
         };
         let widths = game.instances.iter().filter(is_selection);
         widths.map(|it| it.area[2] - it.area[0]).sum()
@@ -343,14 +379,14 @@ fn text_is_selected() {
     assert!(width < 1.0, "nothing is selected: {width}");
 
     // With the mouse, from the left end to the right.
-    game.gui.mouse_move(825.0, SEARCH.1);
+    game.gui.mouse_move(1097.0, SEARCH.1);
     game.frame();
     let mouse = |action| Input::mouse(keys::MOUSE_LEFT, action);
     game.gui.button(mouse(InputAction::Press), 0);
-    game.gui.mouse_move(840.0, SEARCH.1);
+    game.gui.mouse_move(1115.0, SEARCH.1);
     game.settle();
     let part = selected(&game);
-    game.gui.mouse_move(1000.0, SEARCH.1);
+    game.gui.mouse_move(1250.0, SEARCH.1);
     game.settle();
     assert!(part > 4.0, "a part is selected: {part}");
     assert!(selected(&game) > part + 20.0, "all of it is selected");
@@ -412,11 +448,11 @@ fn settings_are_changed() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
     // The end of the range's slider, then an option each of the choices.
-    game.left((808.0, 290.0));
+    game.left((808.0, 246.0));
     assert!(game.aura(|aura| aura.range) > 5.8);
     // Its menu drops down, and is gone after a choice.
-    let field = (705.0, 412.0);
-    let second = (705.0, 412.0 + 14.0 + 4.0 + 5.0 + 26.0 + 13.0);
+    let field = (705.0, 368.0);
+    let second = (705.0, 368.0 + 14.0 + 4.0 + 5.0 + 26.0 + 13.0);
     game.left(field);
     game.left(second);
     assert_eq!(game.aura(|aura| aura.priority), Priority::Health);
@@ -426,17 +462,17 @@ fn settings_are_changed() {
     // A second click closes it, too.
     game.left(field);
     game.left(field);
-    game.left((695.0, 476.0));
+    game.left((695.0, 432.0));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Mobs)));
     assert!(game.aura(|aura| aura.targets.contains(&Target::Players)));
     // Its settings fold up with it.
-    game.left((803.0, 508.0));
+    game.left((803.0, 464.0));
     assert!(!game.aura(|aura| aura.rotations.enabled));
 
     // Something else changes a setting while the GUI is open.
     game.aura(|aura| aura.range = 1.0);
     game.settle();
-    let thumb = game.pixel(624.0, 290.0);
+    let thumb = game.pixel(624.0, 246.0);
     assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
 }
 
@@ -445,7 +481,7 @@ fn numbers_are_typed() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
     // The numbers are to the left of their units, above the sliders.
-    let (range, cps) = ((768.0, 260.0), (805.0, 322.0));
+    let (range, cps) = ((768.0, 216.0), (805.0, 278.0));
     let write = |game: &mut Game, at: (f64, f64), text: &str| {
         game.left(at);
         assert!(game.gui.wants_text(), "a field for {text}");
@@ -482,7 +518,7 @@ fn a_group_folds_up() {
     };
     let before = bottom(&game).expect("the panel ends");
     // The name, not the switch next to it.
-    let name = (640.0, 508.0);
+    let name = (640.0, 464.0);
     game.left(name);
     let folded = bottom(&game).expect("the panel ends");
     assert!(folded < before - 60.0, "{before} -> {folded}");
@@ -495,18 +531,18 @@ fn a_group_folds_up() {
 fn texts_and_colors_are_edited() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
-    game.left((760.0, 692.0));
+    game.left((760.0, 648.0));
     game.key(keys::END);
     game.key(keys::BACKSPACE);
     game.gui.text("!".into());
     game.settle();
     assert_eq!(game.aura(|aura| aura.message.clone()), "Hell!");
 
-    game.left((720.0, 781.0));
+    game.left((720.0, 737.0));
     game.gui.text("Alex".into());
     game.settle();
     game.key(keys::ENTER);
     assert_eq!(game.aura(|aura| aura.friends.clone()), ["Steve", "Alex"]);
 
-    game.left((809.0, 633.0));
+    game.left((809.0, 589.0));
 }
