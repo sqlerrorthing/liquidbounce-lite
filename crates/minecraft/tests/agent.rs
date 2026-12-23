@@ -16,7 +16,10 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.player.KeyboardInput", 1),
     ("net.minecraft.client.player.LocalPlayer", 9),
     ("net.minecraft.client.renderer.GameRenderer", 1),
-    ("net.minecraft.client.renderer.entity.LivingEntityRenderer", 1),
+    (
+        "net.minecraft.client.renderer.entity.LivingEntityRenderer",
+        1,
+    ),
     ("net.minecraft.world.entity.LivingEntity", 2),
     ("net.minecraft.world.entity.player.Player", 1),
     ("net.minecraft.world.food.FoodData", 1),

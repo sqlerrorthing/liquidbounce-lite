@@ -7,11 +7,14 @@ use crate::net::minecraft::client::multiplayer::ClientPacketListener;
 use crate::net::minecraft::network::protocol::game::{
     ClientboundPlayerPositionPacket, ClientboundSetHealthPacket,
 };
-use crate::net::minecraft::world::entity::LivingEntity;
-use crate::player::local_player;
 
 #[mixin(target = ClientPacketListener)]
-pub struct ClientPacketListenerMixin;
+pub struct ClientPacketListenerMixin {
+    /// The health in the last packet. The player may have the new one before the packet
+    /// that sets it, as it is part of the entity's data too.
+    #[unique(default = f32::NAN)]
+    last_health: f32,
+}
 
 /// Both methods start on the network's thread, which only hands them over to the game's:
 /// the hooks are after that.
@@ -21,12 +24,15 @@ impl ClientPacketListenerMixin {
         method = "handleSetHealth",
         at = invoke("Lnet/minecraft/client/player/LocalPlayer;hurtTo(F)V")
     )]
-    fn health(env: &mut Env, packet: ClientboundSetHealthPacket) -> Result<()> {
+    fn health(&self, env: &mut Env, packet: ClientboundSetHealthPacket) -> Result<()> {
         let health = packet.get_health(env)?;
-        let Some(player) = local_player(env)? else {
-            return Ok(());
+        let last_health = self.last_health(env)?;
+        self.set_last_health(env, health)?;
+        let previous_health = if last_health.is_nan() {
+            health
+        } else {
+            last_health
         };
-        let previous_health = AsRef::<LivingEntity>::as_ref(&player).get_health(env)?;
         Client::get().bus().post(HealthUpdateEvent {
             health,
             previous_health,
