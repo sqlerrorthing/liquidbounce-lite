@@ -375,11 +375,6 @@ impl Overlay {
     }
 }
 
-#[allow(clippy::cast_possible_wrap)]
-const fn int(size: u32) -> i32 {
-    size as i32
-}
-
 /// The size of the game's GUI in pixels. Rounding to its scale can make it a bit larger
 /// than the window; a picture of the window's size would be stretched.
 fn picture_size(env: &mut Env, window: &Window) -> Result<(u32, u32)> {

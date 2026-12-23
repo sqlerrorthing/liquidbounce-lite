@@ -11,6 +11,20 @@ patchit::java_class! {
     methods { static fn of() -> JavaList },
 }
 
+patchit::java_class! {
+    pub JavaMap => java.util.Map,
+    methods { fn contains_key(key: JObject) -> bool },
+}
+
+patchit::java_class! {
+    pub Vector3fc => org.joml.Vector3fc,
+    methods {
+        fn x() -> jfloat,
+        fn y() -> jfloat,
+        fn z() -> jfloat,
+    },
+}
+
 /// Makes a class next to the game's.
 pub fn define_class<'local>(
     env: &mut Env<'local>,

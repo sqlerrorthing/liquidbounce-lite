@@ -27,13 +27,14 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.player.KeyboardInput", 1),
     ("net.minecraft.client.player.LocalPlayer", 26),
     ("net.minecraft.client.renderer.GameRenderer", 3),
-    ("net.minecraft.client.renderer.LevelRenderer", 1),
+    ("net.minecraft.client.renderer.LevelRenderer", 5),
     (
         "net.minecraft.client.renderer.LightmapRenderStateExtractor",
         2,
     ),
     ("net.minecraft.client.renderer.MapRenderer", 2),
     ("net.minecraft.client.renderer.ScreenEffectRenderer", 2),
+    ("net.minecraft.client.renderer.SubmitNodeCollection", 4),
     ("net.minecraft.client.renderer.WorldBorderRenderer", 1),
     (
         "net.minecraft.client.renderer.blockentity.BeaconRenderer",
@@ -48,20 +49,37 @@ const TARGETS: &[(&str, usize)] = &[
         1,
     ),
     (
+        "net.minecraft.client.renderer.entity.EntityRenderDispatcher",
+        2,
+    ),
+    (
         "net.minecraft.client.renderer.entity.FallingBlockRenderer",
         2,
     ),
     (
         "net.minecraft.client.renderer.entity.LivingEntityRenderer",
-        5,
+        7,
     ),
+    ("net.minecraft.client.renderer.entity.layers.CapeLayer", 1),
     (
         "net.minecraft.client.renderer.entity.layers.CustomHeadLayer",
         1,
     ),
     (
+        "net.minecraft.client.renderer.entity.layers.EquipmentLayerRenderer",
+        3,
+    ),
+    (
         "net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer",
         1,
+    ),
+    (
+        "net.minecraft.client.renderer.entity.layers.ItemInHandLayer",
+        2,
+    ),
+    (
+        "net.minecraft.client.renderer.entity.state.EntityRenderState",
+        0,
     ),
     (
         "net.minecraft.client.renderer.fog.environment.LavaFogEnvironment",
