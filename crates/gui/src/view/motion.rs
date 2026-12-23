@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement, Pixels, SpringConfig, SpringState,
-    Styled, Window, div,
+    AnyElement, App, Bounds, Context, Div, IntoElement, ParentElement, Pixels, SpringConfig,
+    SpringState, Styled, Window, div,
 };
 
 use super::ClickGui;
@@ -47,11 +47,23 @@ impl Spring {
     }
 }
 
+type Place = Rc<Cell<Bounds<Pixels>>>;
+
+/// Something that turns into something else.
+struct Swap {
+    /// Tells what it is.
+    key: String,
+    /// The height of what it was.
+    from: Pixels,
+}
+
 #[derive(Default)]
 struct Springs {
     springs: HashMap<String, Spring>,
-    /// The heights of what folds, once it has been laid out.
-    heights: HashMap<String, Rc<Cell<Pixels>>>,
+    /// Where things are, once they have been laid out. Those that fold are here with all
+    /// of their height.
+    places: HashMap<String, Place>,
+    swaps: HashMap<String, Swap>,
     /// What the mouse is over.
     hovered: HashSet<String>,
     frame: usize,
@@ -71,12 +83,14 @@ impl Motion {
     pub(super) fn next_frame(&mut self) {
         let Springs {
             springs,
-            heights,
+            places,
+            swaps,
             hovered,
             frame,
         } = self.0.get_mut();
         springs.retain(|_, spring| spring.used == *frame);
-        heights.retain(|id, _| springs.contains_key(id));
+        places.retain(|id, _| springs.contains_key(id));
+        swaps.retain(|id, _| springs.contains_key(id));
         hovered.retain(|id| springs.contains_key(id));
         *frame += 1;
     }
@@ -135,28 +149,80 @@ impl Motion {
 
     /// Cuts `content` off where the fold `id` ends for now.
     pub(super) fn wrap(&self, id: &str, shown: f32, content: impl IntoElement) -> AnyElement {
-        let height = {
-            let mut springs = self.0.borrow_mut();
-            springs.heights.entry(id.to_owned()).or_default().clone()
-        };
+        let place = self.place(id);
         #[allow(clippy::float_cmp)]
-        let is_moving = shown != 1.0;
+        let height = (shown != 1.0).then(|| place.get().size.height * shown);
+        Self::cut(place, height, content)
+            .when(height.is_some(), |fold| fold.opacity(shown.min(1.0)))
+            .into_any_element()
+    }
+
+    /// Shows only `height` of `content`, and all of it if there is none. Remembers the place
+    /// of the whole content.
+    fn cut(place: Place, height: Option<Pixels>, content: impl IntoElement) -> Div {
         div()
             .w_full()
             .flex_none()
             .overflow_hidden()
-            .when(is_moving, |fold| {
-                fold.h(height.get() * shown).opacity(shown.min(1.0))
-            })
+            .when_some(height, |cut, height| cut.h(height))
             .on_children_prepainted(move |bounds, window, _| {
                 if let Some(content) = bounds.first() {
-                    let is_new = height.replace(content.size.height) != content.size.height;
-                    if is_new && is_moving {
+                    let is_new = place.replace(*content).size.height != content.size.height;
+                    if is_new && height.is_some() {
                         window.request_animation_frame();
                     }
                 }
             })
             .child(div().w_full().child(content))
+    }
+
+    /// Where the thing `id` was in the last frame. Its name has to be that of a moving
+    /// value, too.
+    pub(super) fn place(&self, id: &str) -> Place {
+        let mut springs = self.0.borrow_mut();
+        springs.places.entry(id.to_owned()).or_default().clone()
+    }
+
+    /// Shows `content`. With another `key` it is something new: that fades in, while the
+    /// height goes from that of the old one to its own.
+    pub(super) fn swap(
+        &self,
+        id: &str,
+        key: &str,
+        content: impl IntoElement,
+        window: &Window,
+    ) -> AnyElement {
+        let shown = self.follow(id, 1.0, true, window);
+        let place = self.place(id);
+        let height = place.get().size.height;
+        let (shown, from) = {
+            let mut springs = self.0.borrow_mut();
+            let Springs { springs, swaps, .. } = &mut *springs;
+            let swap = swaps.entry(id.to_owned()).or_insert_with(|| Swap {
+                key: key.to_owned(),
+                from: height,
+            });
+            let mut shown = shown;
+            if swap.key != key {
+                key.clone_into(&mut swap.key);
+                swap.from += (height - swap.from) * shown;
+                shown = 0.0;
+                if let Some(spring) = springs.get_mut(id) {
+                    let state = SpringState {
+                        position: 0.0,
+                        velocity: 0.0,
+                    };
+                    spring.was = (state, Instant::now());
+                    spring.config = LIVELY;
+                }
+                window.request_animation_frame();
+            }
+            (shown, swap.from)
+        };
+        #[allow(clippy::float_cmp)]
+        let moving = (shown != 1.0).then_some(from + (height - from) * shown);
+        Self::cut(place, moving, content)
+            .when(moving.is_some(), |swap| swap.opacity(shown.clamp(0.0, 1.0)))
             .into_any_element()
     }
 
