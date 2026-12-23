@@ -5,7 +5,10 @@ use patchit::prelude::*;
 
 use crate::net::minecraft::client::gui::{GuiGraphicsExtractor, Hud};
 use crate::net::minecraft::client::{CameraType, DeltaTracker};
-use crate::{camera, click_gui};
+use crate::net::minecraft::world::entity::LivingEntity;
+use crate::net::minecraft::world::item::component::AttackRange;
+use crate::net::minecraft::world::phys::Vec3;
+use crate::{camera, click_gui, reach};
 
 #[mixin(target = Hud)]
 pub struct HudMixin;
@@ -42,6 +45,20 @@ impl HudMixin {
             ci.cancel(env)?;
         }
         Ok(())
+    }
+
+    /// Whether the crosshair shows that a weapon with a range of its own hits.
+    #[modify_receiver(
+        method = "extractCrosshair",
+        at = invoke("Lnet/minecraft/world/item/component/AttackRange;isInRange(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/phys/Vec3;)Z")
+    )]
+    fn attack_range<'env>(
+        env: &mut Env<'env>,
+        range: AttackRange<'env>,
+        _attacker: LivingEntity<'env>,
+        _at: Vec3<'env>,
+    ) -> Result<AttackRange<'env>> {
+        reach::attack_range(env, range)
     }
 
     #[modify_expression_value(

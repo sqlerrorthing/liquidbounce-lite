@@ -4,22 +4,34 @@
 //! Nothing here touches the JVM, so modules are tested by posting events. The `minecraft`
 //! crate patches the game and emits these events from it.
 
+pub mod action;
+pub mod combat;
 pub mod event;
+pub mod hotbar;
+pub mod item;
 mod math;
 pub mod modules;
 mod movement;
 pub mod request;
 pub mod rotation;
+pub mod timer;
 
 use std::sync::OnceLock;
 
+use action::PlayerActions;
+use combat::CombatManager;
+use event::WorldChangeEvent;
 use events::EventBus;
+use hotbar::SilentHotbar;
 use module::ModuleManager;
 
 pub use glam::DVec3;
 pub use math::Rotation;
-pub use movement::{DirectionalInput, MovementKeys, PlayerState, PlayerView};
+pub use movement::{
+    DirectionalInput, MovementKeys, PlayerState, PlayerStatus, PlayerView, UsedItem,
+};
 use rotation::RotationManager;
+use timer::Timer;
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
@@ -52,6 +64,45 @@ impl Client {
     /// Where the player looks for the server; handlers use [`rotation::RotationCtx`].
     pub fn rotations(&self) -> RotationManager {
         self.bus().shared()
+    }
+
+    /// The hotbar slot the player uses for the server.
+    pub fn hotbar(&self) -> SilentHotbar {
+        self.bus().shared()
+    }
+
+    /// How fast the game runs.
+    pub fn timer(&self) -> Timer {
+        self.bus().shared()
+    }
+
+    /// Whether the player may attack.
+    pub fn combat(&self) -> CombatManager {
+        self.bus().shared()
+    }
+
+    /// What modules want the player to do.
+    pub fn actions(&self) -> PlayerActions {
+        self.bus().shared()
+    }
+
+    /// Called by the game when a tick starts, before its events: what modules asked for
+    /// some ticks ends in time.
+    pub fn start_tick(&self) {
+        self.hotbar().tick();
+        self.timer().tick();
+        self.combat().tick();
+    }
+
+    /// Called by the game when the player leaves a world or enters another one: nothing
+    /// that modules asked for is left, and they get a [`WorldChangeEvent`].
+    pub fn change_world(&self) {
+        self.rotations().reset();
+        self.hotbar().reset();
+        self.timer().reset();
+        self.combat().reset();
+        self.actions().take();
+        self.bus().post(WorldChangeEvent);
     }
 }
 

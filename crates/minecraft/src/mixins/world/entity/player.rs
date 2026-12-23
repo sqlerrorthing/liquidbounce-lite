@@ -1,45 +1,8 @@
-use client::Client;
-use client::modules::movement::{Ignore, Sprint};
-use patchit::Result;
-use patchit::prelude::*;
+//! Mixins for `net.minecraft.world.entity.player`.
 
-use crate::net::minecraft::world::entity::player::Player;
-use crate::net::minecraft::world::phys::Vec3;
-use crate::player::{corrected, is_local_player, view_vector};
+mod inventory;
+#[allow(clippy::module_inception)] // the class `Player` of the package `player`
+mod player;
 
-#[mixin(target = Player)]
-pub struct PlayerMixin;
-
-#[mixin_impl]
-impl PlayerMixin {
-    /// Blindness restricts sprinting.
-    #[modify_return_value(method = "isMobilityRestricted")]
-    fn ignore_blindness(&self, env: &mut Env, original: bool) -> Result<bool> {
-        Ok(original
-            && !(Client::get()
-                .modules()
-                .is_running_and(|sprint: &Sprint| sprint.ignores(Ignore::Blindness))
-                && is_local_player(env, self)?))
-    }
-
-    /// Where an attack pushes entities to.
-    #[modify_expression_value(
-        method = ["causeExtraKnockback", "doSweepAttack"],
-        at = invoke("Lnet/minecraft/world/entity/player/Player;getYRot()F")
-    )]
-    fn knockback_yaw(&self, env: &mut Env, original: f32) -> Result<f32> {
-        Ok(corrected(env, self)?.map_or(original, |rotation| rotation.yaw))
-    }
-
-    /// Whether to swim up or down.
-    #[modify_expression_value(
-        method = "travel",
-        at = invoke("Lnet/minecraft/world/entity/player/Player;getLookAngle()Lnet/minecraft/world/phys/Vec3;")
-    )]
-    fn swim<'env>(&self, env: &mut Env<'env>, original: Vec3<'env>) -> Result<Vec3<'env>> {
-        match corrected(env, self)? {
-            Some(rotation) => view_vector(env, rotation),
-            None => Ok(original),
-        }
-    }
-}
+pub use inventory::InventoryMixin;
+pub use player::PlayerMixin;

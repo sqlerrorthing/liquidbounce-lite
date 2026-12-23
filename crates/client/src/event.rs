@@ -2,7 +2,8 @@
 
 use events::Event;
 
-use crate::{DVec3, MovementKeys, PlayerState, PlayerView};
+use crate::item::Equipment;
+use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation};
 
 /// Which part of the game asks whether the player sprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +45,31 @@ pub struct GameTickEvent {
     pub keys: MovementKeys,
 }
 
+/// What the local player is doing, at the start of every tick in a world. Follows
+/// [`GameTickEvent`]; the [actions](crate::action) its handlers queue are done right after.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlayerUpdateEvent {
+    pub player: PlayerStatus,
+    /// The keys that are down, like in [`GameTickEvent`].
+    pub keys: MovementKeys,
+    /// Whether the key that uses items is down.
+    pub use_key: bool,
+}
+
+/// What the local player has, at the start of a tick in a world. Follows
+/// [`PlayerUpdateEvent`], but only while [`FastExp`](crate::modules::player::FastExp)
+/// runs, as it takes a look at every entity.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Default)]
+pub struct EquipmentEvent {
+    pub view: PlayerView,
+    pub equipment: Equipment,
+    pub dead: bool,
+    /// Whether a container (the inventory, a chest, ...) is open.
+    pub container_open: bool,
+    /// Whether experience is flying to the player.
+    pub experience_coming: bool,
+}
+
 /// The local player ticks.
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerTickEvent {
@@ -66,6 +92,24 @@ pub struct PlayerMoveEvent {
 /// The server puts the local player somewhere else.
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerTeleportEvent;
+
+/// The server turned the local player.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct ServerRotationEvent {
+    /// Where the player looks now. The server got its answer already.
+    pub rotation: Rotation,
+    /// Turns the camera back to where it was.
+    pub keep_camera: bool,
+}
+
+/// The server selects a hotbar slot. When cancelled, the player keeps the own one and
+/// tells the server so.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerSlotEvent {
+    pub slot: i32,
+    #[event(cancel)]
+    pub cancelled: bool,
+}
 
 /// The server sets the health of the local player.
 #[derive(Event, Debug, Clone, Copy, PartialEq)]

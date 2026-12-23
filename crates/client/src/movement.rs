@@ -1,3 +1,4 @@
+use crate::item::{Hand, ItemKind};
 use crate::{DVec3, Rotation};
 
 /// The movement keys that are down; LiquidBounce's `DirectionalInput`.
@@ -73,4 +74,32 @@ pub struct MovementKeys {
 pub struct PlayerView {
     pub eyes: DVec3,
     pub rotation: Rotation,
+}
+
+/// The item the player is using: eating, drawing, ...
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UsedItem {
+    pub kind: ItemKind,
+    pub hand: Hand,
+    /// Whether it is eaten or drunk.
+    pub consumable: bool,
+    /// For how many ticks it has been in use.
+    pub ticks: u32,
+}
+
+/// What the local player is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PlayerStatus {
+    /// Blocks per tick.
+    pub velocity: DVec3,
+    /// Whether the keys move the player.
+    pub moving: bool,
+    pub on_ground: bool,
+    /// Whether the player is in water or lava.
+    pub in_liquid: bool,
+    /// Whether the player has the regeneration effect.
+    pub regenerating: bool,
+    /// How many ticks the player has existed for.
+    pub age: u32,
+    pub used_item: Option<UsedItem>,
 }

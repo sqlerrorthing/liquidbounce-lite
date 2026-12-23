@@ -1,15 +1,16 @@
 use client::Client;
-use client::event::{GameTickEvent, WorldChangeEvent};
+use client::event::GameTickEvent;
 use patchit::Result;
 use patchit::prelude::*;
 
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::multiplayer::ClientLevel;
 use crate::net::minecraft::client::player::LocalPlayer;
-use crate::net::minecraft::world::entity::Entity;
-use crate::net::minecraft::world::phys::HitResult;
+use crate::net::minecraft::world::entity::{Entity, LivingEntity};
+use crate::net::minecraft::world::item::component::AttackRange;
+use crate::net::minecraft::world::phys::{HitResult, HitResult_Type, Vec3};
 use crate::player::{local_player, movement_keys, player_view, update_rotation};
-use crate::{camera, click_gui};
+use crate::{actions, camera, click_gui, reach, status};
 
 #[mixin(target = Minecraft)]
 pub struct MinecraftMixin;
@@ -24,15 +25,58 @@ impl MinecraftMixin {
 
     #[inject(method = "tick", at = head)]
     fn tick(&self, env: &mut Env) -> Result<()> {
+        Client::get().start_tick();
         update_rotation(env, self)?;
-        let player = match local_player(env)? {
-            Some(player) => Some(player_view(env, &player)?),
+        let player = local_player(env)?;
+        let view = match &player {
+            Some(player) => Some(player_view(env, player)?),
             None => None,
         };
         let options = self.options(env)?;
         let keys = movement_keys(env, &options)?;
-        Client::get().bus().post(GameTickEvent { player, keys });
+        Client::get()
+            .bus()
+            .post(GameTickEvent { player: view, keys });
+        // The game, and with it the player, stands still while it is paused.
+        if let Some(player) = player
+            && !self.is_paused(env)?
+        {
+            status::update_player(env, self, &player, keys)?;
+            status::update_equipment(env, self, &player)?;
+            actions::run(env, self, &player)?;
+        }
         Ok(())
+    }
+
+    /// Modules may need the hands for something else.
+    #[inject(method = "startAttack", at = head, cancellable)]
+    fn pause_attacks(&self, env: &mut Env, ci: &CallbackInfoReturnable<bool>) -> Result<()> {
+        if !Client::get().combat().is_paused() {
+            return Ok(());
+        }
+        let hit = self.hit_result(env)?;
+        if hit.is_null() {
+            return Ok(());
+        }
+        let (kind, miss) = (hit.get_type(env)?, HitResult_Type::miss(env)?);
+        if !env.is_same_object(&kind, &miss)? {
+            ci.set_return_value(env, false)?;
+        }
+        Ok(())
+    }
+
+    /// Weapons with a range of their own have to reach further too.
+    #[modify_receiver(
+        method = "startAttack",
+        at = invoke("Lnet/minecraft/world/item/component/AttackRange;isInRange(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/phys/Vec3;)Z")
+    )]
+    fn attack_range<'env>(
+        env: &mut Env<'env>,
+        range: AttackRange<'env>,
+        _attacker: LivingEntity<'env>,
+        _at: Vec3<'env>,
+    ) -> Result<AttackRange<'env>> {
+        reach::attack_range(env, range)
     }
 
     #[inject(
@@ -40,8 +84,7 @@ impl MinecraftMixin {
         at = head
     )]
     fn change_world(level: ClientLevel, _stop_sound: bool) {
-        Client::get().rotations().reset();
-        Client::get().bus().post(WorldChangeEvent);
+        Client::get().change_world();
         if level.is_null() {
             Client::get().modules().on_disconnect();
         }
