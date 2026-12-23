@@ -367,7 +367,7 @@ fn settings_are_changed() {
     let mut game = Game::new();
     game.click(keys::MOUSE_RIGHT, KILL_AURA.0, KILL_AURA.1);
     // The end of the range's slider, then an option each of the choices.
-    game.left((811.0, 242.0));
+    game.left((808.0, 242.0));
     assert!(game.aura(|aura| aura.range) > 5.8);
     // Its menu drops down, and is gone after a choice.
     let field = (705.0, 360.0);
@@ -391,7 +391,7 @@ fn settings_are_changed() {
     // Something else changes a setting while the GUI is open.
     game.aura(|aura| aura.range = 1.0);
     game.settle();
-    let thumb = game.pixel(621.0, 242.0);
+    let thumb = game.pixel(624.0, 242.0);
     assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
 }
 

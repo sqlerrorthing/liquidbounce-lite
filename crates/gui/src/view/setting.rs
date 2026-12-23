@@ -354,7 +354,7 @@ impl ClickGui {
             Control::Slider(state) => {
                 let value = slider_label(state.read(cx).value(), suffix);
                 // The thumb stays within the panel.
-                let slider = div().w_full().px_1p5().child(Slider::new(state));
+                let slider = div().w_full().px_2().child(Slider::new(state));
                 self.stacked(&id, label, description, Some(value), slider)
             }
             Control::Text(state) => {
