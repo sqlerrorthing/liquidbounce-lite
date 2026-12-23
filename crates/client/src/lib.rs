@@ -18,7 +18,7 @@ use module::ModuleManager;
 
 pub use glam::DVec3;
 pub use math::Rotation;
-pub use movement::{DirectionalInput, PlayerState, PlayerView};
+pub use movement::{DirectionalInput, MovementKeys, PlayerState, PlayerView};
 use rotation::RotationManager;
 
 /// The event bus and the modules registered on it.

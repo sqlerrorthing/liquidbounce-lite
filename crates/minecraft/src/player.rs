@@ -3,13 +3,13 @@
 use std::cell::Cell;
 
 use client::rotation::{MovementCorrection, PlayerLook};
-use client::{Client, DirectionalInput, PlayerState, PlayerView, Rotation};
+use client::{Client, DirectionalInput, MovementKeys, PlayerState, PlayerView, Rotation};
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
-use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::gui::screens::inventory::AbstractContainerScreen;
 use crate::net::minecraft::client::player::LocalPlayer;
+use crate::net::minecraft::client::{Minecraft, Options};
 use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::entity::player::Input;
 use crate::net::minecraft::world::level::{
@@ -76,6 +76,24 @@ pub fn player_view(env: &mut Env, player: &LocalPlayer) -> Result<PlayerView> {
         eyes: client::DVec3::new(eyes.x(env)?, eyes.y(env)?, eyes.z(env)?),
         rotation: Rotation::new(player.get_y_rot(env)?, player.get_x_rot(env)?),
     })
+}
+
+/// The movement keys that are down.
+pub fn movement_keys(env: &mut Env, options: &Options) -> Result<MovementKeys> {
+    Ok(MovementKeys {
+        input: DirectionalInput {
+            forwards: options.key_up(env)?.is_down(env)?,
+            backwards: options.key_down(env)?.is_down(env)?,
+            left: options.key_left(env)?.is_down(env)?,
+            right: options.key_right(env)?.is_down(env)?,
+        },
+        jump: options.key_jump(env)?.is_down(env)?,
+        sneak: options.key_shift(env)?.is_down(env)?,
+    })
+}
+
+pub fn vec3<'local>(env: &mut Env<'local>, x: f64, y: f64, z: f64) -> Result<Vec3<'local>> {
+    Ok(Vec3::new_double_double_double(env, x, y, z)?)
 }
 
 /// Lets the rotation manager turn, in a world.

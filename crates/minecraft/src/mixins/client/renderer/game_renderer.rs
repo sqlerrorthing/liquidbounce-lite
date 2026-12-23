@@ -2,8 +2,9 @@ use client::Client;
 use patchit::Result;
 use patchit::prelude::*;
 
-use crate::net::minecraft::client::DeltaTracker;
+use crate::camera;
 use crate::net::minecraft::client::renderer::GameRenderer;
+use crate::net::minecraft::client::{CameraType, DeltaTracker};
 use crate::player::{local_player, turn_camera};
 
 #[mixin(target = GameRenderer)]
@@ -11,6 +12,17 @@ pub struct GameRendererMixin;
 
 #[mixin_impl]
 impl GameRendererMixin {
+    #[modify_expression_value(
+        method = "extractOptions",
+        at = invoke("Lnet/minecraft/client/Options;getCameraType()Lnet/minecraft/client/CameraType;")
+    )]
+    fn perspective<'env>(
+        env: &mut Env<'env>,
+        original: CameraType<'env>,
+    ) -> Result<CameraType<'env>> {
+        camera::perspective(env, original)
+    }
+
     /// Turns the player with a rotation that changes the look, before the camera follows.
     #[inject(method = "update", at = head)]
     fn change_look(env: &mut Env, delta: DeltaTracker) -> Result<()> {

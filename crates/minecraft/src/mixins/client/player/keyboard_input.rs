@@ -1,5 +1,5 @@
-use client::event::{SprintEvent, SprintSource};
-use client::{Client, PlayerState};
+use client::event::{MovementInputEvent, SprintEvent, SprintSource};
+use client::{Client, MovementKeys, PlayerState};
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -21,22 +21,27 @@ impl KeyboardInputMixin {
             Some(player) => player_state(env, &player)?,
             None => PlayerState::default(),
         };
-        let keys = directional_input(env, &original)?;
-        let input = correct_input(env, keys)?;
+        let keys = MovementKeys {
+            input: directional_input(env, &original)?,
+            jump: original.jump(env)?,
+            sneak: original.shift(env)?,
+        };
+        let mut new_keys = Client::get().bus().post(MovementInputEvent { keys }).keys;
+        new_keys.input = correct_input(env, new_keys.input)?;
         let sprint = original.sprint(env)?;
         let event = Client::get().bus().post(SprintEvent {
             player: PlayerState {
                 // The player still has the input of the previous tick.
-                input,
+                input: new_keys.input,
                 ..player
             },
             source: SprintSource::Input,
             sprint,
         });
-        if event.sprint == sprint && input == keys {
+        if event.sprint == sprint && new_keys == keys {
             return Ok(original);
         }
-        let (jump, shift) = (original.jump(env)?, original.shift(env)?);
+        let MovementKeys { input, jump, sneak } = new_keys;
         Ok(Input::new(
             env,
             input.forwards,
@@ -44,7 +49,7 @@ impl KeyboardInputMixin {
             input.left,
             input.right,
             jump,
-            shift,
+            sneak,
             event.sprint,
         )?)
     }

@@ -3,9 +3,10 @@ use client::{Client, Rotation};
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
+use crate::camera;
 use crate::net::minecraft::client::renderer::entity::LivingEntityRenderer;
 use crate::net::minecraft::client::renderer::entity::state::LivingEntityRenderState;
-use crate::net::minecraft::world::entity::LivingEntity;
+use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::player::is_local_player;
 
 #[mixin(target = LivingEntityRenderer)]
@@ -56,6 +57,19 @@ impl LivingEntityRendererMixin {
     ) -> Result<f32> {
         let camera = Rotation::new(0.0, original);
         Ok(model(env, &entity, BodyPart::Head, partial_ticks, camera)?.pitch)
+    }
+
+    /// The game hides the name of the entity it looks from. The free camera sees it.
+    #[modify_expression_value(
+        method = "shouldShowName(Lnet/minecraft/world/entity/LivingEntity;D)Z",
+        at = invoke("Lnet/minecraft/client/Minecraft;getCameraEntity()Lnet/minecraft/world/entity/Entity;")
+    )]
+    fn show_own_name(original: Entity<'_>) -> Entity<'_> {
+        if camera::is_free() {
+            Entity::null()
+        } else {
+            original
+        }
     }
 }
 

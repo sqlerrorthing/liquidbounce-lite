@@ -60,6 +60,14 @@ pub struct PlayerState {
     pub slowed_by_item: bool,
 }
 
+/// The keys that move the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MovementKeys {
+    pub input: DirectionalInput,
+    pub jump: bool,
+    pub sneak: bool,
+}
+
 /// What the local player sees from.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PlayerView {

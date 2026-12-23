@@ -5,19 +5,21 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TARGETS: &[(&str, usize)] = &[
+    ("net.minecraft.client.Camera", 11),
     ("net.minecraft.client.KeyboardHandler", 2),
-    ("net.minecraft.client.Minecraft", 3),
+    ("net.minecraft.client.Minecraft", 4),
     ("net.minecraft.client.MouseHandler", 3),
     ("net.minecraft.client.Options", 1),
-    ("net.minecraft.client.gui.Hud", 1),
+    ("net.minecraft.client.gui.Hud", 4),
+    ("net.minecraft.client.multiplayer.ClientPacketListener", 2),
     ("net.minecraft.client.multiplayer.MultiPlayerGameMode", 2),
     ("net.minecraft.client.player.ClientInput", 1),
     ("net.minecraft.client.player.KeyboardInput", 1),
-    ("net.minecraft.client.player.LocalPlayer", 19),
-    ("net.minecraft.client.renderer.GameRenderer", 1),
+    ("net.minecraft.client.player.LocalPlayer", 23),
+    ("net.minecraft.client.renderer.GameRenderer", 2),
     (
         "net.minecraft.client.renderer.entity.LivingEntityRenderer",
-        3,
+        4,
     ),
     ("net.minecraft.network.Connection", 1),
     ("net.minecraft.world.entity.Entity", 1),
