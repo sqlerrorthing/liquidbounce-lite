@@ -165,9 +165,7 @@ pub fn teleport(env: &mut Env, minecraft: &Minecraft) -> Result<()> {
     if level.is_null() || entity.is_null() {
         return Ok(());
     }
-    let to = camera
-        .position
-        .along(camera.rotation.direction_vector(), TELEPORT_RANGE);
+    let to = camera.position + camera.rotation.direction_vector() * TELEPORT_RANGE;
     let from = vec3(env, camera.position.x, camera.position.y, camera.position.z)?;
     let to = vec3(env, to.x, to.y, to.z)?;
     let (block, fluid) = (
@@ -178,7 +176,7 @@ pub fn teleport(env: &mut Env, minecraft: &Minecraft) -> Result<()> {
         ClipContext::new_vec3_vec3_block_fluid_entity(env, &from, &to, &block, &fluid, &entity)?;
     let hit = env.cast_local::<BlockGetter>(level)?.clip(env, &context)?;
     let hit = AsRef::<HitResult>::as_ref(&hit).get_location(env)?;
-    let target = client::Vec3::new(hit.x(env)?, hit.y(env)?, hit.z(env)?);
+    let target = client::DVec3::new(hit.x(env)?, hit.y(env)?, hit.z(env)?);
     Client::get()
         .modules()
         .with(|free_cam: &mut FreeCam| free_cam.teleport_camera(target));

@@ -4,11 +4,11 @@ use client::event::{
 };
 use client::modules::render::{Camera, CancelOn, FreeCam};
 use client::rotation::PlayerLook;
-use client::{Client, DirectionalInput, MovementKeys, PlayerView, Rotation, Vec3};
+use client::{Client, DVec3, DirectionalInput, MovementKeys, PlayerView, Rotation};
 use module::ModuleHandle;
 
 const BODY: PlayerView = PlayerView {
-    eyes: Vec3::new(10.0, 65.0, -3.0),
+    eyes: DVec3::new(10.0, 65.0, -3.0),
     rotation: Rotation::new(0.0, 20.0),
 };
 
@@ -51,7 +51,7 @@ fn camera(free_cam: &ModuleHandle<FreeCam>) -> Option<Camera> {
     free_cam.read().unwrap().camera().copied()
 }
 
-fn assert_near(a: Vec3, b: Vec3) {
+fn assert_near(a: DVec3, b: DVec3) {
     let is_near = |a: f64, b: f64| (a - b).abs() < 1e-6;
     assert!(
         is_near(a.x, b.x) && is_near(a.y, b.y) && is_near(a.z, b.z),
@@ -86,8 +86,8 @@ fn keys_move_the_camera_where_it_looks() {
     free_cam.write().unwrap().speed = 0.5;
     tick(&client, FORWARDS);
     let moved = camera(&free_cam).unwrap();
-    assert_near(moved.position, Vec3::new(10.0, 65.0, -2.5));
-    assert_near(moved.position_at(0.5), Vec3::new(10.0, 65.0, -2.75));
+    assert_near(moved.position, DVec3::new(10.0, 65.0, -2.5));
+    assert_near(moved.position_at(0.5), DVec3::new(10.0, 65.0, -2.75));
 
     // 600 steps of the mouse are 90 degrees: it looks at -X now.
     let event = client.bus().post(MouseRotationEvent {
@@ -109,7 +109,7 @@ fn keys_move_the_camera_where_it_looks() {
     );
     assert_near(
         camera(&free_cam).unwrap().position,
-        Vec3::new(9.5, 65.5, -2.5),
+        DVec3::new(9.5, 65.5, -2.5),
     );
 
     // It stops at once, without gliding on.
@@ -163,10 +163,10 @@ fn teleport_stops_short_of_the_target() {
     free_cam
         .write()
         .unwrap()
-        .teleport_camera(Vec3::new(20.0, 65.0, -3.0));
+        .teleport_camera(DVec3::new(20.0, 65.0, -3.0));
     assert_near(
         camera(&free_cam).unwrap().position,
-        Vec3::new(19.0, 65.0, -3.0),
+        DVec3::new(19.0, 65.0, -3.0),
     );
 }
 
@@ -181,7 +181,7 @@ fn interacts_unless_switched_off() {
 #[test]
 fn body_turns_to_what_the_camera_looks_at() {
     let (client, free_cam) = free();
-    let target = Vec3::new(4.0, 63.0, 5.0);
+    let target = DVec3::new(4.0, 63.0, 5.0);
     let update = |crosshair| {
         for _ in 0..40 {
             let look = PlayerLook {
@@ -236,7 +236,7 @@ fn cancels_on_chosen_events() {
                 }
             }
             CancelOn::Move => {
-                let movement = Vec3::new(if happens { 0.1 } else { 0.0 }, -0.08, 0.0);
+                let movement = DVec3::new(if happens { 0.1 } else { 0.0 }, -0.08, 0.0);
                 bus.post(PlayerMoveEvent { movement });
             }
             CancelOn::Liquid => {

@@ -8,7 +8,7 @@ use crate::event::{
     WorldChangeEvent,
 };
 use crate::rotation::{RequestPriority, RotationConfig, RotationCtx};
-use crate::{MovementKeys, PlayerView, Rotation, Vec3};
+use crate::{DVec3, MovementKeys, PlayerView, Rotation};
 
 /// Degrees for each step of the mouse, as the game turns the player.
 const MOUSE_STEP: f32 = 0.15;
@@ -34,9 +34,9 @@ pub struct CameraInteract {
 /// The camera, away from the body.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
-    pub position: Vec3,
+    pub position: DVec3,
     /// Where it was a tick ago.
-    pub last_position: Vec3,
+    pub last_position: DVec3,
     pub rotation: Rotation,
 }
 
@@ -49,13 +49,13 @@ impl Camera {
         }
     }
 
-    fn move_to(&mut self, position: Vec3) {
+    fn move_to(&mut self, position: DVec3) {
         self.last_position = self.position;
         self.position = position;
     }
 
     /// Where it is between two ticks.
-    pub fn position_at(&self, partial_ticks: f32) -> Vec3 {
+    pub fn position_at(&self, partial_ticks: f32) -> DVec3 {
         self.last_position
             .lerp(self.position, f64::from(partial_ticks))
     }
@@ -197,22 +197,22 @@ impl FreeCam {
     }
 
     /// Moves the camera to `target`, stopping short of the block there.
-    pub fn teleport_camera(&mut self, target: Vec3) {
+    pub fn teleport_camera(&mut self, target: DVec3) {
         if let Some(camera) = &mut self.camera {
             camera.move_to(camera.position.lerp(target, 0.9));
         }
     }
 
     /// The movement in a tick, for where the camera looks.
-    fn velocity(&self, keys: MovementKeys) -> impl Fn(Rotation) -> Vec3 + use<> {
+    fn velocity(&self, keys: MovementKeys) -> impl Fn(Rotation) -> DVec3 + use<> {
         let speed = f64::from(self.speed);
         move |rotation| {
             let vertical = f64::from(i8::from(keys.jump) - i8::from(keys.sneak)) * speed;
             if !keys.input.is_moving() {
-                return Vec3::new(0.0, vertical, 0.0);
+                return DVec3::new(0.0, vertical, 0.0);
             }
             let yaw = f64::from(keys.input.movement_yaw(rotation.yaw)).to_radians();
-            Vec3::new(-yaw.sin() * speed, vertical, yaw.cos() * speed)
+            DVec3::new(-yaw.sin() * speed, vertical, yaw.cos() * speed)
         }
     }
 

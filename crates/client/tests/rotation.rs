@@ -8,7 +8,7 @@ use client::rotation::{
     AimBox, CombatRotationConfig, MovementCorrection, PlayerLook, ProcessContext, RequestPriority,
     RotationConfig, RotationCtx, RotationProcessor, RotationTarget, smooth,
 };
-use client::{Client, DirectionalInput, PlayerView, Rotation, Vec3};
+use client::{Client, DVec3, DirectionalInput, PlayerView, Rotation};
 use module::events::Ctx;
 use module::{Module, handlers, module};
 
@@ -298,17 +298,17 @@ fn the_model_blends_with_the_camera() {
 
 #[test]
 fn rotations_and_directions() {
-    let eyes = Vec3::new(1.0, 2.0, 3.0);
+    let eyes = DVec3::new(1.0, 2.0, 3.0);
     for (to, yaw, pitch) in [
-        (Vec3::new(0.0, 0.0, 5.0), 0.0, 0.0),
-        (Vec3::new(-5.0, 0.0, 0.0), 90.0, 0.0),
-        (Vec3::new(5.0, 0.0, 0.0), -90.0, 0.0),
-        (Vec3::new(0.0, -5.0, 5.0), 0.0, 45.0),
-        (Vec3::new(0.0, 5.0, 0.0), -90.0, -90.0),
+        (DVec3::new(0.0, 0.0, 5.0), 0.0, 0.0),
+        (DVec3::new(-5.0, 0.0, 0.0), 90.0, 0.0),
+        (DVec3::new(5.0, 0.0, 0.0), -90.0, 0.0),
+        (DVec3::new(0.0, -5.0, 5.0), 0.0, 45.0),
+        (DVec3::new(0.0, 5.0, 0.0), -90.0, -90.0),
     ] {
         let rotation = Rotation::looking_at(eyes + to, eyes);
         assert_close(rotation, Rotation::new(yaw, pitch));
-        let apart = rotation.direction_vector().along(to, -1.0 / to.length());
+        let apart = rotation.direction_vector() - to.normalize();
         assert!(apart.length() < 1.0e-6, "{rotation:?}");
     }
 }
@@ -384,9 +384,9 @@ fn combat_config_adds_processors() {
 #[test]
 fn aim_box() {
     let entity = AimBox {
-        eyes: Vec3::new(0.0, 1.6, 0.0),
-        min: Vec3::new(-0.3, 0.0, 2.7),
-        max: Vec3::new(0.3, 1.8, 3.3),
+        eyes: DVec3::new(0.0, 1.6, 0.0),
+        min: DVec3::new(-0.3, 0.0, 2.7),
+        max: DVec3::new(0.3, 1.8, 3.3),
     };
     assert!((entity.distance() - 2.7).abs() < 1.0e-9);
     assert!(entity.is_looked_at(Rotation::ZERO, 3.0));

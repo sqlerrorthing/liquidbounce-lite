@@ -4,29 +4,23 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use super::{MovementCorrection, ProcessContext, RotationProcessor};
-use crate::{Rotation, Vec3};
+use crate::{DVec3, Rotation};
 
 /// What a rotation aims at, for the processors that care how far it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AimBox {
     /// The eyes of the player.
-    pub eyes: Vec3,
+    pub eyes: DVec3,
     /// The corner of the entity's box with the lowest coordinates.
-    pub min: Vec3,
+    pub min: DVec3,
     /// The opposite corner.
-    pub max: Vec3,
+    pub max: DVec3,
 }
 
 impl AimBox {
     /// From the eyes to the closest point of the box.
     pub fn distance(&self) -> f64 {
-        let outside = |eyes: f64, min: f64, max: f64| (min - eyes).max(eyes - max).max(0.0);
-        Vec3::new(
-            outside(self.eyes.x, self.min.x, self.max.x),
-            outside(self.eyes.y, self.min.y, self.max.y),
-            outside(self.eyes.z, self.min.z, self.max.z),
-        )
-        .length()
+        self.eyes.distance(self.eyes.clamp(self.min, self.max))
     }
 
     /// Whether `rotation` looks at the box, which is at most `range` away. Walls in

@@ -1,4 +1,4 @@
-use crate::{Rotation, Vec3};
+use crate::{DVec3, Rotation};
 
 /// The movement keys that are down; LiquidBounce's `DirectionalInput`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -71,6 +71,6 @@ pub struct MovementKeys {
 /// What the local player sees from.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PlayerView {
-    pub eyes: Vec3,
+    pub eyes: DVec3,
     pub rotation: Rotation,
 }

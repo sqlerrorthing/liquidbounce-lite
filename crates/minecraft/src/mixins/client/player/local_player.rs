@@ -68,7 +68,7 @@ impl LocalPlayerMixin {
 
     #[inject(method = "move", at = head)]
     fn moved(env: &mut Env, _by: MoverType, movement: Vec3) -> Result<()> {
-        let movement = client::Vec3::new(movement.x(env)?, movement.y(env)?, movement.z(env)?);
+        let movement = client::DVec3::new(movement.x(env)?, movement.y(env)?, movement.z(env)?);
         Client::get().bus().post(PlayerMoveEvent { movement });
         Ok(())
     }

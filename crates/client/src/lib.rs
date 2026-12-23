@@ -16,7 +16,8 @@ use std::sync::OnceLock;
 use events::EventBus;
 use module::ModuleManager;
 
-pub use math::{Rotation, Vec3};
+pub use glam::DVec3;
+pub use math::Rotation;
 pub use movement::{DirectionalInput, MovementKeys, PlayerState, PlayerView};
 use rotation::RotationManager;
 
