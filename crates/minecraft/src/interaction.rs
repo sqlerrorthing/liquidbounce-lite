@@ -283,11 +283,13 @@ pub fn attack(
     if !is_attackable(env, &entity, player)? || !may_attack(env, player, &entity)? {
         return Ok(());
     }
+    // The cooldown starts again with the packet.
+    let critical = keep_sprint && is_critical();
     game_mode.ensure_has_sent_carried_item(env)?;
     let packet = ServerboundAttackPacket::new(env, id)?;
     send(env, player, packet)?;
     if keep_sprint {
-        show_hit(env, player, &entity)?;
+        show_hit(env, player, &entity, critical)?;
     } else if !is_spectator {
         AsRef::<Player>::as_ref(player).attack(env, &entity)?;
     }
@@ -303,8 +305,18 @@ fn is_attackable(env: &mut Env, entity: &Entity, player: &LocalPlayer) -> Result
         && (!is::<AbstractArrow>(env, entity)? || entity.is_attackable(env)?))
 }
 
+/// Whether a hit now is a critical one, if the player does not sprint.
+fn is_critical() -> bool {
+    let client = Client::get();
+    GameWorld.player().is_some_and(|player| {
+        client
+            .combat()
+            .is_critical(&client.timer(), &client.server(), &player)
+    })
+}
+
 /// What of `Player.attack` does not slow the player down: the sparks of a hit.
-fn show_hit(env: &mut Env, player: &LocalPlayer, entity: &Entity) -> Result<()> {
+fn show_hit(env: &mut Env, player: &LocalPlayer, entity: &Entity, is_critical: bool) -> Result<()> {
     let living: &LivingEntity = player.as_ref();
     let fighter: &Player = player.as_ref();
     let own: &Entity = player.as_ref();
@@ -323,12 +335,6 @@ fn show_hit(env: &mut Env, player: &LocalPlayer, entity: &Entity) -> Result<()> 
     if enchanted * charge > 0.0 {
         player.magic_crit(env, entity)?;
     }
-    let client = Client::get();
-    let is_critical = GameWorld.player().is_some_and(|player| {
-        client
-            .combat()
-            .is_critical(&client.timer(), &client.server(), &player)
-    });
     if is_critical {
         let (x, y, z) = (own.get_x(env)?, own.get_y(env)?, own.get_z(env)?);
         let sound = SoundEvents::player_attack_crit(env)?;

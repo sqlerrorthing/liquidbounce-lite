@@ -291,9 +291,13 @@ impl KillAura {
         if self.target_rendering.enabled {
             self.target_rendering.draw(event, target);
         }
+        let in_inventory = self.scene.as_ref().is_some_and(Scene::in_inventory);
+        let is_hidden = in_inventory
+            && !self.ignore_open_inventory
+            && self.range_indicator.respect_inventory_setting;
         if self.range_indicator.enabled
+            && !is_hidden
             && let Some(player) = world.player()
-            && (self.ignore_open_inventory || !self.range_indicator.hides_in_inventory(&player))
         {
             let ranges = Ranges::of(&mut self.range, &player);
             let target = target();

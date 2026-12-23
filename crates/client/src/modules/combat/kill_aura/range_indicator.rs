@@ -90,11 +90,6 @@ impl Ranges {
 
 #[allow(clippy::cast_possible_truncation)]
 impl RangeIndicator {
-    /// Whether an inventory hides it that also stops fights.
-    pub(super) fn hides_in_inventory(&self, player: &LocalPlayer) -> bool {
-        self.respect_inventory_setting && (player.inventory_open || player.chest_open)
-    }
-
     pub(super) fn draw(
         &mut self,
         event: &mut WorldRenderEvent,
