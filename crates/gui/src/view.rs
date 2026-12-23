@@ -1,7 +1,8 @@
 //! The GUI itself: a panel for each category, from which its modules fold out, and from
-//! these their settings.
+//! these their settings. The settings of the client are in a tab of their own.
 
 mod choice;
+mod client;
 mod editor;
 mod hint;
 mod module;
@@ -12,16 +13,19 @@ mod setting;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, ScrollEvent, Styled, Subscription, Task, Window, canvas, div, px,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Render, ScrollEvent, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    canvas, div, px, radians,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, Sizable, h_flex};
@@ -30,6 +34,7 @@ use crate::Look;
 use crate::model::{self, Actions, ModuleState};
 use crate::platform::Shared;
 use choice::Dropdown;
+use client::Tab;
 use editor::Editor;
 use motion::Motion;
 use number::Typing;
@@ -41,8 +46,13 @@ pub(crate) use theme::Assets;
 /// The least room that is enough, in logical pixels.
 pub(crate) const MIN_SIZE: (f32, f32) = (2.0 * panel::WIDTH, 400.0);
 
+/// Of what is above the panels.
+const BAR_HEIGHT: f32 = 44.0;
+
 /// How often to look whether something else has changed a module.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(200);
+
+const SEARCH_MODULES: &str = "Search modules";
 
 /// What the game's thread asks of the GUI.
 pub(crate) enum Command {
@@ -80,13 +90,14 @@ pub(crate) struct ClickGui {
     editors: HashMap<(&'static str, String), Editor>,
     /// The fields to type new items of lists in.
     adding: HashMap<(&'static str, String), Entity<InputState>>,
+    tab: Tab,
     panels: HashMap<Category, Panel>,
     /// The panels that were moved, the last one at the end.
     moved: Vec<Category>,
     /// The modules whose settings show.
     unfolded: HashSet<&'static str>,
-    /// The names of the groups of settings that are folded up.
-    folded: HashSet<String>,
+    /// The names of the settings whose own settings or options show.
+    opened: HashSet<String>,
     dropdown: Option<Dropdown>,
     typing: Option<Typing>,
     motion: Motion,
@@ -112,7 +123,7 @@ impl ClickGui {
     ) -> Self {
         let palette = Palette::new(look.accent);
         palette.apply(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search modules"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_MODULES));
         let search_changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -127,10 +138,11 @@ impl ClickGui {
             states: Vec::new(),
             editors: HashMap::new(),
             adding: HashMap::new(),
+            tab: Tab::default(),
             panels: HashMap::new(),
             moved: Vec::new(),
             unfolded: HashSet::new(),
-            folded: HashSet::new(),
+            opened: HashSet::new(),
             dropdown: None,
             typing: None,
             motion: Motion::default(),
@@ -208,6 +220,14 @@ impl ClickGui {
         self.sync_editors(window, cx);
     }
 
+    fn shows_settings(&self, state: &ModuleState) -> bool {
+        let name = state.module.name();
+        match Tab::of(state.module.info().category) {
+            Tab::Modules => self.unfolded.contains(name) || self.motion.shows(&module::fold(name)),
+            tab @ Tab::Client => self.tab == tab || self.motion.shows(&tab.motion()),
+        }
+    }
+
     /// Makes the controls of the unfolded settings, and gives them the modules' values.
     fn sync_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut editors = std::mem::take(&mut self.editors);
@@ -215,8 +235,7 @@ impl ClickGui {
         let mut kept = HashMap::new();
         for state in &self.states {
             // They also show while they fold up.
-            let name = state.module.name();
-            if !self.unfolded.contains(name) && !self.motion.shows(&module::fold(name)) {
+            if !self.shows_settings(state) {
                 continue;
             }
             visit(&state.settings, "", &mut |path, node| {
@@ -272,46 +291,158 @@ impl ClickGui {
         cx.notify();
     }
 
-    /// Those that have modules.
+    /// Leaves a text field, unless the click was on one.
+    fn leave_field(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.default_prevented() {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    /// Those that have modules, and with them a panel.
     fn categories(&self) -> Vec<Category> {
         let mut categories: Vec<_> = self
             .states
             .iter()
             .map(|state| state.module.info().category)
+            .filter(|category| Tab::of(*category) == Tab::Modules)
             .collect();
         categories.sort_unstable();
         categories.dedup();
         categories
     }
 
-    /// The search field.
-    fn bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// The search and the tabs. While something is searched for, the field covers the tabs.
+    fn bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const WIDTH: f32 = 240.0;
+        const PADDING: f32 = 5.0;
+        const GAP: f32 = 4.0;
+        /// Of the icon, with what is around it.
+        const BUTTON: f32 = BAR_HEIGHT - 2.0 * (PADDING + 1.0);
+        const FIELD: f32 = WIDTH - 2.0 * (PADDING + 1.0) - BUTTON - GAP;
         let palette = self.palette;
-        let is_used = self.search.focus_handle(cx).is_focused(window)
-            || !self.search.read(cx).value().is_empty();
-        let used = self.motion.switch("bar", is_used, window);
+        let is_open = self.is_searching(window, cx);
+        let used = self.motion.switch("search", is_open, window);
+        let width = self.motion.fold("search-width", is_open, window);
+        let field = (used > 0.0).then(|| {
+            div()
+                .id("search-field")
+                .occlude()
+                .absolute()
+                .right(px(PADDING + FIELD * (1.0 - width).max(0.0)))
+                .left(px(PADDING + BUTTON + GAP))
+                .h_full()
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .opacity(used)
+                .cursor_text()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(FIELD))
+                        .child(Input::new(&self.search).small().appearance(false)),
+                )
+        });
         h_flex()
             .id("bar")
             .occlude()
-            .h(px(44.0))
-            .w(px(340.0))
-            .px_2()
+            .relative()
+            .w(px(WIDTH))
+            .h(px(BAR_HEIGHT))
+            .p(px(PADDING))
+            .gap(px(GAP))
             .rounded(px(12.0))
             .border_1()
             .border_color(mix(palette.border, palette.accent.opacity(0.7), used))
             .bg(palette.window)
-            .child(
-                Input::new(&self.search)
-                    .small()
-                    .appearance(false)
-                    .cleanable(true)
-                    .prefix(
-                        Icon::empty()
-                            .path("icons/search.svg")
-                            .size(px(14.0))
-                            .text_color(mix(palette.faint, palette.accent, used)),
-                    ),
-            )
+            .when(is_open, |bar| {
+                // A click next to the text belongs to the field, too.
+                bar.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|gui, _, window, cx| {
+                        gui.start_search(window, cx);
+                        window.prevent_default();
+                    }),
+                )
+            })
+            .child(self.search_button(BUTTON, is_open, used, window, cx))
+            .child(self.tabs(1.0 - used, window, cx))
+            .children(field)
+    }
+
+    /// Starts the search. While there is one, it is a cross that ends it.
+    fn search_button(
+        &self,
+        size: f32,
+        is_open: bool,
+        used: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let palette = self.palette;
+        let hovered = self.motion.hover("search-button", window);
+        let hover = palette.control_hover;
+        let color = mix(palette.muted, palette.text, hovered);
+        // One turns into the other.
+        let icon = |path: &'static str, shown: f32, turn: f32| {
+            Icon::empty()
+                .path(path)
+                .absolute()
+                .size(px(16.0))
+                .text_color(color.opacity(shown))
+                .rotate(radians(FRAC_PI_2 * turn))
+        };
+        let button = h_flex()
+            .id("search-button")
+            .on_hover(Self::hovering("search-button".to_owned(), cx))
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .justify_center()
+            .rounded(px(8.0))
+            .cursor_pointer()
+            .bg(mix(hover.opacity(0.0), hover, hovered))
+            .active(|button| button.opacity(0.8))
+            .on_click(cx.listener(|gui, _, window, cx| gui.toggle_search(window, cx)))
+            .child(icon("icons/search.svg", 1.0 - used, used))
+            .child(icon("icons/close.svg", used, used - 1.0));
+        let does = if is_open {
+            "Leave the search (Esc)"
+        } else {
+            "Search (Ctrl+F)"
+        };
+        hint::hint(button, does, palette)
+    }
+
+    /// Whether the search field shows: while it is typed in, and as long as it has text.
+    fn is_searching(&self, window: &Window, cx: &App) -> bool {
+        let search = self.search.read(cx);
+        search.focus_handle(cx).is_focused(window) || !search.value().is_empty()
+    }
+
+    fn start_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_dropdown(cx);
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+        cx.notify();
+    }
+
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.end_search(window, cx) {
+            self.start_search(window, cx);
+        }
+    }
+
+    /// Returns whether there was a search to end.
+    fn end_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.is_searching(window, cx) {
+            return false;
+        }
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.focus.focus(window, cx);
+        cx.notify();
+        true
     }
 
     /// Follows the mouse over the whole window: the panel under it keeps its events from
@@ -426,13 +557,24 @@ impl Render for ClickGui {
             .track_focus(&self.focus)
             .text_color(palette.text)
             .text_size(px(14.0))
-            .on_key_down(cx.listener(|gui, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && !gui.close_dropdown(cx) {
+            // Before a text field gets it.
+            .capture_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key == "f" && keystroke.modifiers.secondary(cx) {
+                    gui.toggle_search(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && !gui.close_dropdown(cx)
+                    && !gui.end_search(window, cx)
+                {
                     gui.close();
                 }
             }))
             .child(Self::track_drag(cx))
-            .children(self.panels(window, cx))
+            .children(self.tab(window, cx))
             .child(
                 h_flex()
                     .absolute()

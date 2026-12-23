@@ -161,7 +161,12 @@ impl ClickGui {
     }
 
     /// The key, and right next to it what the key does.
-    fn bind(&self, state: &ModuleState, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn bind(
+        &self,
+        state: &ModuleState,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = self.palette;
         let module = state.module.clone();
         let name = module.name();

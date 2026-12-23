@@ -17,7 +17,7 @@ Start with the crate docs: `cargo doc --open`.
 
 ## Running it in the game
 
-Right Shift opens ClickGUI in a world. Each category is a panel: click its title to fold it, drag it to move it. Click a module to toggle it, right-click it for its settings, middle-click it to bind a key. Next to the key, a click switches between Toggle, Hold and Smart. Escape or Right Shift closes the menu.
+Right Shift opens ClickGUI in a world. Each category is a panel: click its title to fold it, drag it to move it. Click a module to toggle it, right-click it for its settings (a click on the name of a group or of a multiple choice unfolds it), middle-click it to bind a key. Next to the key, a click switches between Toggle, Hold and Smart. Ctrl+F or the icon at the top searches, and leaves the search again. The tab `Client` has the settings of the client itself, which are the modules of the category `Client`. Escape or Right Shift closes the menu.
 
 Chams shows entities through walls: as they are, with a picture of your own (`file` is the path of a PNG or JPEG), or with one of nine effects. Which entities count is set in Targets, for all modules, or in `custom_targets`, for Chams only. By default that is players and hostile mobs, but not animals.
 
