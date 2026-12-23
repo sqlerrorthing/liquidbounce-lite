@@ -44,7 +44,9 @@
 
 mod config;
 mod correction;
+mod finding;
 mod manager;
+mod point;
 mod processor;
 pub mod smooth;
 mod target;
@@ -52,6 +54,11 @@ mod target;
 pub use crate::request::RequestPriority;
 pub use config::{CombatRotationConfig, RotationConfig};
 pub use correction::MovementCorrection;
+pub use finding::{Reachable, can_see_box, look_at_box};
 pub use manager::{PlayerLook, RotationCtx, RotationManager};
+pub use point::{
+    AimPoint, BoxPart, DelayedPoint, DynamicOffset, ExemptBestHitVector, GaussianOffset, LazyPoint,
+    PointTracker,
+};
 pub use processor::{Fail, ProcessContext, RotationProcessor, ShortStop};
 pub use target::{AimBox, RotationTarget};

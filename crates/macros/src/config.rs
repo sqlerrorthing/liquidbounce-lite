@@ -72,6 +72,7 @@ struct FieldOpts {
     default: Option<Expr>,
     skip: bool,
     listener: bool,
+    flatten: bool,
     on_changed: Option<Path>,
     visible: Option<Path>,
     is_default_variant: bool,
@@ -112,6 +113,8 @@ impl FieldOpts {
                     opts.skip = true;
                 } else if meta.path.is_ident("listener") {
                     opts.listener = true;
+                } else if meta.path.is_ident("flatten") {
+                    opts.flatten = true;
                 } else if meta.path.is_ident("on_changed") {
                     opts.on_changed = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("visible") {
@@ -259,6 +262,21 @@ fn derive_struct(
         if fopts.listener {
             continue;
         }
+        if fopts.flatten {
+            refs.push(quote!(fields.extend(#c::Group::fields(&self.#field_ident));));
+            muts.push(quote!(fields.extend(#c::Group::fields_mut(&mut self.#field_ident));));
+            on_changed.push(quote! {
+                if #c::Group::fields(&self.#field_ident).iter().any(|f| ::core::ptr::eq(f.field(), field)) {
+                    #c::Group::changed(&mut self.#field_ident, field);
+                }
+            });
+            visible.push(quote! {
+                if !#c::Group::is_visible(&self.#field_ident, field) {
+                    return false;
+                }
+            });
+            continue;
+        }
 
         let raw = field_ident.to_string();
         let raw = raw.strip_prefix("r#").unwrap_or(&raw).to_owned();
@@ -310,8 +328,8 @@ fn derive_struct(
             });
         }
         keys.push(binary_key.unwrap_or(key));
-        refs.push(quote!(#c::FieldRef::new(&#field_static, &self.#field_ident)));
-        muts.push(quote!(#c::FieldMut::new(&#field_static, &mut self.#field_ident)));
+        refs.push(quote!(fields.push(#c::FieldRef::new(&#field_static, &self.#field_ident));));
+        muts.push(quote!(fields.push(#c::FieldMut::new(&#field_static, &mut self.#field_ident));));
     }
 
     let key_count = keys.len();
@@ -336,11 +354,15 @@ fn derive_struct(
             #[automatically_derived]
             impl #c::Group for #ident {
                 fn fields(&self) -> ::std::vec::Vec<#c::FieldRef<'_>> {
-                    ::std::vec![#(#refs),*]
+                    let mut fields = ::std::vec::Vec::new();
+                    #(#refs)*
+                    fields
                 }
 
                 fn fields_mut(&mut self) -> ::std::vec::Vec<#c::FieldMut<'_>> {
-                    ::std::vec![#(#muts),*]
+                    let mut fields = ::std::vec::Vec::new();
+                    #(#muts)*
+                    fields
                 }
 
                 fn changed(&mut self, field: &'static #c::Field) {

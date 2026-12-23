@@ -52,6 +52,21 @@ impl Color {
         self.a = a;
         self
     }
+
+    /// The color at `t` between this one (0) and `other` (1).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn interpolate_to(self, other: Self, t: f32) -> Self {
+        let mix = |from: u8, to: u8| {
+            let (from, to) = (f32::from(from), f32::from(to));
+            (from + (to - from) * t) as u8
+        };
+        Self {
+            r: mix(self.r, other.r),
+            g: mix(self.g, other.g),
+            b: mix(self.b, other.b),
+            a: mix(self.a, other.a),
+        }
+    }
 }
 
 impl Default for Color {

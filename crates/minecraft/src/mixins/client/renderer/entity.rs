@@ -4,6 +4,7 @@ mod entity_render_dispatcher;
 mod falling_block_renderer;
 pub mod layers;
 mod living_entity_renderer;
+pub mod player;
 pub mod state;
 
 pub use entity_render_dispatcher::EntityRenderDispatcherMixin;

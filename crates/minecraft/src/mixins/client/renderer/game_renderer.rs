@@ -4,10 +4,10 @@ use patchit::Result;
 use patchit::prelude::*;
 
 use crate::anti_blind::hides;
-use crate::camera;
 use crate::net::minecraft::client::renderer::GameRenderer;
 use crate::net::minecraft::client::{CameraType, DeltaTracker};
 use crate::player::{local_player, turn_camera};
+use crate::{camera, shapes};
 
 #[mixin(target = GameRenderer)]
 pub struct GameRendererMixin;
@@ -36,6 +36,27 @@ impl GameRendererMixin {
             Some(player) => turn_camera(env, &player, rotation),
             None => Ok(()),
         }
+    }
+
+    #[inject(
+        method = "extract",
+        at = invoke("Lnet/minecraft/client/renderer/extract/LevelExtractor;extract(Lnet/minecraft/client/DeltaTracker;Lnet/minecraft/client/Camera;F)V", shift = after)
+    )]
+    fn remember_camera(&self, env: &mut Env, delta: DeltaTracker, _advances: bool) -> Result<()> {
+        shapes::set_camera(env, self, &delta)
+    }
+
+    #[inject(
+        method = "renderLevel",
+        at = invoke("Lnet/minecraft/client/renderer/LevelRenderer;render(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Lorg/joml/Vector4f;ZZ)V", shift = after)
+    )]
+    fn draw_in_world(env: &mut Env) {
+        shapes::draw_world(env);
+    }
+
+    #[inject(method = "renderLevel", at = tail)]
+    fn draw_over_world(env: &mut Env) {
+        shapes::draw_overlay(env);
     }
 
     /// How much a portal or nausea distorts the world.

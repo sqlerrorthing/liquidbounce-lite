@@ -35,6 +35,22 @@ impl DirectionalInput {
         }
     }
 
+    /// These keys, and those that move the player towards what is `degrees` to the right of
+    /// where it looks; LiquidBounce's `getDirectionalInputForDegrees`.
+    pub fn towards(mut self, degrees: f32) -> Self {
+        /// How far next to a direction is still that direction only.
+        const DEAD_ANGLE: f32 = 20.0;
+
+        let angle = degrees.abs();
+        self.forwards |= angle < 90.0 - DEAD_ANGLE;
+        self.backwards |= angle > 90.0 + DEAD_ANGLE;
+        if DEAD_ANGLE < angle && angle < 180.0 - DEAD_ANGLE {
+            self.right |= degrees > 0.0;
+            self.left |= degrees < 0.0;
+        }
+        self
+    }
+
     /// The yaw the player moves towards when facing `yaw`; LiquidBounce's
     /// `getMovementDirectionOfInput`.
     pub fn movement_yaw(self, yaw: f32) -> f32 {
