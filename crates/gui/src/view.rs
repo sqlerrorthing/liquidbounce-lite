@@ -6,6 +6,7 @@ mod editor;
 mod hint;
 mod module;
 mod motion;
+mod number;
 mod panel;
 mod setting;
 mod theme;
@@ -31,6 +32,7 @@ use crate::platform::Shared;
 use choice::Dropdown;
 use editor::Editor;
 use motion::Motion;
+use number::Typing;
 use panel::Panel;
 use theme::{Palette, mix};
 
@@ -86,6 +88,7 @@ pub(crate) struct ClickGui {
     /// The names of the groups of settings that are folded up.
     folded: HashSet<String>,
     dropdown: Option<Dropdown>,
+    typing: Option<Typing>,
     motion: Motion,
     /// The module that gets the next key.
     capturing: Option<&'static str>,
@@ -129,6 +132,7 @@ impl ClickGui {
             unfolded: HashSet::new(),
             folded: HashSet::new(),
             dropdown: None,
+            typing: None,
             motion: Motion::default(),
             capturing: None,
             search,
@@ -146,6 +150,7 @@ impl ClickGui {
                 self.refreshing = None;
                 self.drag = None;
                 self.dropdown = None;
+                self.typing = None;
                 self.capture(None);
                 window.blur(cx);
             }
