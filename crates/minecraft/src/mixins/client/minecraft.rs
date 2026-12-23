@@ -60,6 +60,12 @@ impl MinecraftMixin {
         Ok(())
     }
 
+    /// Asked before each tick of a frame.
+    #[modify_expression_value(method = "runTick", at = invoke("Ljava/lang/Math;min(II)I"))]
+    fn frame_ticks(ticks: i32, #[local(name = "i")] index: i32) -> i32 {
+        Client::get().timer().frame_ticks(ticks, index)
+    }
+
     /// Modules may need the hands for something else.
     #[inject(method = "startAttack", at = head, cancellable)]
     fn pause_attacks(&self, env: &mut Env, ci: &CallbackInfoReturnable<bool>) -> Result<()> {

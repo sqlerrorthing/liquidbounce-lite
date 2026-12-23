@@ -69,6 +69,7 @@ const CLASSES: &[&str] = &[
     "net.minecraft.client.gui.screens.Overlay",
     "net.minecraft.client.gui.screens.Screen",
     "net.minecraft.client.gui.screens.inventory.AbstractContainerScreen",
+    "net.minecraft.client.gui.screens.inventory.ContainerScreen",
     "net.minecraft.client.gui.screens.inventory.InventoryScreen",
     "net.minecraft.client.input.KeyEvent",
     "net.minecraft.client.input.MouseButtonInfo",
