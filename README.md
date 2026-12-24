@@ -4,6 +4,8 @@
 ![Minecraft 26.3](https://img.shields.io/badge/Minecraft-26.3-62b47a)
 ![Rust 1.100+](https://img.shields.io/badge/Rust-1.100%2B-dea584?logo=rust&logoColor=white)
 
+<img width="2560" height="1369" alt="javaw_Gd6wtIfYve" src="https://github.com/user-attachments/assets/2e221b2b-ef72-4050-acb6-ba374910edaf" />
+
 [LiquidBounce](https://github.com/CCBlueX/LiquidBounce) for Minecraft, ported to Rust. It is a native library that loads into the game, even one that is already running.
 
 Right Shift opens the menu in a world.
