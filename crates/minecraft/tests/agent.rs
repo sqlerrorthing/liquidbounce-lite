@@ -24,6 +24,7 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.multiplayer.MultiPlayerGameMode", 6),
     ("net.minecraft.client.particle.ParticleEngine", 1),
     ("net.minecraft.client.player.ClientInput", 1),
+    ("net.minecraft.client.player.FirstPersonHandsAndItems", 2),
     ("net.minecraft.client.player.KeyboardInput", 1),
     ("net.minecraft.client.player.LocalPlayer", 27),
     (
