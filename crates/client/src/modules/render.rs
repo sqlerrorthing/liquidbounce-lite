@@ -8,7 +8,7 @@ mod freecam;
 mod full_bright;
 mod rotations;
 pub mod silent_hotbar;
-pub mod true_sight;
+mod true_sight;
 
 pub use anti_blind::{AntiBlind, DoRender};
 pub use chams::Chams;
@@ -17,3 +17,4 @@ pub use free_look::{FreeLook, LookFrom};
 pub use freecam::{Camera, CameraInteract, CancelOn, FreeCam};
 pub use full_bright::{FullBright, FullBrightMode, Gamma};
 pub use rotations::{BodyPart, Rotations};
+pub use true_sight::{Sight, TrueSight};

@@ -14,7 +14,7 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.gui.Hud", 11),
     ("net.minecraft.client.gui.components.BossHealthOverlay", 1),
     ("net.minecraft.client.gui.screens.Screen", 1),
-    ("net.minecraft.client.multiplayer.ClientLevel", 5),
+    ("net.minecraft.client.multiplayer.ClientLevel", 6),
     ("net.minecraft.client.multiplayer.ClientPacketListener", 14),
     ("net.minecraft.client.multiplayer.LevelLoadTracker", 1),
     (
@@ -62,7 +62,7 @@ const TARGETS: &[(&str, usize)] = &[
     ),
     (
         "net.minecraft.client.renderer.entity.LivingEntityRenderer",
-        7,
+        12,
     ),
     ("net.minecraft.client.renderer.entity.layers.CapeLayer", 1),
     (
@@ -81,6 +81,7 @@ const TARGETS: &[(&str, usize)] = &[
         "net.minecraft.client.renderer.entity.layers.ItemInHandLayer",
         2,
     ),
+    ("net.minecraft.client.renderer.entity.layers.RenderLayer", 2),
     (
         "net.minecraft.client.renderer.entity.player.AvatarRenderer",
         1,

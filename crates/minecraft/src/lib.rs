@@ -37,6 +37,7 @@ mod shapes;
 mod simulation;
 mod status;
 mod target;
+mod true_sight;
 mod weapon;
 mod world;
 
