@@ -10,6 +10,7 @@ use client::{MovementKeys, PlayerStatus, UsedItem};
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
+use crate::java::java;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::Holder;
@@ -100,7 +101,7 @@ pub fn update_equipment(env: &mut Env, minecraft: &Minecraft, player: &LocalPlay
 }
 
 fn equipment(env: &mut Env, player: &LocalPlayer) -> Result<Equipment> {
-    let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
+    let inventory = java!(env, player.to::<Player>().get_inventory());
     let mut hotbar = [Stack::default(); 9];
     for (slot, stack) in (0..).zip(&mut hotbar) {
         let item = inventory.get_item(env, slot)?;
