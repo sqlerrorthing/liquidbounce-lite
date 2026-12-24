@@ -10,7 +10,7 @@ use patchit::jni::JavaVM;
 use patchit::prelude::*;
 use patchit::{Env, Error, Result};
 
-use crate::java::{JavaList, JavaOptional};
+use crate::java::{JavaList, JavaOptional, java};
 use crate::keys::is_held;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::multiplayer::ClientLevel;
@@ -397,7 +397,7 @@ impl Game<'_> {
             age: unsigned(entity.tick_count(env)?),
             ..Default::default()
         };
-        if let Ok(living) = env.as_cast::<LivingEntity>(entity) {
+        if let Some(living) = java!(env, entity.try_to::<LivingEntity>()) {
             read.health = living.get_health(env)?;
             read.max_health = living.get_max_health(env)?;
             read.absorption = living.get_absorption_amount(env)?;

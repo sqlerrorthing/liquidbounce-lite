@@ -5,7 +5,8 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Block, Expr, ExprCall, ExprMethodCall, ExprTry, GenericArgument, Ident, Path, Stmt, Token, Type,
+    Block, Expr, ExprCall, ExprMethodCall, ExprTry, GenericArgument, Ident, Lifetime, Path, Stmt,
+    Token, Type,
 };
 
 /// `env, expression`
@@ -30,6 +31,8 @@ struct Lowered {
     /// Whether it makes a new value. Otherwise it is one of the caller's, which is only
     /// borrowed.
     owned: bool,
+    /// Whether it leaves the chain with `None` if a `.try_to::<Class>()` fails.
+    tries: bool,
 }
 
 struct Lowering {
@@ -48,9 +51,12 @@ pub fn expand(input: TokenStream, cast: Path) -> syn::Result<TokenStream> {
         cast,
         before: Vec::new(),
     };
-    let Lowered { tokens, .. } = lowering.lower(&chain)?;
+    let Lowered { tokens, tries, .. } = lowering.lower(&chain)?;
     let before = lowering.before;
-    Ok(if before.is_empty() {
+    Ok(if tries {
+        let chain = chain_label();
+        quote!(#chain: { #(#before)* ::core::option::Option::Some(#tokens) })
+    } else if before.is_empty() {
         tokens
     } else {
         quote!({ #(#before)* #tokens })
@@ -59,9 +65,10 @@ pub fn expand(input: TokenStream, cast: Path) -> syn::Result<TokenStream> {
 
 impl Lowering {
     fn lower(&mut self, expr: &Expr) -> syn::Result<Lowered> {
-        let owned = |tokens| Lowered {
+        let owned = |tokens, tries| Lowered {
             tokens,
             owned: true,
+            tries,
         };
         Ok(match expr {
             Expr::Paren(paren) => self.lower(&paren.expr)?,
@@ -69,19 +76,24 @@ impl Lowering {
             Expr::Reference(reference) => {
                 let and = &reference.and_token;
                 let mutability = &reference.mutability;
-                let tokens = self.lower(&reference.expr)?.tokens;
+                let Lowered { tokens, tries, .. } = self.lower(&reference.expr)?;
                 Lowered {
                     tokens: quote!(#and #mutability #tokens),
                     owned: false,
+                    tries,
                 }
             }
-            Expr::MethodCall(call) => match cast_target(call)? {
-                Some(target) => self.cast(&call.receiver, target)?,
-                None => owned(self.method(call)?),
+            Expr::MethodCall(call) => match Cast::parse(call)? {
+                Some(cast) => self.cast(&call.receiver, &cast)?,
+                None => {
+                    let receiver = self.lower(&call.receiver)?;
+                    let tries = receiver.tries;
+                    owned(self.method(receiver, call)?, tries)
+                }
             },
-            Expr::Call(call) => owned(self.function(call)?),
+            Expr::Call(call) => owned(self.function(call)?, false),
             Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
-                owned(rust(&block.block))
+                owned(rust(&block.block), false)
             }
             _ => {
                 if let Some(error) = find_call(expr) {
@@ -90,14 +102,15 @@ impl Lowering {
                 Lowered {
                     tokens: expr.to_token_stream(),
                     owned: false,
+                    tries: false,
                 }
             }
         })
     }
 
-    fn method(&mut self, call: &ExprMethodCall) -> syn::Result<TokenStream> {
-        let receiver = self.lower(&call.receiver)?;
-        let receiver = if receiver.owned && call.args.iter().any(needs_env) {
+    fn method(&mut self, receiver: Lowered, call: &ExprMethodCall) -> syn::Result<TokenStream> {
+        let evaluates = receiver.owned || receiver.tries;
+        let receiver = if evaluates && call.args.iter().any(needs_env) {
             // Java evaluates it before the arguments.
             self.store(&receiver.tokens)
         } else {
@@ -118,7 +131,13 @@ impl Lowering {
     fn args(&mut self, args: &Punctuated<Expr, Token![,]>) -> syn::Result<Vec<TokenStream>> {
         args.iter()
             .map(|arg| {
-                let tokens = self.lower(arg)?.tokens;
+                let Lowered { tokens, tries, .. } = self.lower(arg)?;
+                if tries {
+                    return Err(syn::Error::new(
+                        arg.span(),
+                        "`.try_to` makes an `Option`, which Java does not take as an argument",
+                    ));
+                }
                 Ok(if needs_env(arg) {
                     self.store(&tokens)
                 } else {
@@ -128,28 +147,45 @@ impl Lowering {
             .collect()
     }
 
-    fn cast(&mut self, object: &Expr, target: &Type) -> syn::Result<Lowered> {
-        let object = self.lower(object)?;
-        let owned = object.owned;
-        let (object, method) = if owned {
-            (object.tokens, quote!(owned))
-        } else {
-            let object = object.tokens;
-            (quote!(&#object), quote!(borrowed))
+    fn cast(&mut self, object: &Expr, cast: &Cast<'_>) -> syn::Result<Lowered> {
+        let Lowered {
+            tokens: object,
+            owned,
+            tries,
+        } = self.lower(object)?;
+        let (object, method) = match (owned, cast.tries) {
+            (true, false) => (object, quote!(owned)),
+            (true, true) => (object, quote!(try_owned)),
+            (false, false) => (quote!(&#object), quote!(borrowed)),
+            (false, true) => (quote!(&#object), quote!(try_borrowed)),
         };
-        let (env, cast) = (&self.env, &self.cast);
+        let (env, target, path) = (&self.env, cast.target, &self.cast);
         let object_ident = Ident::new("object", Span::mixed_site());
         let direction = Ident::new("direction", Span::mixed_site());
+        let mut result = quote!(#direction.#method::<_, #target>(#env, #object_ident)?);
+        if cast.tries {
+            let chain = chain_label();
+            result = quote! {
+                match #result {
+                    ::core::option::Option::Some(#object_ident) => #object_ident,
+                    ::core::option::Option::None => break #chain ::core::option::Option::None,
+                }
+            };
+        }
         // Unlike a variable, what is matched on lives as long as the whole chain.
         let tokens = quote!(match #object {
             #object_ident => {
                 #[allow(unused_imports)]
-                use #cast::{IsDown as _, IsUp as _};
-                let #direction = (&#cast::Probe::<_, #target>::of(&#object_ident)).direction();
-                #direction.#method::<_, #target>(#env, #object_ident)?
+                use #path::{IsDown as _, IsUp as _};
+                let #direction = (&#path::Probe::<_, #target>::of(&#object_ident)).direction();
+                #result
             }
         });
-        Ok(Lowered { tokens, owned })
+        Ok(Lowered {
+            tokens,
+            owned,
+            tries: tries || cast.tries,
+        })
     }
 
     /// Evaluates something before the expression, and returns the variable it is in.
@@ -160,22 +196,35 @@ impl Lowering {
     }
 }
 
-/// The type of `.to::<Type>()`.
-fn cast_target(call: &ExprMethodCall) -> syn::Result<Option<&Type>> {
-    if call.method != "to" {
-        return Ok(None);
-    }
-    let types = call.turbofish.as_ref().map(|types| &types.args);
-    match types.and_then(|types| types.first()) {
-        Some(GenericArgument::Type(target))
-            if call.args.is_empty() && types.is_some_and(|types| types.len() == 1) =>
-        {
-            Ok(Some(target))
+/// The block around a chain that a failed `.try_to::<Class>()` leaves.
+fn chain_label() -> Lifetime {
+    Lifetime::new("'chain", Span::mixed_site())
+}
+
+/// `.to::<Class>()` or `.try_to::<Class>()`.
+struct Cast<'a> {
+    target: &'a Type,
+    tries: bool,
+}
+
+impl<'a> Cast<'a> {
+    fn parse(call: &'a ExprMethodCall) -> syn::Result<Option<Self>> {
+        let tries = call.method == "try_to";
+        if !tries && call.method != "to" {
+            return Ok(None);
         }
-        _ => Err(syn::Error::new(
-            call.method.span(),
-            "a cast is written `.to::<Class>()`",
-        )),
+        let types = call.turbofish.as_ref().map(|types| &types.args);
+        match types.and_then(|types| types.first()) {
+            Some(GenericArgument::Type(target))
+                if call.args.is_empty() && types.is_some_and(|types| types.len() == 1) =>
+            {
+                Ok(Some(Self { target, tries }))
+            }
+            _ => Err(syn::Error::new(
+                call.method.span(),
+                format!("a cast is written `.{}::<Class>()`", call.method),
+            )),
+        }
     }
 }
 
@@ -273,5 +322,7 @@ mod tests {
         assert!(error.contains("`?` already"), "{error}");
         let error = expanded(quote!(env, list.get(0).to(Slot))).unwrap_err();
         assert!(error.contains(".to::<Class>()"), "{error}");
+        let error = expanded(quote!(env, list.add(&a.try_to::<Slot>()))).unwrap_err();
+        assert!(error.contains("`Option`"), "{error}");
     }
 }
