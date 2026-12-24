@@ -8,6 +8,27 @@ use patchit::{Env, Result};
 
 use crate::net::minecraft::client::Minecraft;
 
+#[doc(hidden)]
+pub mod cast;
+
+/// Calls methods of Java objects in a chain, without `env` and `?` at every one of them.
+///
+/// ```ignore
+/// let stack = java!(env, player.to::<Player>()
+///     .get_inventory()
+///     .get_non_equipment_items().to::<JavaList>()
+///     .get(index).to::<ItemStack>());
+/// ```
+///
+/// * Every call is one of Java, static ones (`Minecraft::get_instance()`) too. It gets `env`
+///   as its first argument and a `?` behind it, so the function around it returns the errors.
+/// * `.to::<Class>()` casts, up or down. Only a cast down looks at the object, and is an
+///   error if it is something else. What the chain starts with stays usable: a variable is
+///   borrowed.
+/// * Arguments are chains too: `equipment.set(&slot, &from.get_item_by_slot(&slot).copy())`.
+/// * Rust code with calls goes in braces, and may use `env`: `inventory.get_item({ slot()? })`.
+pub use macros::java;
+
 patchit::java_class! {
     pub JavaList => java.util.List,
     methods {

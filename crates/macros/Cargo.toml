@@ -1,6 +1,6 @@
 [package]
 name = "macros"
-description = "Derive and attribute macros for the events, configuration and module crates"
+description = "Derive and attribute macros for the events, configuration, module and minecraft crates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

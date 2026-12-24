@@ -5,6 +5,7 @@ use client::{Client, Rotation};
 use patchit::{Env, Result};
 
 use crate::interaction;
+use crate::java::java;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::{BlockPos, Direction, Holder};
@@ -87,8 +88,10 @@ fn run_action(
             send(env, player, packet)?;
         }
         PlayerAction::SwitchSlotAndBack => {
-            let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
-            let slot = inventory.get_selected_slot(env)?;
+            let slot = java!(
+                env,
+                player.to::<Player>().get_inventory().get_selected_slot()
+            );
             for slot in [(slot + 1) % HOTBAR_SLOTS, slot] {
                 let packet = ServerboundSetCarriedItemPacket::new_int(env, slot)?;
                 send(env, player, packet)?;
@@ -116,8 +119,11 @@ fn run_action(
             }
         }
         PlayerAction::SwapHands => {
-            let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
-            let slot = MENU_HOTBAR + inventory.get_selected_slot(env)?;
+            let slot = java!(
+                env,
+                player.to::<Player>().get_inventory().get_selected_slot()
+            );
+            let slot = MENU_HOTBAR + slot;
             swap(env, minecraft, player, slot, SWAP_WITH_OFFHAND)?;
         }
     }
@@ -126,9 +132,13 @@ fn run_action(
 
 /// Plays the sound of a button where the player is.
 fn play_click(env: &mut Env, player: &LocalPlayer, volume: f32, pitch: f32) -> Result<()> {
-    let sound = SoundEvents::ui_button_click(env)?;
-    let sound = env.cast_local::<Holder>(sound)?.value(env)?;
-    let sound = env.cast_local::<SoundEvent>(sound)?;
+    let sound = java!(
+        env,
+        SoundEvents::ui_button_click()
+            .to::<Holder>()
+            .value()
+            .to::<SoundEvent>()
+    );
     let own: &Entity = player.as_ref();
     let category = own.get_sound_source(env)?;
     let (x, y, z) = (own.get_x(env)?, own.get_y(env)?, own.get_z(env)?);
@@ -148,8 +158,13 @@ fn swap(
     hotbar: i32,
 ) -> Result<()> {
     let player: &Player = player.as_ref();
-    let menu = player.inventory_menu(env)?;
-    let menu = AsRef::<AbstractContainerMenu>::as_ref(&menu).container_id(env)?;
+    let menu = java!(
+        env,
+        player
+            .inventory_menu()
+            .to::<AbstractContainerMenu>()
+            .container_id()
+    );
     let input = ContainerInput::swap(env)?;
     let game_mode = minecraft.game_mode(env)?;
     game_mode.handle_container_input(env, menu, slot, hotbar, &input, player)?;
@@ -160,10 +175,10 @@ fn swap(
 pub fn send_slot(env: &mut Env, player: &LocalPlayer) -> Result<()> {
     let slot = match silent_slot() {
         Some(slot) => slot,
-        None => {
-            let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
-            inventory.get_selected_slot(env)?
-        }
+        None => java!(
+            env,
+            player.to::<Player>().get_inventory().get_selected_slot()
+        ),
     };
     let packet = ServerboundSetCarriedItemPacket::new_int(env, slot)?;
     send(env, player, packet)

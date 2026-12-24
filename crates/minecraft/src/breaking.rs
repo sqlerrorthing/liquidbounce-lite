@@ -11,7 +11,7 @@ use patchit::jni::{jni_sig, jni_str};
 use patchit::prelude::*;
 use patchit::{Env, Error, Result};
 
-use crate::java::define_class;
+use crate::java::{define_class, java};
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::registries::BuiltInRegistries;
@@ -68,14 +68,18 @@ pub fn break_block(
         return Ok(());
     }
     let level = minecraft.level(env)?;
-    let state = AsRef::<Level>::as_ref(&level).get_block_state(env, position)?;
-    let block = AsRef::<BlockBehaviour_BlockStateBase>::as_ref(&state).get_block(env)?;
-    let block = BuiltInRegistries::block(env)?.get_key(env, &block)?;
-    let block = block.to_string(env)?.to_string();
+    let state = java!(env, level.to::<Level>().get_block_state(position));
+    let block = java!(
+        env,
+        BuiltInRegistries::block()
+            .get_key(&state.to::<BlockBehaviour_BlockStateBase>().get_block())
+            .to_string()
+    );
+    let block = block.to_string();
 
     let entity: &Entity = player.as_ref();
     let age = unsigned(entity.tick_count(env)?);
-    let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
+    let inventory = java!(env, player.to::<Player>().get_inventory());
     let mut slots = [Tool::default(); 36];
     for (slot, tool) in (0..).zip(&mut slots) {
         *tool = env.with_local_frame(32, |env| {
