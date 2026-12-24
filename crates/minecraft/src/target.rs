@@ -42,7 +42,9 @@ pub fn entity_status(env: &mut Env, entity: &Entity, player: &LocalPlayer) -> Re
         kind,
         category: category(env, entity)?,
         own,
-        own_visible: !camera.is_first_person(env)? || camera::is_free(),
+        own_visible: !camera.is_first_person(env)?
+            || camera::is_free()
+            || camera::free_look().is_some(),
         living,
         alive: entity.is_alive(env)?,
         invisible: entity.is_invisible(env)?,

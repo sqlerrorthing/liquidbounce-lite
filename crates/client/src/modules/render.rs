@@ -3,6 +3,7 @@
 mod anti_blind;
 pub mod chams;
 mod clickgui;
+mod free_look;
 mod freecam;
 mod full_bright;
 mod rotations;
@@ -10,6 +11,7 @@ mod rotations;
 pub use anti_blind::{AntiBlind, DoRender};
 pub use chams::Chams;
 pub use clickgui::ClickGui;
+pub use free_look::{FreeLook, LookFrom};
 pub use freecam::{Camera, CameraInteract, CancelOn, FreeCam};
 pub use full_bright::{FullBright, FullBrightMode, Gamma};
 pub use rotations::{BodyPart, Rotations};

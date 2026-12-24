@@ -40,6 +40,8 @@ impl CameraMixin {
     ) -> Result<(f32, f32)> {
         let entity = self.entity_field(env)?;
         Ok(match camera::free_camera(env, &entity)? {
+            // `look_freely` turns it.
+            Some(_) if camera::free_look().is_some() => (yaw, pitch),
             Some(camera) => (camera.rotation.yaw, camera.rotation.pitch),
             None => (yaw, pitch),
         })
@@ -86,6 +88,25 @@ impl CameraMixin {
             }
             None => (original,),
         })
+    }
+
+    /// Turns the camera away from the player's rotation. What the game does next, it does
+    /// from there: turning around for the view from the front, and moving back.
+    #[inject(
+        method = "alignWithEntity",
+        at = invoke("Lnet/minecraft/client/Camera;setPosition(DDD)V", shift = after)
+    )]
+    fn look_freely(&self, env: &mut Env, _partial_ticks: f32) -> Result<()> {
+        camera::look_freely(env, self)
+    }
+
+    /// The same in a minecart.
+    #[inject(
+        method = "alignWithEntity",
+        at = invoke("Lnet/minecraft/client/Camera;setPosition(Lnet/minecraft/world/phys/Vec3;)V", shift = after)
+    )]
+    fn look_freely_in_minecart(&self, env: &mut Env, _partial_ticks: f32) -> Result<()> {
+        camera::look_freely(env, self)
     }
 
     /// Shows the player's body.

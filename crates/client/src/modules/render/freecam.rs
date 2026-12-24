@@ -10,9 +10,6 @@ use crate::event::{
 use crate::rotation::{RequestPriority, RotationConfig, RotationCtx};
 use crate::{DVec3, MovementKeys, PlayerView, Rotation};
 
-/// Degrees for each step of the mouse, as the game turns the player.
-const MOUSE_STEP: f32 = 0.15;
-
 /// What turns the module off.
 #[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelOn {
@@ -108,11 +105,8 @@ impl FreeCam {
     #[on]
     fn turn(&mut self, event: &mut MouseRotationEvent) {
         if let Some(camera) = &mut self.camera {
-            #[allow(clippy::cast_possible_truncation)]
-            let step = |delta: f64| delta as f32 * MOUSE_STEP;
-            camera.rotation = camera
-                .rotation
-                .turned(step(event.delta_x), step(event.delta_y));
+            let turn = event.turn();
+            camera.rotation = camera.rotation.turned(turn.yaw, turn.pitch);
             event.cancelled = true;
         }
     }

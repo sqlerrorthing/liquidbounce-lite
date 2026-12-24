@@ -7,6 +7,7 @@ use parking_lot::Mutex;
 
 use super::{MovementCorrection, ProcessContext, RequestPriority, RotationTarget};
 use crate::event::RotationUpdateEvent;
+use crate::math::{DEGREES_PER_DELTA, mouse_turn};
 use crate::request::RequestHandler;
 use crate::{DVec3, PlayerView, Rotation};
 
@@ -43,9 +44,6 @@ fn mouse_step(sensitivity: f64) -> f64 {
     let factor = sensitivity * 0.6 + 0.2;
     f64::from((factor * factor * factor * 8.0) as f32 * DEGREES_PER_DELTA)
 }
-
-/// `Entity.turn` multiplies the cursor's movement by this.
-const DEGREES_PER_DELTA: f32 = 0.15;
 
 #[derive(Default)]
 struct State {
@@ -297,8 +295,8 @@ impl RotationManager {
         if !state.changes_look() {
             return;
         }
-        let [yaw, pitch] = [cursor_x, cursor_y].map(|delta| delta as f32 * DEGREES_PER_DELTA);
-        let turn = |rotation: Rotation| rotation.turned(yaw, pitch);
+        let delta = mouse_turn(cursor_x, cursor_y);
+        let turn = |rotation: Rotation| rotation.turned(delta.yaw, delta.pitch);
         state.current = state.current.map(turn);
         state.last = state.last.map(turn);
         state.last_model = state.last_model.map(turn);
