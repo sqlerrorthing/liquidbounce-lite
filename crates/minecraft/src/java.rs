@@ -25,6 +25,9 @@ pub mod cast;
 /// * `.to::<Class>()` casts, up or down. Only a cast down looks at the object, and is an
 ///   error if it is something else. What the chain starts with stays usable: a variable is
 ///   borrowed.
+/// * `.try_to::<Class>()` is Kotlin's `as?`: the chain makes an `Option`, `None` if the object
+///   is something else or null. Calls behind it only happen if it is not, like with `?.`:
+///   `java!(env, entity.try_to::<LivingEntity>().get_health())` is an `Option<f32>`.
 /// * Arguments are chains too: `equipment.set(&slot, &from.get_item_by_slot(&slot).copy())`.
 /// * Rust code with calls goes in braces, and may use `env`: `inventory.get_item({ slot()? })`.
 pub use macros::java;
