@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use client::hud::{HorizontalAnchor, HudData, HudPlayer, HudState, Placement, VerticalAnchor};
 use client::modules::render::Hud;
-use configuration::{Color, Config, MultiChoice, Toggleable};
+use configuration::{Axis, Color, Config, Curve, MultiChoice, Toggleable};
 use gui::{CursorStyle, Gui, Instance, Kind, Look};
 use module::events::EventBus;
 use module::{
@@ -67,6 +67,8 @@ impl Module for KillAura {}
 pub struct Fly {
     #[config(default = 1.0)]
     speed: f32,
+    #[config(y = Axis::new("Height", 0.0..=100.0), default = Curve::new([(1.0, 50.0)]))]
+    climb: Curve,
 }
 
 impl Module for Fly {}
@@ -379,8 +381,8 @@ fn text_is_selected() {
                 .iter()
                 .zip(accent)
                 .all(|(is, accent)| (is - accent).abs() < 0.01);
-            let is_quad = (instance.kind[0] - Kind::Quad as u8 as f32).abs() < 0.5;
-            is_quad
+            let is_path = (instance.kind[0] - Kind::Path as u8 as f32).abs() < 0.5;
+            is_path
                 && is_accent
                 && a > 0.3
                 && left > 885.0
@@ -618,6 +620,68 @@ fn a_group_folds_up() {
     assert!(bottom(&game) > Some(folded + 20.0));
     game.left(TARGETS);
     assert_eq!(bottom(&game), Some(folded));
+}
+
+#[test]
+fn a_curve_is_changed() {
+    /// Where a point is in the chart, once that is unfolded.
+    fn place(x: f64, y: f64) -> (f64, f64) {
+        (172.0f64.mul_add(x, 883.5), 1.28f64.mul_add(-y, 434.0))
+    }
+    let mut game = Game::new();
+    game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
+    game.left((880.0, 270.0));
+    let points = |game: &Game| -> Vec<(f32, f32)> {
+        let points = |fly: &mut Fly| fly.climb.points().iter().map(|at| (at.x, at.y)).collect();
+        game.modules.with(points).unwrap_or_default()
+    };
+    let mouse_move = |game: &mut Game, (x, y): (f64, f64)| {
+        game.gui.mouse_move(x, y);
+        game.settle();
+    };
+    let button = |game: &mut Game, action| {
+        let button = Input::mouse(keys::MOUSE_LEFT, action);
+        game.gui.button(button, 0);
+        game.settle();
+    };
+    // The chart also has a point at the start. Looking at it changes nothing.
+    mouse_move(&mut game, place(0.0, 50.0));
+    assert_eq!(points(&game), [(1.0, 50.0)]);
+
+    mouse_move(&mut game, place(0.25, 80.0));
+    button(&mut game, InputAction::Press);
+    assert_eq!(points(&game), [(0.0, 50.0), (0.25, 80.0), (1.0, 50.0)]);
+    mouse_move(&mut game, place(0.5, 20.0));
+    let moved = [(0.0, 50.0), (0.5, 20.0), (1.0, 50.0)];
+    assert_eq!(points(&game), moved);
+    button(&mut game, InputAction::Release);
+    mouse_move(&mut game, place(0.75, 70.0));
+    assert_eq!(points(&game), moved, "it has let go of the point");
+
+    // Its numbers are next to it, and can be typed there.
+    let (x, y) = place(0.5, 20.0);
+    mouse_move(&mut game, (x, y));
+    mouse_move(&mut game, (x - 13.0, y + 18.0));
+    game.left((x - 13.0, y + 18.0));
+    game.gui.text("0.333".into());
+    game.key(keys::TAB);
+    game.gui.text("66,6".into());
+    game.key(keys::ENTER);
+    assert_eq!(points(&game), [(0.0, 50.0), (0.333, 66.6), (1.0, 50.0)]);
+    // The icon next to the name resets the curve.
+    game.left((1047.0, 270.0));
+    assert_eq!(points(&game), [(1.0, 50.0)]);
+
+    // The keys are for the chart after a click on it, until it is gone.
+    game.left(place(0.5, 20.0));
+    game.key(keys::UP);
+    assert_eq!(points(&game), [(0.0, 50.0), (0.5, 21.0), (1.0, 50.0)]);
+    let (x, y) = place(0.5, 21.0);
+    game.click(keys::MOUSE_RIGHT, x, y);
+    assert_eq!(points(&game), [(0.0, 50.0), (1.0, 50.0)]);
+    game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
+    game.key(keys::ESCAPE);
+    assert!(!game.own.as_dyn().is_enabled(), "it closes the GUI again");
 }
 
 #[test]

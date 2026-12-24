@@ -17,10 +17,19 @@ use raw_window_handle::{
 };
 
 use super::{Layer, Pictures, Shared, Surface};
-use crate::scene::{Atlas, Instance, instances};
+use crate::scene::{Atlas, Instance, PathCurve, instances};
 use crate::{Frame, PlacedPicture};
 
 type Callback<F> = RefCell<Option<Box<F>>>;
+
+/// What a frame consists of.
+#[derive(PartialEq)]
+struct Drawn {
+    surface: Surface,
+    instances: Vec<Instance>,
+    curves: Vec<PathCurve>,
+    pictures: Vec<PlacedPicture>,
+}
 
 pub(super) struct WindowState {
     layer: Layer,
@@ -31,7 +40,7 @@ pub(super) struct WindowState {
     accepts_text: Cell<bool>,
     input_handler: RefCell<Option<PlatformInputHandler>>,
     /// The last frame, to leave out one that is the same.
-    drawn: RefCell<(Surface, Vec<Instance>, Vec<PlacedPicture>)>,
+    drawn: RefCell<Drawn>,
     pictures: Pictures,
     atlas: Arc<Atlas>,
     shared: Arc<Shared>,
@@ -55,7 +64,12 @@ impl WindowState {
             modifiers: Cell::default(),
             accepts_text: Cell::new(true),
             input_handler: RefCell::default(),
-            drawn: RefCell::new((surface, Vec::new(), Vec::new())),
+            drawn: RefCell::new(Drawn {
+                surface,
+                instances: Vec::new(),
+                curves: Vec::new(),
+                pictures: Vec::new(),
+            }),
             atlas: Arc::default(),
             shared,
             on_frame: RefCell::default(),
@@ -129,10 +143,15 @@ impl WindowState {
     /// Leaves the scene to the game, which draws it.
     fn draw(&self, scene: &Scene) {
         let surface = self.surface.get();
-        let instances = instances(scene, surface.width, surface.height);
-        let pictures = self.pictures.get();
-        let mut drawn = self.drawn.borrow_mut();
-        if drawn.0 == surface && drawn.1 == instances && drawn.2 == pictures {
+        let (instances, curves) = instances(scene, surface.width, surface.height);
+        let drawn = Drawn {
+            surface,
+            instances,
+            curves,
+            pictures: self.pictures.get(),
+        };
+        let mut last = self.drawn.borrow_mut();
+        if *last == drawn {
             return;
         }
         let (atlas_size, mut uploads) = self.atlas.take_uploads();
@@ -148,10 +167,11 @@ impl WindowState {
             height: surface.height,
             atlas_size,
             uploads,
-            instances: instances.clone(),
-            pictures: pictures.clone(),
+            instances: drawn.instances.clone(),
+            curves: drawn.curves.clone(),
+            pictures: drawn.pictures.clone(),
         });
-        *drawn = (surface, instances, pictures);
+        *last = drawn;
     }
 }
 

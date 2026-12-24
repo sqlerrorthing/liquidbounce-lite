@@ -1,9 +1,10 @@
-//! The controls that keep a state of their own: sliders, text fields and color pickers.
+//! The controls that keep a state of their own: sliders, text fields, color pickers and
+//! curves.
 
 use std::sync::Arc;
 
-use configuration::{Node, NodeValue};
-use gpui::{App, AppContext, Context, Entity, Hsla, Rgba, Subscription, Window};
+use configuration::{Node, NodeValue, Values};
+use gpui::{App, AppContext, Context, Entity, FocusHandle, Hsla, Rgba, Subscription, Window};
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
@@ -11,6 +12,7 @@ use module::DynModule;
 use serde_json::{Value, json};
 
 use super::ClickGui;
+use super::curve::CurveState;
 use crate::model::Actions;
 
 /// Limits of a number that can be put on a slider.
@@ -22,11 +24,27 @@ pub(super) struct Scale {
     pub(super) whole: bool,
 }
 
+impl Scale {
+    /// Of a number that is not a whole one. Without a step there are about a hundred, of a
+    /// round size.
+    pub(super) fn new(min: f32, max: f32, step: Option<f32>) -> Self {
+        let round = || 10_f32.powf(((max - min) / 100.0).log10().round());
+        Self {
+            min,
+            max,
+            step: step.filter(|step| *step > 0.0).unwrap_or_else(round),
+            whole: false,
+        }
+    }
+}
+
 /// The control for a setting and the value both agreed on last. When the module's
 /// differs from that, something else changed it, and the control has to follow.
 pub(super) struct Editor {
     pub(super) control: Control,
     value: Value,
+    /// What the setting is at first, if it can be reset.
+    default: Option<NodeValue>,
     _changes: Subscription,
 }
 
@@ -35,6 +53,8 @@ pub(super) enum Control {
     Slider(Entity<SliderState>, Scale),
     Text(Entity<InputState>),
     Color(Entity<ColorPickerState>),
+    /// The focus is for the keys that move a point.
+    Curve(Entity<CurveState>, FocusHandle),
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
@@ -49,17 +69,8 @@ fn scale(value: &NodeValue) -> Option<Scale> {
             })
         }
         NodeValue::Float { min, max, step, .. } | NodeValue::FloatRange { min, max, step, .. } => {
-            let (min, max) = (min? as f32, max? as f32);
-            Some(Scale {
-                min,
-                max,
-                step: step.map_or_else(
-                    // About a hundred steps, of a round size.
-                    || 10_f32.powf(((max - min) / 100.0).log10().round()),
-                    |step| step as f32,
-                ),
-                whole: false,
-            })
+            let step = step.map(|step| step as f32);
+            Some(Scale::new(min? as f32, max? as f32, step))
         }
         _ => None,
     }
@@ -67,7 +78,7 @@ fn scale(value: &NodeValue) -> Option<Scale> {
 }
 
 /// Without the noise a conversion to `f64` would add: 0.1 stays 0.1.
-fn exact(value: f32) -> f64 {
+pub(super) fn exact(value: f32) -> f64 {
     value.to_string().parse().unwrap_or_else(|_| value.into())
 }
 
@@ -151,7 +162,10 @@ fn current(value: &NodeValue) -> Value {
     match (scale(value), slider_value(value), value) {
         (Some(scale), Some(value), _) => slider_json(value, scale.whole),
         (_, _, NodeValue::Color { value }) => parse_color(value).map_or(Value::Null, color_json),
-        _ => text(value).map_or(Value::Null, Value::from),
+        _ => CurveState::new(value)
+            .map(|curve| curve.value())
+            .or_else(|| text(value).map(Value::from))
+            .unwrap_or_default(),
     }
 }
 
@@ -207,6 +221,14 @@ impl Editor {
                 }
             });
             (Control::Color(state), changes)
+        } else if let Some(state) = CurveState::new(&node.value) {
+            let state = cx.new(|_| state);
+            let changes = cx.observe(&state, move |gui, state, cx| {
+                let value = state.read(cx).value();
+                set(gui, value.clone(), value);
+                cx.notify();
+            });
+            (Control::Curve(state, cx.focus_handle()), changes)
         } else {
             let value = text(&node.value)?;
             let like = node.value.clone();
@@ -231,8 +253,23 @@ impl Editor {
         Some(Self {
             control,
             value: current(&node.value),
+            default: None,
             _changes: changes,
         })
+    }
+
+    /// Looks up what the setting is at first. That can be another value in another mode.
+    pub(super) fn find_default(&mut self, module: &Arc<dyn DynModule>, path: &str) {
+        if matches!(self.control, Control::Curve(..)) {
+            self.default = module.default_value(path);
+        }
+    }
+
+    /// The value that resets the setting, unless it has that already.
+    pub(super) fn reset(&self) -> Option<Value> {
+        let default = self.default.as_ref()?;
+        let is_changed = current(default) != self.value;
+        is_changed.then(|| json!(Values(default)))
     }
 
     /// Shows the module's value, unless it is the one the control has set.
@@ -261,6 +298,9 @@ impl Editor {
                 {
                     state.update(cx, |state, cx| state.set_value(color, window, cx));
                 }
+            }
+            Control::Curve(state, _) => {
+                state.update(cx, |state, _| state.set_value(&node.value));
             }
         }
         self.value = value;

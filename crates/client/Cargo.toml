@@ -9,7 +9,7 @@ rust-version.workspace = true
 configuration.workspace = true
 events.workspace = true
 fastrand = "2"
-glam = "0.34"
+glam.workspace = true
 module.workspace = true
 parking_lot.workspace = true
 

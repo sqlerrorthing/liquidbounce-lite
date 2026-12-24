@@ -272,6 +272,7 @@ impl Overlay {
             CursorStyle::PointingHand | CursorStyle::OpenHand | CursorStyle::ClosedHand => {
                 CursorTypes::pointing_hand(env)?
             }
+            CursorStyle::Crosshair => CursorTypes::crosshair(env)?,
             CursorStyle::ResizeLeftRight | CursorStyle::ResizeColumn => {
                 CursorTypes::resize_ew(env)?
             }

@@ -184,6 +184,25 @@ pub fn find_mut<'a>(group: &'a mut dyn Group, path: &str) -> Option<FieldMut<'a>
     }
 }
 
+/// Looks up what `defaults`, a new group of the same type as `group`, has at a dotted
+/// `path`. As that goes through the selected modes, they are selected there, too.
+pub(crate) fn find_default<'a>(
+    defaults: &'a mut dyn Group,
+    group: &dyn Group,
+    path: &str,
+) -> Option<FieldMut<'a>> {
+    let (head, rest) = split(path);
+    let field = group.field(head)?;
+    let mut default = defaults.field_mut(head)?;
+    let Some(rest) = rest else {
+        return Some(default);
+    };
+    if let (Some(mode), Some(default)) = (field.as_choice(), default.as_choice_mut()) {
+        default.select(mode.selected());
+    }
+    find_default(default.into_group()?, field.as_group()?, rest)
+}
+
 /// Calls `f` for every value in the tree (depth first, parents before children) with
 /// its dotted path; LiquidBounce's `collectValuesRecursively`.
 pub fn visit(group: &dyn Group, f: &mut dyn FnMut(&str, FieldRef<'_>)) {

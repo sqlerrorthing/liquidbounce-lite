@@ -106,7 +106,11 @@ impl Fragment {
             Self::Aura => (&["InSampler"], &["Globals", "EffectData", "EffectView"]),
             _ => (&["InSampler"], &["Globals", "EffectData"]),
         };
-        Bindings { samplers, uniforms }
+        Bindings {
+            samplers,
+            uniforms,
+            buffers: &[],
+        }
     }
 
     /// Whether it goes over what is there, instead of replacing it.

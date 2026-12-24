@@ -1,10 +1,6 @@
-mod curve;
-
 use std::ops::{Add, RangeInclusive};
 
 use glam::DVec3;
-
-pub(crate) use curve::curve_at;
 
 /// Brings an angle into `-180.0..180.0`; Minecraft's `Mth.wrapDegrees`.
 pub(crate) fn wrap_degrees(angle: f32) -> f32 {
@@ -16,6 +12,15 @@ pub(crate) fn wrap_degrees(angle: f32) -> f32 {
     } else {
         wrapped
     }
+}
+
+/// `Entity.turn` multiplies the cursor's movement by this.
+pub(crate) const DEGREES_PER_DELTA: f32 = 0.15;
+
+/// How far `Entity.turn` turns.
+pub(crate) fn mouse_turn(cursor_x: f64, cursor_y: f64) -> Rotation {
+    let [yaw, pitch] = [cursor_x, cursor_y].map(|delta| delta as f32 * DEGREES_PER_DELTA);
+    Rotation::new(yaw, pitch)
 }
 
 /// A random number of `range`.

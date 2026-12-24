@@ -55,7 +55,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 pub use configuration;
-use configuration::{Config, Error, Group, Node};
+use configuration::{Config, Error, Group, Node, NodeValue};
 pub use events;
 
 use events::{Ctx, Event, ListenerId, ReadGuard, WriteGuard};
@@ -348,6 +348,10 @@ pub trait DynModule: Any + Send + Sync {
     /// Exclusive access to the module's settings until the guard is dropped. `None`
     /// like [`settings`](DynModule::settings).
     fn settings_mut(&self) -> Option<WriteGuard<'_, dyn Group>>;
+
+    /// What the setting at a dotted `path` is at first, to reset it to that; see
+    /// [`Config::default_value`]. `None` also like [`settings`](DynModule::settings).
+    fn default_value(&self, path: &str) -> Option<NodeValue>;
 
     /// The schema of the module: a `toggle` node with `bind`, `hidden` and the settings.
     fn export(&self) -> Node;

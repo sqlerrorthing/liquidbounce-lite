@@ -2,14 +2,14 @@
 //!
 //! GPUI's own renderers want a window or a GPU device of their own. The GUI has to lie over
 //! the game, so the game draws it, with whatever it runs on: OpenGL or Vulkan. For that a
-//! scene becomes a list of [`Instance`]s, one for each rectangle, shadow and glyph. One
-//! pair of shaders knows them all, so that a single call draws the whole GUI in order.
-//! Their formulas follow GPUI's shaders.
+//! scene becomes a list of [`Instance`]s, one for each rectangle, shadow and glyph, and some
+//! for each path. One pair of shaders knows them all, so that a single call draws the whole
+//! GUI in order. Their formulas follow GPUI's shaders.
 
 mod atlas;
 
 use gpui::{
-    Background, BorderStyle, Bounds, Corners, Edges, Hsla, MonochromeSprite, PaintedPath,
+    Background, BorderStyle, Bounds, Corners, Edges, Hsla, MonochromeSprite, PathPaint, PathTile,
     PolychromeSprite, PrimitiveBatch, Quad, Rgba, ScaledPixels, Scene, Shadow,
     TransformationMatrix, Underline, get_gamma_correction_ratios,
 };
@@ -19,8 +19,8 @@ pub use atlas::Upload;
 
 /// Makes two triangles of each [`Instance`]: six vertices without attributes of their own.
 pub const VERTEX_SHADER: &str = include_str!("scene/gui.vsh");
-/// Expects the texture with the sprites as `Sprites`, and writes colors that are multiplied
-/// by their alpha.
+/// Expects the texture with the sprites as `Sprites` and the [`PathCurve`]s as `Curves`, and
+/// writes colors that are multiplied by their alpha.
 pub const FRAGMENT_SHADER: &str = include_str!("scene/gui.fsh");
 
 /// A rectangle of whole pixels; the ends are exclusive.
@@ -108,12 +108,21 @@ pub enum Kind {
     /// `shape` and `radii` turn a point into one of the sprite, `sides` is the place of the
     /// sprite in its texture, and `extra` corrects the coverage.
     Glyph = 6,
+    /// A tile of a path. `sides` has the first of its [`PathCurve`]s, how many there are, how
+    /// often the other curves of the path wind around the point that `shape` starts with, and if
+    /// the fill rule is the even-odd one. `extra` is that of a quad.
+    Path = 7,
     /// `sides` is the place of the sprite, `extra` has the opacity and if it is gray.
-    Image = 7,
+    Image = 8,
 }
 
 /// Four numbers of a shader.
 pub type Vec4 = [f32; 4];
+
+/// A piece of the outline of a path, which only goes down and only to one side: where it
+/// starts and ends, then the quadratic part of the curve between them, and 1 or -1 for the
+/// direction that the outline has there.
+pub type PathCurve = [Vec4; 2];
 
 /// One thing to draw: the shader's attributes, in [this order](Self::ATTRIBUTES).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -171,13 +180,32 @@ impl Instance {
             ..Self::EMPTY
         }
     }
+
+    /// The same for a kind that can have a gradient.
+    fn filled(kind: Kind, shape: &Bounds<ScaledPixels>, background: &Background) -> Self {
+        let solid = background.as_solid();
+        let mut instance = Self::new(kind, shape, solid.unwrap_or_else(gpui::transparent_black));
+        instance.end_color = instance.color;
+        if solid.is_none()
+            && let Some(gradient) = Gradient::read(background)
+        {
+            gradient.apply(&mut instance);
+        }
+        instance
+    }
+
+    const fn is_filled(&self) -> bool {
+        self.color[3] > 0.0 || self.end_color[3] > 0.0
+    }
 }
 
-/// The instances of everything in `scene` that shows, from the bottom to the top.
+/// The instances of everything in `scene` that shows, from the bottom to the top, and the
+/// curves of its paths.
 #[allow(clippy::cast_precision_loss)]
-pub(crate) fn instances(scene: &Scene, width: u32, height: u32) -> Vec<Instance> {
+pub(crate) fn instances(scene: &Scene, width: u32, height: u32) -> (Vec<Instance>, Vec<PathCurve>) {
     let screen = Rect::new(0, 0, width, height);
     let mut instances = Vec::new();
+    let mut curves = Vec::new();
     let mut add = |item: Option<(Instance, Rect)>, mask: &Bounds<ScaledPixels>| {
         let Some((mut instance, area)) = item else {
             return;
@@ -218,8 +246,12 @@ pub(crate) fn instances(scene: &Scene, width: u32, height: u32) -> Vec<Instance>
             }
             PrimitiveBatch::Paths(range) => {
                 for it in &scene.paths[range] {
-                    if let Some((path, mask)) = path(it) {
-                        add(quad(&path), &mask);
+                    let (mut paints, mut tiles) = (Vec::new(), Vec::new());
+                    it.append_to(&mut paints, &mut curves, &mut tiles);
+                    for paint in &paints {
+                        for tile in &tiles {
+                            add(path(tile, paint), &paint.content_mask.bounds);
+                        }
                     }
                 }
             }
@@ -229,7 +261,13 @@ pub(crate) fn instances(scene: &Scene, width: u32, height: u32) -> Vec<Instance>
             | PrimitiveBatch::NativeViews(_) => {}
         }
     }
-    instances
+    let curves = curves.iter().map(|curve: &gpui::PathCurve| {
+        let gpui::PathCurve {
+            p0, p1, a, sign, ..
+        } = curve;
+        [[p0.x, p0.y, p1.x, p1.y], [a.x, a.y, *sign, 0.0]]
+    });
+    (instances, curves.collect())
 }
 
 const fn bounds(bounds: &Bounds<ScaledPixels>) -> Vec4 {
@@ -262,43 +300,38 @@ fn quad(quad: &Quad) -> Option<(Instance, Rect)> {
     if quad.border_color.a <= 0.0 {
         sides = [0.0; 4];
     }
-    let solid = quad.background.as_solid();
-    let gradient = Gradient::read(&quad.background).filter(|_| solid.is_none());
-    let fill = solid.unwrap_or_else(gpui::transparent_black);
-    if gradient.is_none() && fill.a <= 0.0 && sides.iter().all(|width| *width <= 0.0) {
-        return None;
-    }
     let kind = match quad.border_style {
         BorderStyle::Dashed => Kind::DashedQuad,
         BorderStyle::Solid => Kind::Quad,
     };
-    let mut instance = Instance {
+    let instance = Instance {
         radii: corners(&quad.corner_radii),
         border_color: rgba(quad.border_color),
         sides,
-        ..Instance::new(kind, &quad.bounds, fill)
+        ..Instance::filled(kind, &quad.bounds, &quad.background)
     };
-    instance.end_color = instance.color;
-    if let Some(gradient) = gradient {
-        gradient.apply(&mut instance);
-    }
-    Some((instance, Rect::touched(&quad.bounds)))
+    let shows = instance.is_filled() || sides.iter().any(|width| *width > 0.0);
+    shows.then_some((instance, Rect::touched(&quad.bounds)))
 }
 
-/// The rectangle around a path, and the mask of it. The only paths of the GUI are the
-/// selections in its text fields. These have a single line, so a selection is a rectangle.
-fn path(path: &PaintedPath) -> Option<(Quad, Bounds<ScaledPixels>)> {
-    const RADIUS: ScaledPixels = ScaledPixels(3.0);
-    let mut paints = Vec::new();
-    path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
-    let paint = paints.pop()?;
-    let quad = Quad {
-        bounds: paint.bounds,
-        background: paint.color,
-        corner_radii: Corners::all(RADIUS),
-        ..Quad::default()
+#[allow(clippy::cast_precision_loss)]
+fn path(tile: &PathTile, paint: &PathPaint) -> Option<(Instance, Rect)> {
+    let instance = Instance::filled(Kind::Path, &paint.bounds, &paint.color);
+    let instance = Instance {
+        shape: [tile.reference.x, tile.reference.y, 0.0, 0.0],
+        sides: [
+            tile.curve_start as f32,
+            tile.curve_count as f32,
+            tile.backdrop as f32,
+            f32::from(u8::from(paint.even_odd.as_bool())),
+        ],
+        ..instance
     };
-    Some((quad, paint.content_mask.bounds))
+    let corner = |at: gpui::Point<f32>| at.map(ScaledPixels);
+    let bounds = Bounds::from_corners(corner(tile.top_left), corner(tile.bottom_right));
+    instance
+        .is_filled()
+        .then_some((instance, Rect::covered(&bounds)))
 }
 
 /// The fields of a [`Background`] are private, but it can be serialized. Colors are always

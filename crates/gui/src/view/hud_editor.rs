@@ -721,7 +721,8 @@ impl ClickGui {
         let shown = self
             .motion
             .fold("catalog", self.hud_editor.is_adding, window);
-        if shown <= 0.0 {
+        // Its field has the focus from the first frame on, and would lose it if it were not there.
+        if shown <= 0.0 && !self.hud_editor.is_adding {
             return None;
         }
         let search = self

@@ -128,6 +128,7 @@ impl Material {
         let bindings = Bindings {
             samplers: sampler.as_slice(),
             uniforms: &["Camera"],
+            buffers: &[],
         };
         let name = format!("shapes/{self:?}").to_lowercase();
         gpu::pipeline(env, &name, shaders, bindings, |env, mut builder| {

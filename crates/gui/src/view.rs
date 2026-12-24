@@ -3,9 +3,11 @@
 
 mod choice;
 mod client;
+mod curve;
 mod editor;
 mod hint;
 mod hud_editor;
+mod icon;
 mod module;
 mod number;
 mod panel;
@@ -132,9 +134,16 @@ impl ClickGui {
                 cx.notify();
             }
         });
+        // What the keys were for is gone, for example because its settings were folded up.
+        let focus_lost = cx.on_focus_lost(window, |gui, window, cx| {
+            if gui.refreshing.is_some() {
+                gui.focus.focus(window, cx);
+            }
+        });
         let places = hud.read(cx).places.clone();
         let subscriptions = vec![
             search_changes,
+            focus_lost,
             cx.observe(&hud, |gui, _, cx| gui.hud_changed(cx)),
             cx.observe(&places, |gui, _, cx| gui.hud_changed(cx)),
         ];
@@ -276,7 +285,8 @@ impl ClickGui {
                     }
                     None => Editor::new(&state.module, path, node, &self.actions, window, cx),
                 };
-                if let Some(editor) = editor {
+                if let Some(mut editor) = editor {
+                    editor.find_default(&state.module, path);
                     kept.insert(key, editor);
                 }
             });
@@ -354,7 +364,8 @@ impl ClickGui {
         let is_open = self.is_searching(window, cx);
         let used = self.motion.switch("search", is_open, window);
         let width = self.motion.fold("search-width", is_open, window);
-        let field = (used > 0.0).then(|| {
+        // It is there as soon as it has the focus, or that would count as lost.
+        let field = (is_open || used > 0.0).then(|| {
             div()
                 .id("search-field")
                 .occlude()

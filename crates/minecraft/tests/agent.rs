@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TARGETS: &[(&str, usize)] = &[
-    ("net.minecraft.client.Camera", 11),
+    ("net.minecraft.client.Camera", 13),
     ("net.minecraft.client.DeltaTracker$Timer", 3),
     ("net.minecraft.client.KeyboardHandler", 2),
     ("net.minecraft.client.Minecraft", 11),

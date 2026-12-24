@@ -17,6 +17,7 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 erased-serde = "0.4"
+glam = "0.34"
 inventory = "0.3"
 log = "0.4"
 parking_lot = "0.12"
