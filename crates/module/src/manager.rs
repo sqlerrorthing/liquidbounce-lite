@@ -667,6 +667,12 @@ impl ModuleManager {
         self.get::<M>()?.with(f)
     }
 
+    /// Whether the module of type `M` is [running](DynModule::is_running)
+    pub fn is_running<M: Module>(&self) -> bool {
+        self.get::<M>()
+            .is_some_and(|m| m.is_running())
+    }
+
     /// Whether the module of type `M` is [running](DynModule::is_running) and matches
     /// `f`; for code outside of the module that depends on its state, like LiquidBounce's
     /// `ModuleSprint.running && ...`. `false` if it is locked by one of its own handlers.

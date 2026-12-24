@@ -91,6 +91,7 @@ const CLASSES: &[&str] = &[
     "net.minecraft.client.player.ClientInput",
     "net.minecraft.client.player.KeyboardInput",
     "net.minecraft.client.player.LocalPlayer",
+    "net.minecraft.client.player.FirstPersonHandsAndItems",
     "net.minecraft.client.renderer.FirstPersonHandsAndItemsRenderer",
     "net.minecraft.client.renderer.GameRenderer",
     "net.minecraft.client.renderer.LightmapRenderStateExtractor",
