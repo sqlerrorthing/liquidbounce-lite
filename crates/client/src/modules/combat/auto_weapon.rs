@@ -68,7 +68,7 @@ pub enum ChangeOn {
 #[derive(Debug)]
 pub struct AutoWeapon {
     /// With none of them, only shields and smash attacks change the weapon.
-    #[config(default = [WeaponType::Sword].into_iter().collect())]
+    #[config(default = WeaponType::Sword.into())]
     pub preferred: MultiChoice<WeaponType>,
     pub priority: WeaponPriority,
     /// Takes an axe against those who hold a shield against you.
@@ -80,7 +80,7 @@ pub struct AutoWeapon {
     /// How long to keep the weapon after the last hit.
     #[config(range = 1..=300, default = 20, suffix = "ticks")]
     pub switch_back: u32,
-    #[config(default = [ChangeOn::Attack].into_iter().collect())]
+    #[config(default = ChangeOn::Attack.into())]
     pub change_on: MultiChoice<ChangeOn>,
 }
 
@@ -100,7 +100,7 @@ impl AutoWeapon {
             let entity = world.entity(event.entity);
             entity.is_some_and(|entity| entity.status.living)
         };
-        if self.change_on.contains(&ChangeOn::Attack) && is_living() {
+        if self.change_on.contains(ChangeOn::Attack) && is_living() {
             let hotbar = cx.bus().shared::<SilentHotbar>();
             self.select(event.entity, &world.weapons(), &world, &hotbar);
         }
@@ -117,7 +117,7 @@ impl AutoWeapon {
         world: &impl World,
         hotbar: &SilentHotbar,
     ) {
-        if self.change_on.contains(&ChangeOn::Target) {
+        if self.change_on.contains(ChangeOn::Target) {
             self.select(target, weapons, world, hotbar);
         }
     }
@@ -150,7 +150,7 @@ impl AutoWeapon {
     /// How fast the weapon of the next hit attacks, if it is only taken for the hit itself:
     /// the cooldown is the one of that weapon then.
     pub fn attack_speed(&self, world: &impl World) -> Option<f64> {
-        if !self.change_on.contains(&ChangeOn::Attack) {
+        if !self.change_on.contains(ChangeOn::Attack) {
             return None;
         }
         let weapons = world.weapons();

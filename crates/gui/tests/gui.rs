@@ -45,7 +45,7 @@ pub struct KillAura {
     cps: std::ops::RangeInclusive<u32>,
     #[config(default = Priority::Distance)]
     priority: Priority,
-    #[config(default = [Target::Players].into_iter().collect())]
+    #[config(default = Target::Players.into())]
     targets: MultiChoice<Target>,
     #[config(default = Toggleable::enabled(Rotations::default()))]
     rotations: Toggleable<Rotations>,
@@ -485,8 +485,8 @@ fn settings_are_changed() {
     game.left(field);
     game.left(TARGETS);
     game.left((695.0, 432.0));
-    assert!(game.aura(|aura| aura.targets.contains(&Target::Mobs)));
-    assert!(game.aura(|aura| aura.targets.contains(&Target::Players)));
+    assert!(game.aura(|aura| aura.targets.contains(Target::Mobs)));
+    assert!(game.aura(|aura| aura.targets.contains(Target::Players)));
     game.left((803.0, 464.0));
     assert!(!game.aura(|aura| aura.rotations.enabled));
 
