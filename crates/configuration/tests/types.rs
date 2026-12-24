@@ -4,7 +4,8 @@ use std::ops::RangeInclusive;
 
 use configuration::events::{Ctx, Event, EventBus};
 use configuration::{
-    Color, Config, Group, Kind, Modes, MultiChoice, NodeValue, OrderedChoice, Toggleable, handlers,
+    Axis, Color, Config, Curve, Group, Kind, Modes, MultiChoice, NodeValue, OrderedChoice,
+    Toggleable, handlers,
 };
 use serde_json::json;
 
@@ -164,6 +165,39 @@ fn ranges_colors_and_multi_choices() {
     assert!("nope".parse::<Color>().is_err());
 }
 
+#[derive(Config)]
+struct Spin {
+    #[config(
+        y = Axis::new("Degrees", -180.0..=180.0).with_step(15.0),
+        default = Curve::new([(0.0, 90.0)])
+    )]
+    curve: Curve,
+}
+
+#[test]
+fn curves_stay_within_their_axes() {
+    let mut spin = Spin::default();
+    let points = json!([[1.5, 300.0], [0.0, -45.0], [0.5, 10.0]]);
+    spin.update(json!({ "curve": points })).unwrap();
+    let normalized = json!({ "curve": [[0.0, -45.0], [0.5, 10.0], [1.0, 180.0]] });
+    assert_eq!(serde_json::to_value(&spin).unwrap(), normalized);
+
+    let mut loaded = Spin::default();
+    loaded.load_bytes(&spin.to_bytes().unwrap()).unwrap();
+    assert_eq!(loaded.curve, spin.curve);
+
+    let schema = spin.export_schema("Spin");
+    let NodeValue::Curve { x, y, .. } = &schema.find("curve").unwrap().value else {
+        panic!("{schema:?}");
+    };
+    assert_eq!((x.min, x.max, x.step), (0.0, 1.0, None));
+    assert_eq!((y.label.as_str(), y.step), ("Degrees", Some(15.0)));
+    assert_eq!((y.min, y.max), (-180.0, 180.0));
+    let mut imported = Spin::default();
+    imported.import_schema(&schema).unwrap();
+    assert_eq!(imported.curve, spin.curve);
+}
+
 #[test]
 fn modes_keep_every_mode() {
     let mut aura = Aura::default();
@@ -196,6 +230,24 @@ fn modes_keep_every_mode() {
     imported.import_schema(&schema).unwrap();
     assert_eq!(imported.mode.selected_name(), "Vanilla");
     assert_eq!(imported.get::<bool>("mode.glide"), Some(&true));
+}
+
+#[test]
+fn defaults_are_those_of_the_selected_mode() {
+    let mut aura = Aura::default();
+    aura.mode.select_name("Motion");
+    aura.set("mode.speed", 4.0f32).unwrap();
+    let changed = aura.export_schema("Aura");
+
+    let default = aura.default_value("mode.speed").unwrap();
+    assert!(
+        matches!(default, NodeValue::Float { value: 1.0, .. }),
+        "{default:?}"
+    );
+    let default = aura.default_value("mode").unwrap();
+    assert!(matches!(default, NodeValue::Mode { ref value, .. } if value == "Vanilla"));
+    assert_eq!(aura.default_value("mode.glide"), None);
+    assert_eq!(aura.export_schema("Aura"), changed);
 }
 
 #[test]

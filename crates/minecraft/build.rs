@@ -31,6 +31,7 @@ const CLASSES: &[&str] = &[
     "com.mojang.blaze3d.vertex.PoseStack",
     "com.mojang.blaze3d.vertex.PoseStack$Pose",
     "com.mojang.renderpearl.api.GpuFormat",
+    "com.mojang.renderpearl.api.buffers.GpuBuffer",
     "com.mojang.renderpearl.api.buffers.GpuBufferSlice",
     "com.mojang.renderpearl.api.buffers.TransientMemory",
     "com.mojang.renderpearl.api.commands.CommandEncoder",

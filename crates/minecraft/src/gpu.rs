@@ -16,7 +16,7 @@ use patchit::{Error, Result};
 use crate::com::mojang::blaze3d::pipeline::{PipelineCache, RenderTarget, TextureTarget};
 use crate::com::mojang::blaze3d::systems::RenderSystem;
 use crate::com::mojang::renderpearl::api::GpuFormat;
-use crate::com::mojang::renderpearl::api::buffers::GpuBufferSlice;
+use crate::com::mojang::renderpearl::api::buffers::{GpuBuffer, GpuBufferSlice};
 use crate::com::mojang::renderpearl::api::commands::{CommandEncoder, RenderPass};
 use crate::com::mojang::renderpearl::api::pipeline::{
     BindGroupLayout, CompiledRenderPipeline, PrimitiveTopology, RenderPipeline,
@@ -41,6 +41,8 @@ pub struct Shaders<'a> {
 pub struct Bindings<'a> {
     pub samplers: &'a [&'a str],
     pub uniforms: &'a [&'a str],
+    /// Each is a `samplerBuffer`, for [`vectors`].
+    pub buffers: &'a [&'a str],
 }
 
 /// Makes a pipeline that draws triangles; `configure` sets the rest.
@@ -63,6 +65,17 @@ pub fn pipeline(
                 let name = env.new_string(name)?;
                 layout = layout.with_uniform_string_uniform_type(env, &name, &kind)?;
             }
+        }
+        let buffer = UniformType::texel_buffer(env)?;
+        let four_floats = GpuFormat::rgba32_float(env)?;
+        for name in bindings.buffers {
+            let name = env.new_string(name)?;
+            layout = layout.with_uniform_string_uniform_type_gpu_format(
+                env,
+                &name,
+                &buffer,
+                &four_floats,
+            )?;
         }
         let layout = layout.build(env)?;
 
@@ -171,6 +184,16 @@ pub fn bind_uniform(
 ) -> Result<()> {
     let name = env.new_string(name)?;
     Ok(pass.set_uniform_string_gpu_buffer_slice(env, &name, values)?)
+}
+
+pub fn bind_buffer(
+    env: &mut Env,
+    pass: &RenderPass,
+    name: &str,
+    vectors: &GpuBuffer,
+) -> Result<()> {
+    let name = env.new_string(name)?;
+    Ok(pass.set_uniform_string_gpu_buffer(env, &name, vectors)?)
 }
 
 /// A picture on the GPU.
@@ -298,6 +321,19 @@ pub fn upload<'local, T>(
     let encoder = RenderSystem::get_device(env)?.create_command_encoder(env)?;
     let memory = encoder.transient_memory(env)?;
     Ok(memory.upload_gpu_byte_buffer_long_int(env, &data, alignment, usage)?)
+}
+
+/// Copies `data` to the GPU, for shaders that look for vectors in it by themselves. These
+/// can only have a buffer as a whole, so it is not in the memory of [`upload`]. It has to be
+/// closed, which can be done right after the pass that uses it.
+pub fn vectors<'local>(env: &mut Env<'local>, data: &[[f32; 4]]) -> Result<GpuBuffer<'local>> {
+    // `GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER`.
+    const USAGE: i32 = 1 << 8;
+    // SAFETY: the buffer is only read in this call, see `buffer`.
+    let data = unsafe { buffer(env, data)? };
+    let device = RenderSystem::get_device(env)?;
+    let label = helper(env)?;
+    Ok(device.create_buffer_supplier_int_byte_buffer(env, label, USAGE, &data)?)
 }
 
 /// A view of `data` for Java.

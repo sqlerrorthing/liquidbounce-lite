@@ -18,7 +18,7 @@ use raw_window_handle::{
 
 use super::{Shared, Surface};
 use crate::Frame;
-use crate::scene::{Atlas, Instance, instances};
+use crate::scene::{Atlas, Instance, PathCurve, instances};
 
 type Callback<F> = RefCell<Option<Box<F>>>;
 
@@ -30,7 +30,7 @@ pub(super) struct WindowState {
     accepts_text: Cell<bool>,
     input_handler: RefCell<Option<PlatformInputHandler>>,
     /// The last frame, to leave out one that is the same.
-    drawn: RefCell<(Surface, Vec<Instance>)>,
+    drawn: RefCell<(Surface, Vec<Instance>, Vec<PathCurve>)>,
     atlas: Arc<Atlas>,
     shared: Arc<Shared>,
     on_frame: Callback<dyn FnMut(RequestFrameOptions)>,
@@ -46,7 +46,7 @@ impl WindowState {
             modifiers: Cell::default(),
             accepts_text: Cell::new(true),
             input_handler: RefCell::default(),
-            drawn: RefCell::new((surface, Vec::new())),
+            drawn: RefCell::new((surface, Vec::new(), Vec::new())),
             atlas: Arc::default(),
             shared,
             on_frame: RefCell::default(),
@@ -118,9 +118,9 @@ impl WindowState {
     /// Leaves the scene to the game, which draws it.
     fn draw(&self, scene: &Scene) {
         let surface = self.surface.get();
-        let instances = instances(scene, surface.width, surface.height);
+        let (instances, curves) = instances(scene, surface.width, surface.height);
         let mut drawn = self.drawn.borrow_mut();
-        if drawn.0 == surface && drawn.1 == instances {
+        if drawn.0 == surface && drawn.1 == instances && drawn.2 == curves {
             return;
         }
         let (atlas_size, mut uploads) = self.atlas.take_uploads();
@@ -137,8 +137,9 @@ impl WindowState {
             atlas_size,
             uploads,
             instances: instances.clone(),
+            curves: curves.clone(),
         });
-        *drawn = (surface, instances);
+        *drawn = (surface, instances, curves);
     }
 }
 

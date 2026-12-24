@@ -132,7 +132,7 @@ impl ClickGui {
                 window,
                 cx,
             ),
-            NodeValue::Text { .. } | NodeValue::Color { .. } => {
+            NodeValue::Text { .. } | NodeValue::Color { .. } | NodeValue::Curve { .. } => {
                 self.editor((module, path), &label, description, None, window, cx)
             }
             other => self.row(&id, &label, description, self.read_only(other)),
@@ -142,7 +142,7 @@ impl ClickGui {
     /// The row of something with settings or options of its own, which are folded up at first.
     /// While `has_settings`, a click on its name folds them. Returns whether they show, too.
     #[allow(clippy::too_many_arguments)]
-    fn fold_row(
+    pub(super) fn fold_row(
         &self,
         id: &str,
         label: &str,
@@ -191,7 +191,7 @@ impl ClickGui {
     }
 
     /// `row`, and below it the settings that belong to it while they show.
-    fn fold<E: IntoElement>(
+    pub(super) fn fold<E: IntoElement>(
         &self,
         id: &str,
         row: AnyElement,
@@ -364,7 +364,7 @@ impl ClickGui {
         match &editor.control {
             Control::Slider(state, scale) => {
                 let value = state.read(cx).value();
-                let value = self.number((module, path), value, suffix, *scale, window, cx);
+                let value = self.slider_number((module, path), value, suffix, *scale, window, cx);
                 // The thumb stays within the panel.
                 let slider = div().w_full().px_2().pt_1().child(Slider::new(state));
                 self.stacked(&id, label, description, Some(value), slider)
@@ -394,7 +394,30 @@ impl ClickGui {
                     .child(ColorPicker::new(state).small().anchor(Anchor::TopRight));
                 self.row(&id, label, description, picker)
             }
+            Control::Curve(state, focus) => {
+                let reset = self.reset((module, path), editor.reset(), window, cx);
+                self.curve(&id, label, description, reset, (state, focus), window, cx)
+            }
         }
+    }
+
+    /// The icon that resets a setting to `value`. There is none if nothing would change.
+    fn reset(
+        &self,
+        (module, path): (&Arc<dyn DynModule>, &str),
+        value: Option<Value>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = format!("reset-{}.{path}", module.name());
+        let icon = "icons/rotate-ccw.svg";
+        self.icon_button(id, icon, "Reset", value.is_some(), window, cx)
+            .when_some(value, |icon, value| {
+                let (module, path) = (module.clone(), path.to_owned());
+                icon.on_click(cx.listener(move |gui, _, _, _| {
+                    gui.actions.set(&module, &path, value.clone());
+                }))
+            })
     }
 
     fn list(

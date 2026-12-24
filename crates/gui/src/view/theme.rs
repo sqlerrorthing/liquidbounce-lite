@@ -124,7 +124,7 @@ gpui_kit_assets::icon_assets!(
         // The categories.
         Box, Bug, Eye, Footprints, Gamepad2, Globe, Puzzle, Settings, Swords, User,
         // The rest of the GUI.
-        ChevronDown, Close, Keyboard, LayoutGrid, Search,
+        ChevronDown, Close, Keyboard, LayoutGrid, RotateCcw, Search,
         // The components of gpui-kit.
         Check, ChevronLeft, ChevronRight, ChevronsUpDown, Copy, Loader, Minus, Plus,
     ]

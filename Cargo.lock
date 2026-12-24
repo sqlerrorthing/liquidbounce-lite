@@ -559,6 +559,7 @@ version = "0.1.0"
 dependencies = [
  "erased-serde",
  "events",
+ "glam",
  "macros",
  "postbag",
  "serde",
@@ -1347,6 +1348,9 @@ name = "glam"
 version = "0.34.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "glob"
@@ -1692,6 +1696,7 @@ dependencies = [
  "cosmic-text",
  "etagere",
  "futures",
+ "glam",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

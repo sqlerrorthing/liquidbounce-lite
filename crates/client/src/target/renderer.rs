@@ -11,7 +11,7 @@ use crate::world::Entity;
 use crate::{Aabb, DVec3, Vec2};
 
 pub use hearts::{Hearts, Orbit};
-pub use image::{Builtin, Custom, Image, Preset, Rotate, Scale, Source, Turn};
+pub use image::{Builtin, Custom, Image, Preset, Rotate, Scale, Source};
 
 const DEFAULT_COLOR: Color = LIQUID_BOUNCE.with_alpha(100);
 const DEFAULT_OUTLINE: Color = Color::rgb(0x00, 0x7C, 0xFF);

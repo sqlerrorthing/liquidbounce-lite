@@ -3,8 +3,10 @@
 
 mod choice;
 mod client;
+mod curve;
 mod editor;
 mod hint;
+mod icon;
 mod module;
 mod motion;
 mod number;
@@ -108,7 +110,7 @@ pub(crate) struct ClickGui {
     focus: FocusHandle,
     /// Runs while the GUI is open.
     refreshing: Option<Task<()>>,
-    _search_changes: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl ClickGui {
@@ -127,6 +129,12 @@ impl ClickGui {
         let search_changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
+            }
+        });
+        // What the keys were for is gone, for example because its settings were folded up.
+        let focus_lost = cx.on_focus_lost(window, |gui, window, cx| {
+            if gui.refreshing.is_some() {
+                gui.focus.focus(window, cx);
             }
         });
         Self {
@@ -151,7 +159,7 @@ impl ClickGui {
             drag: None,
             focus: cx.focus_handle(),
             refreshing: None,
-            _search_changes: search_changes,
+            _subscriptions: [search_changes, focus_lost],
         }
     }
 
@@ -254,7 +262,8 @@ impl ClickGui {
                     }
                     None => Editor::new(&state.module, path, node, &self.actions, window, cx),
                 };
-                if let Some(editor) = editor {
+                if let Some(mut editor) = editor {
+                    editor.find_default(&state.module, path);
                     kept.insert(key, editor);
                 }
             });
@@ -323,7 +332,8 @@ impl ClickGui {
         let is_open = self.is_searching(window, cx);
         let used = self.motion.switch("search", is_open, window);
         let width = self.motion.fold("search-width", is_open, window);
-        let field = (used > 0.0).then(|| {
+        // It is there as soon as it has the focus, or that would count as lost.
+        let field = (is_open || used > 0.0).then(|| {
             div()
                 .id("search-field")
                 .occlude()
