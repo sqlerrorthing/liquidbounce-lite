@@ -13,6 +13,7 @@ client.workspace = true
 configuration.workspace = true
 gui.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+macros.workspace = true
 module.workspace = true
 patchit.workspace = true
 serde_json.workspace = true

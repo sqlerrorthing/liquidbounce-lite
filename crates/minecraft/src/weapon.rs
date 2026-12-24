@@ -6,6 +6,7 @@ use client::weapon::{WeaponEnchantments, WeaponItem, Weapons};
 use client::world::WeaponKind;
 use patchit::{Env, Result};
 
+use crate::java::java;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::component::{
     DataComponentGetter, DataComponentHolder, DataComponents,
@@ -25,7 +26,7 @@ pub fn read_weapons(env: &mut Env, player: &LocalPlayer) -> Result<Weapons> {
     let living: &LivingEntity = player.as_ref();
     let damage = BaseAttribute::read(env, living, Attributes::attack_damage)?;
     let speed = BaseAttribute::read(env, living, Attributes::attack_speed)?;
-    let inventory = AsRef::<Player>::as_ref(player).get_inventory(env)?;
+    let inventory = java!(env, player.to::<Player>().get_inventory());
     let mut hotbar = [None; 9];
     for (slot, item) in (0..).zip(&mut hotbar) {
         *item = env.with_local_frame(64, |env| {

@@ -17,7 +17,7 @@ use patchit::jni::{JValue, jni_sig, jni_str};
 use patchit::prelude::*;
 use patchit::{Env, Error, Result};
 
-use crate::java::{JavaList, define_class};
+use crate::java::{JavaList, define_class, java};
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::component::{DataComponentHolder, DataComponents};
 use crate::net::minecraft::world::effect::MobEffectInstance;
@@ -94,7 +94,7 @@ pub fn position_in(env: &mut Env, entity: &Entity, ticks: u32) -> Result<DVec3> 
     let mut forecast = match known {
         Some(forecast) => forecast,
         None => env.with_local_frame(64, |env| {
-            let player = env.as_cast::<Player>(entity)?;
+            let player = java!(env, entity.to::<Player>());
             Forecast::new(env, &player, position)
         })?,
     };
