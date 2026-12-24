@@ -211,7 +211,7 @@ impl FreeCam {
     }
 
     fn cancel_if(&self, reason: CancelOn, happened: bool, cx: &Ctx<'_, Self>) {
-        if happened && self.cancel_on.contains(&reason) {
+        if happened && self.cancel_on.contains(reason) {
             disable(cx);
         }
     }

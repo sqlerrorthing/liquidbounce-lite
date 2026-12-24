@@ -86,7 +86,7 @@ struct Aura {
     reach: RangeInclusive<f32>,
     #[config(default = Color::rgb(255, 0, 0))]
     color: Color,
-    #[config(not_empty, default = [Target::Players].into_iter().collect())]
+    #[config(not_empty, default = Target::Players.into())]
     targets: MultiChoice<Target>,
     mode: Modes<FlyMode>,
     criticals: Toggleable<Criticals>,
@@ -114,7 +114,7 @@ fn ranges_colors_and_multi_choices() {
     aura.set("reach", 2.0..=9.0f32).unwrap();
     assert_eq!(aura.reach, 2.0..=6.0, "ends are clamped");
 
-    aura.targets.remove(&Target::Players);
+    aura.targets.remove(Target::Players);
     aura.update(json!({ "targets": [] })).unwrap();
     assert_eq!(aura.targets.names(), ["Players"], "not_empty");
     aura.update(json!({ "targets": ["Mobs", "Animals", "Gone"], "color": "#00FF0080" }))
@@ -163,6 +163,24 @@ fn ranges_colors_and_multi_choices() {
 
     assert!("#ABC".parse::<Color>().unwrap() == Color::rgb(0xAA, 0xBB, 0xCC));
     assert!("nope".parse::<Color>().is_err());
+}
+
+#[test]
+fn choices_combine_into_sets() {
+    let two = Target::Players | Target::Mobs;
+    assert!(two.contains(Target::Mobs) && two.contains(two));
+    assert!(!two.contains(Target::Mobs | Target::Animals), "all of them");
+    assert!(
+        two.intersects(Target::Mobs | Target::Animals),
+        "any of them"
+    );
+    assert!(!two.intersects(Target::Animals));
+
+    assert_eq!(two & !Target::Mobs, Target::Players.into());
+    assert_eq!(two ^ (Target::Mobs | Target::Animals), !Target::Mobs);
+    assert_eq!(two - Target::Players, Target::Mobs.into());
+    assert_eq!(!two, Target::Animals.into(), "only options that exist");
+    assert_eq!(two | Target::Animals, MultiChoice::all());
 }
 
 #[derive(Config)]

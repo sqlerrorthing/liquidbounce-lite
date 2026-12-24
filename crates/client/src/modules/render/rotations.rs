@@ -13,7 +13,7 @@ pub enum BodyPart {
 #[derive(Debug)]
 pub struct Rotations {
     /// The parts of the model that turn with the rotation.
-    #[config(default = [BodyPart::Head, BodyPart::Body].into_iter().collect())]
+    #[config(default = BodyPart::Head | BodyPart::Body)]
     pub body_part: MultiChoice<BodyPart>,
 }
 
@@ -21,6 +21,6 @@ impl Module for Rotations {}
 
 impl Rotations {
     pub fn turns(&self, part: BodyPart) -> bool {
-        self.body_part.contains(&part)
+        self.body_part.contains(part)
     }
 }

@@ -110,7 +110,7 @@ impl FightBot {
                 .towards(wrap_degrees(yaw - player.view.rotation.yaw));
         }
 
-        let does = |action| self.auto.contains(&action);
+        let does = |action| self.auto.contains(action);
         let runs_at_target = opponent.is_some_and(|it| it.is_far && !it.looks_away);
         if does(AutoMove::Swim) && player.in_water
             || does(AutoMove::Jump) && player.collides_horizontally
@@ -195,7 +195,7 @@ fn has_ground(entity: &Entity, scene: &Scene) -> bool {
 impl FightBot {
     #[on(priority = HIGHEST)]
     fn sprint(&mut self, event: &mut SprintEvent) {
-        if self.auto.contains(&AutoMove::Sprint)
+        if self.auto.contains(AutoMove::Sprint)
             && event.player.input.is_moving()
             && matches!(
                 event.source,
@@ -208,7 +208,7 @@ impl FightBot {
 
     #[on]
     fn jump_up_blocks(&mut self, event: &mut AutoJumpEvent) {
-        if self.auto.contains(&AutoMove::Jump) {
+        if self.auto.contains(AutoMove::Jump) {
             event.allowed = true;
         }
     }
