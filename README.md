@@ -8,16 +8,6 @@
 
 Right Shift opens the menu in a world.
 
-## Modules
-
-| Category | Modules |
-|---|---|
-| Combat | KillAura, AutoWeapon |
-| Movement | Sprint, NoJumpDelay, NoPush |
-| Player | FastExp, FastUse, NoRotateSet, NoSlotSet, Reach |
-| Render | AntiBlind, Chams, ClickGUI, FreeCam, FullBright, Rotations |
-| World | AutoTool, Timer |
-
 ## Running
 
 The first build needs `curl`: it downloads the Minecraft client jar. Set `MINECRAFT_JAR` to use your own copy.
@@ -34,18 +24,3 @@ cargo build --release -p inject   # target/release/liquidbounce.dll
 cargo build --release -p minecraft
 # -agentpath:/path/to/target/release/libminecraft.so   (.dll on Windows, .dylib on macOS)
 ```
-
-## Crates
-
-| Crate | What it does |
-|---|---|
-| [`events`](crates/events) | Typed event bus |
-| [`configuration`](crates/configuration) | Settings, their schema and storage |
-| [`module`](crates/module) | Module registration, binds and `ModuleManager` |
-| [`client`](crates/client) | The modules, without the JVM |
-| [`gui`](crates/gui) | The menu, built with [GPUI](https://www.gpui.rs) |
-| [`minecraft`](crates/minecraft) | Game bindings, mixins (with [patchit](https://github.com/sqlerrorthing/patchit)) and the JVM agent |
-| [`inject`](crates/inject) | The DLL for a running game |
-| [`macros`](crates/macros) | Proc macros of the other crates |
-
-More in the docs: `cargo doc --open`.
