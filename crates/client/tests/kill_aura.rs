@@ -509,7 +509,7 @@ fn takes_the_best_weapon_for_a_hit() {
 #[test]
 fn does_not_wait_to_break_a_shield_with_another_weapon() {
     let (fight, auto_weapon) = armed(1000.0, &[SWORD, AXE]);
-    auto_weapon.write().unwrap().change_on = [ChangeOn::Target].into_iter().collect();
+    auto_weapon.write().unwrap().change_on = ChangeOn::Target.into();
     let hits = || fight.real_ticks(10).concat().contains(&HIT);
     assert!(!hits());
     assert_eq!(fight.client.hotbar().slot(), Some(0));

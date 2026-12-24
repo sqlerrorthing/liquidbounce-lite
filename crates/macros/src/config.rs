@@ -521,6 +521,29 @@ fn derive_enum(
     } else {
         quote!(#c::Kind::Choice)
     };
+    // Options combine into a `MultiChoice`, like `Target::Players | Target::Mobs`.
+    let operators = (!is_mode).then(|| {
+        quote! {
+            #[automatically_derived]
+            impl<R: ::core::convert::Into<#c::MultiChoice<Self>>> ::core::ops::BitOr<R> for #ident {
+                type Output = #c::MultiChoice<Self>;
+
+                fn bitor(self, options: R) -> Self::Output {
+                    #c::MultiChoice::from(self) | options
+                }
+            }
+
+            /// Every option but this one.
+            #[automatically_derived]
+            impl ::core::ops::Not for #ident {
+                type Output = #c::MultiChoice<Self>;
+
+                fn not(self) -> Self::Output {
+                    !#c::MultiChoice::from(self)
+                }
+            }
+        }
+    });
     let common = common_impls(
         c,
         ident,
@@ -643,6 +666,8 @@ fn derive_enum(
                     )*
                 }
             }
+
+            #operators
 
             #common
         };

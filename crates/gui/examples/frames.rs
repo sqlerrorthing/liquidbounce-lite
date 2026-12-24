@@ -43,7 +43,7 @@ pub struct KillAura {
     cps: std::ops::RangeInclusive<u32>,
     #[config(default = Priority::Distance)]
     priority: Priority,
-    #[config(default = [Target::Players].into_iter().collect())]
+    #[config(default = Target::Players.into())]
     targets: MultiChoice<Target>,
     #[config(default = Toggleable::enabled(Rotations::default()))]
     rotations: Toggleable<Rotations>,
