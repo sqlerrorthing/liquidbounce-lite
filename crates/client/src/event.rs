@@ -3,6 +3,7 @@
 use events::Event;
 
 use crate::item::{Equipment, Hand, Tool};
+use crate::math::mouse_turn;
 use crate::render::{Camera, Drawing, OverlayShape};
 use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation, Vec2};
 
@@ -203,6 +204,13 @@ pub struct MouseRotationEvent {
     pub delta_y: f64,
     #[event(cancel)]
     pub cancelled: bool,
+}
+
+impl MouseRotationEvent {
+    /// How far the game turns the player by this.
+    pub fn turn(&self) -> Rotation {
+        mouse_turn(self.delta_x, self.delta_y)
+    }
 }
 
 /// How the camera shows the player.

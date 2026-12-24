@@ -2,13 +2,13 @@
 
 use std::cell::Cell;
 
-use client::Client;
 use client::event::{Perspective, PerspectiveEvent};
-use client::modules::render::{Camera, FreeCam};
+use client::modules::render::{Camera, FreeCam, FreeLook};
 use client::world::Shapes;
+use client::{Client, Rotation};
 use patchit::{Env, Result};
 
-use crate::net::minecraft::client::{CameraType, Minecraft};
+use crate::net::minecraft::client::{Camera as GameCamera, CameraType, Minecraft};
 use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::phys::HitResult;
 use crate::player::{clip, dvec3, is_local_player, vec3};
@@ -81,6 +81,20 @@ fn find_camera(filter: impl FnOnce(&FreeCam) -> bool) -> Option<Camera> {
     let free_cam = Client::get().modules().get::<FreeCam>()?;
     let free_cam = free_cam.read()?;
     free_cam.camera().copied().filter(|_| filter(&free_cam))
+}
+
+/// Where the camera looks while the player looks somewhere else.
+pub fn free_look() -> Option<Rotation> {
+    let free_look = Client::get().modules().get::<FreeLook>()?;
+    free_look.read()?.rotation()
+}
+
+/// Turns the game's camera to where the user looks, if the player does not look there.
+pub fn look_freely(env: &mut Env, camera: &GameCamera) -> Result<()> {
+    if let Some(rotation) = free_look() {
+        camera.set_rotation(env, rotation.yaw, rotation.pitch)?;
+    }
+    Ok(())
 }
 
 /// Runs `f` while `entity` is where the camera is, so that what `f` looks for is found

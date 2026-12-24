@@ -18,6 +18,15 @@ pub(crate) fn wrap_degrees(angle: f32) -> f32 {
     }
 }
 
+/// `Entity.turn` multiplies the cursor's movement by this.
+pub(crate) const DEGREES_PER_DELTA: f32 = 0.15;
+
+/// How far `Entity.turn` turns.
+pub(crate) fn mouse_turn(cursor_x: f64, cursor_y: f64) -> Rotation {
+    let [yaw, pitch] = [cursor_x, cursor_y].map(|delta| delta as f32 * DEGREES_PER_DELTA);
+    Rotation::new(yaw, pitch)
+}
+
 /// A random number of `range`.
 pub(crate) fn random(range: &RangeInclusive<f32>) -> f32 {
     range.start() + (range.end() - range.start()) * fastrand::f32()
