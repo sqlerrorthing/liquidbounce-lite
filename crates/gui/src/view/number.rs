@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AppContext, Context, Div, Entity, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Window, div, px, rgb,
+    AnyElement, AppContext, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Subscription, Window, div, px, rgb,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::slider::SliderValue;
@@ -19,30 +19,30 @@ use super::ClickGui;
 use super::editor::{Scale, exact, slider_json};
 use super::theme::mix;
 
-pub(super) const HEIGHT: f32 = 22.0;
+/// Where a typed number goes.
+pub(super) type Take = Rc<dyn Fn(&mut ClickGui, SliderValue, &mut Context<ClickGui>)>;
 
 /// A number that can be typed.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Number {
+    pub(super) id: String,
     pub(super) value: SliderValue,
     pub(super) scale: Scale,
+    pub(super) take: Take,
+    /// Has the focus again afterwards.
+    pub(super) focus: FocusHandle,
 }
 
 impl Number {
-    fn parse(self, text: &str) -> Option<SliderValue> {
+    fn parse(&self, text: &str) -> Option<SliderValue> {
         let is_range = matches!(self.value, SliderValue::Range(..));
         self.scale.parse(text, is_range)
     }
 }
 
-/// Where a typed number goes.
-pub(super) type Take = Rc<dyn Fn(&mut ClickGui, SliderValue, &mut Context<ClickGui>)>;
-
 /// The number that is typed. There is only one at a time.
 pub(super) struct Typing {
-    id: String,
     number: Number,
-    take: Take,
     state: Entity<InputState>,
     _changes: Subscription,
 }
@@ -64,8 +64,14 @@ impl ClickGui {
             let value = slider_json(value, scale.whole);
             gui.actions.set(&module, &path, value);
         });
-        let (number, text) = (Number { value, scale }, plain(value, true));
-        let field = self.number(id, number, text, take, window, cx);
+        let number = Number {
+            id,
+            value,
+            scale,
+            take,
+            focus: self.focus.clone(),
+        };
+        let field = self.number(number, plain(value, true), false, window, cx);
         let suffix = suffix.map(str::trim);
         // Signs like % and ° belong closer to the number than words.
         let is_word = suffix.is_some_and(|suffix| suffix.starts_with(char::is_alphabetic));
@@ -80,18 +86,19 @@ impl ClickGui {
             .into_any_element()
     }
 
-    /// The number `id`, which shows as `text` until it is typed.
+    /// The number, which shows as `text` until it is typed. As a part of something that has a
+    /// frame, it is smaller and has none.
     pub(super) fn number(
         &self,
-        id: String,
         number: Number,
         text: String,
-        take: Take,
+        is_part: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let palette = self.palette;
-        let typing = self.typing.as_ref().filter(|typing| typing.id == id);
+        let id = number.id.clone();
+        let typing = self.typing.as_ref().filter(|typing| typing.number.id == id);
         let typed = self
             .motion
             .switch(&format!("typed-{id}"), typing.is_some(), window);
@@ -105,12 +112,25 @@ impl ClickGui {
         } else {
             palette.accent
         };
+        let hover = palette.control_hover;
+        let (border, background, color) = if is_part {
+            (line.opacity(0.0), hover.opacity(0.0), palette.text)
+        } else {
+            (palette.border, palette.control, palette.muted)
+        };
+        // The field for a part has room for more, so that the rest of it stays in its place.
+        let (height, size, padding, least) = if is_part {
+            (16.0, 11.0, 4.0, 42.0)
+        } else {
+            (22.0, 12.0, 6.0, 24.0)
+        };
 
         let content = match typing {
             Some(Typing { state, .. }) => {
                 let length = state.read(cx).value().chars().count().min(18);
                 #[allow(clippy::cast_precision_loss)]
-                let width = (length as f32).mul_add(7.5, 8.0).max(24.0);
+                let width = (length as f32 * 0.625).mul_add(size, 8.0).max(least);
+                let line = px(height - 2.0);
                 div()
                     .flex_auto()
                     .min_w_0()
@@ -120,7 +140,9 @@ impl ClickGui {
                             .xsmall()
                             .appearance(false)
                             .px_0()
-                            .text_size(px(12.0)),
+                            .h(line)
+                            .line_height(line)
+                            .text_size(px(size)),
                     )
                     .into_any_element()
             }
@@ -128,61 +150,61 @@ impl ClickGui {
         };
         let field = h_flex()
             .id(SharedString::from(id.clone()))
-            .on_hover(Self::hovering(id.clone(), cx))
-            .h(px(HEIGHT))
-            .px_1p5()
-            .rounded(px(6.0))
+            .on_hover(Self::hovering(id, cx))
+            .h(px(height))
+            .px(px(padding))
+            .rounded(px(if is_part { 5.0 } else { 6.0 }))
             .border_1()
-            .border_color(mix(palette.border, line, typed))
-            .bg(mix(palette.control, palette.control_hover, hovered))
-            .text_color(mix(palette.muted, palette.text, hovered.max(typed)))
+            .border_color(mix(border, line, typed))
+            .bg(mix(background, hover, hovered))
+            .text_color(mix(color, palette.text, hovered.max(typed)))
             .cursor_text()
             .child(content);
         if typing.is_some() {
             field.capture_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    gui.typing = None;
-                    gui.focus.focus(window, cx);
+                if event.keystroke.key == "escape"
+                    && let Some(typing) = gui.typing.take()
+                {
+                    typing.number.focus.focus(window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 }
             }))
         } else {
             field.on_click(cx.listener(move |gui, _, window, cx| {
-                gui.type_number(id.clone(), number, take.clone(), window, cx);
+                gui.type_number(number.clone(), window, cx);
             }))
         }
     }
 
     pub(super) fn type_number(
         &mut self,
-        id: String,
         number: Number,
-        take: Take,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.finish_typing(cx);
         let text = plain(number.value, false);
         let state = cx.new(|cx| InputState::new(window, cx).default_value(text));
-        let changes = cx.subscribe_in(&state, window, |gui, _, event: &InputEvent, window, cx| {
-            let is_entered = matches!(event, InputEvent::PressEnter { .. });
-            if is_entered || matches!(event, InputEvent::Blur) {
-                gui.finish_typing(cx);
+        let changes = cx.subscribe_in(&state, window, {
+            let focus = number.focus.clone();
+            move |gui, _, event: &InputEvent, window, cx| {
+                let is_entered = matches!(event, InputEvent::PressEnter { .. });
+                if is_entered || matches!(event, InputEvent::Blur) {
+                    gui.finish_typing(cx);
+                }
+                if is_entered {
+                    focus.focus(window, cx);
+                }
+                cx.notify();
             }
-            if is_entered {
-                gui.focus.focus(window, cx);
-            }
-            cx.notify();
         });
         state.update(cx, |state, cx| {
             state.focus(window, cx);
             state.select_all(window, cx);
         });
         self.typing = Some(Typing {
-            id,
             number,
-            take,
             state,
             _changes: changes,
         });
@@ -190,7 +212,8 @@ impl ClickGui {
     }
 
     pub(super) fn is_typing(&self, id: &str) -> bool {
-        self.typing.as_ref().is_some_and(|typing| typing.id == id)
+        let typed = self.typing.as_ref();
+        typed.is_some_and(|typing| typing.number.id == id)
     }
 
     /// Takes what is typed. What makes no sense changes nothing.
@@ -200,7 +223,7 @@ impl ClickGui {
         };
         let typed = typing.number.parse(&typing.state.read(cx).value());
         if let Some(typed) = typed.filter(|typed| *typed != typing.number.value) {
-            (typing.take)(self, typed, cx);
+            (typing.number.take)(self, typed, cx);
         }
         cx.notify();
     }

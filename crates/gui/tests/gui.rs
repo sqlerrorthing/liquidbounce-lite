@@ -599,13 +599,17 @@ fn a_curve_is_changed() {
     mouse_move(&mut game, place(0.75, 70.0));
     assert_eq!(points(&game), moved, "it has let go of the point");
 
-    // The numbers of the point below the chart, and what it was at first.
-    game.left((900.0, 474.0));
+    // Its numbers are next to it, and can be typed there.
+    let (x, y) = place(0.5, 20.0);
+    mouse_move(&mut game, (x, y));
+    mouse_move(&mut game, (x - 13.0, y + 18.0));
+    game.left((x - 13.0, y + 18.0));
     game.gui.text("0.333".into());
     game.key(keys::TAB);
     game.gui.text("66,6".into());
     game.key(keys::ENTER);
     assert_eq!(points(&game), [(0.0, 50.0), (0.333, 66.6), (1.0, 50.0)]);
+    // The icon next to the name resets the curve.
     game.left((1047.0, 270.0));
     assert_eq!(points(&game), [(1.0, 50.0)]);
 

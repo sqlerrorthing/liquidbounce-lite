@@ -41,12 +41,31 @@ pub(super) enum Coordinate {
     Y,
 }
 
+impl Coordinate {
+    pub(super) const BOTH: [Self; 2] = [Self::X, Self::Y];
+
+    pub(super) const fn of(self, point: Vec2) -> f32 {
+        match self {
+            Self::X => point.x,
+            Self::Y => point.y,
+        }
+    }
+}
+
 /// What a click would change.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Aim {
     Point(usize),
     /// It would add this point.
     New(Vec2),
+}
+
+/// Where the chart is in the window.
+#[derive(Clone, Copy)]
+pub(super) struct Area {
+    pub(super) plot: Bounds<Pixels>,
+    /// A point with its numbers next to it, and where both are.
+    pub(super) label: Option<(usize, Bounds<Pixels>)>,
 }
 
 /// The mouse button is down on the selected point.
@@ -65,10 +84,12 @@ pub(in crate::view) struct CurveState {
     pub(super) tension: f32,
     pub(super) x: Axis,
     pub(super) y: Axis,
-    /// The point that the keys and the fields below the chart are for.
+    /// The point that the keys are for.
     pub(super) selected: usize,
     pub(super) aim: Option<Aim>,
     drag: Option<Drag>,
+    /// The keys have changed the selected point, and the mouse has not been at one since.
+    is_marked: bool,
 }
 
 impl CurveState {
@@ -100,6 +121,7 @@ impl CurveState {
             selected: 0,
             aim: None,
             drag: None,
+            is_marked: false,
         })
     }
 
@@ -123,12 +145,28 @@ impl CurveState {
         self.drag.is_some()
     }
 
-    /// The point at the mouse, also if it would only be added.
-    pub(super) fn aimed(&self) -> Option<Vec2> {
-        match self.aim? {
+    /// The point whose numbers show: the one at the mouse, also if it would only be added, or
+    /// the one that the keys have changed.
+    pub(super) fn labelled(&self, is_typed: bool, has_focus: bool) -> Option<Aim> {
+        if is_typed || (self.is_marked && has_focus) {
+            Some(Aim::Point(self.selected))
+        } else {
+            self.aim
+        }
+    }
+
+    pub(super) fn at(&self, aim: Aim) -> Option<Vec2> {
+        match aim {
             Aim::Point(index) => self.points.get(index).copied(),
             Aim::New(point) => Some(point),
         }
+    }
+
+    /// Whether the points next to this one are higher.
+    pub(super) fn is_lowest(&self, at: Vec2) -> bool {
+        let before = self.points.iter().rfind(|other| other.x < at.x);
+        let after = self.points.iter().find(|other| other.x > at.x);
+        before.into_iter().chain(after).all(|other| other.y > at.y)
     }
 
     /// Where a point is in the plot.
@@ -166,7 +204,7 @@ impl CurveState {
     /// The mouse is somewhere. `is_inside` tells whether it is at the chart.
     pub(super) fn mouse_move(
         &mut self,
-        plot: Bounds<Pixels>,
+        Area { plot, label }: Area,
         at: Point<Pixels>,
         is_inside: bool,
         is_fine: bool,
@@ -185,29 +223,35 @@ impl CurveState {
             self.aim = Some(Aim::Point(self.selected));
             return;
         }
-        self.aim = is_inside.then(|| {
-            let near = self.points.iter().enumerate().map(|(index, point)| {
-                let distance = (self.place(plot, *point) - at).magnitude();
-                (index, distance)
-            });
-            let nearest = near.min_by(|a, b| a.1.total_cmp(&b.1));
-            match nearest.filter(|(_, distance)| *distance <= REACH) {
-                Some((index, _)) => Aim::Point(index),
-                None => Aim::New(self.point(plot, at, is_fine)),
-            }
+        let near = self.points.iter().enumerate().map(|(index, point)| {
+            let distance = (self.place(plot, *point) - at).magnitude();
+            (index, distance)
         });
+        let nearest = near.min_by(|a, b| a.1.total_cmp(&b.1));
+        let nearest = nearest.filter(|(_, distance)| is_inside && *distance <= REACH);
+        // The mouse can go on from a point to its numbers.
+        let labelled = label.filter(|(_, label)| label.contains(&at));
+        let index = nearest
+            .map(|(index, _)| index)
+            .or(labelled.map(|(index, _)| index));
+        self.aim = match index {
+            Some(index) => Some(Aim::Point(index)),
+            None => is_inside.then(|| Aim::New(self.point(plot, at, is_fine))),
+        };
+        self.is_marked &= index.is_none();
     }
 
     pub(super) fn press(
         &mut self,
-        plot: Bounds<Pixels>,
+        area: Area,
         at: Point<Pixels>,
         button: MouseButton,
         is_fine: bool,
     ) {
         // The mouse may not have moved since the chart has come.
         self.drag = None;
-        self.mouse_move(plot, at, true, is_fine);
+        self.mouse_move(area, at, true, is_fine);
+        self.is_marked = false;
         match (button, self.aim) {
             (MouseButton::Left, Some(aim)) => {
                 match aim {
@@ -242,6 +286,7 @@ impl CurveState {
             "up" => Vec2::Y,
             "delete" | "backspace" => {
                 self.remove();
+                self.is_marked = true;
                 return true;
             }
             _ => return false,
@@ -255,8 +300,14 @@ impl CurveState {
             point = self.between_ends(point, self.x.scale.step(is_fine));
         }
         self.move_to(point);
-        self.aim = None;
+        self.mark();
         true
+    }
+
+    /// Shows the numbers of the selected point, wherever the mouse is.
+    fn mark(&mut self) {
+        self.aim = None;
+        self.is_marked = true;
     }
 
     /// Removes the selected point and selects the next one. An end stays.
@@ -302,19 +353,17 @@ impl CurveState {
         self.points.insert(self.selected, point);
     }
 
-    /// A number of the selected point, and its axis.
-    pub(super) fn get(&self, coordinate: Coordinate) -> (f32, &Axis) {
-        let point = self.points[self.selected];
+    pub(super) const fn axis(&self, coordinate: Coordinate) -> &Axis {
         match coordinate {
-            Coordinate::X => (point.x, &self.x),
-            Coordinate::Y => (point.y, &self.y),
+            Coordinate::X => &self.x,
+            Coordinate::Y => &self.y,
         }
     }
 
-    /// The limits of a number of the selected point. `None` if it is fixed.
-    pub(super) fn limits(&self, coordinate: Coordinate) -> Option<Scale> {
+    /// The limits of a number of a point. `None` if it is fixed.
+    pub(super) fn limits(&self, index: usize, coordinate: Coordinate) -> Option<Scale> {
         match coordinate {
-            Coordinate::X if self.is_end(self.selected) => None,
+            Coordinate::X if self.is_end(index) => None,
             Coordinate::X => {
                 let Scale { min, max, .. } = self.x.scale;
                 let gap = (max - min) / 1000.0;
@@ -336,29 +385,29 @@ impl CurveState {
             Coordinate::Y => point.y = value,
         }
         self.move_to(point);
-        self.aim = None;
+        self.mark();
     }
 
-    /// Selects the point of the number that comes after this one, or before it.
-    pub(super) fn next(&mut self, coordinate: Coordinate, is_back: bool) -> Coordinate {
+    /// Goes on from a number of the selected point to the one that comes after it, or before
+    /// it, which selects another point if need be. Without one, that is the first of the point.
+    pub(super) fn next(&mut self, typed: Option<Coordinate>, is_back: bool) -> Coordinate {
+        self.mark();
         let count = self.points.len();
-        let last = count - 1;
+        match (typed, is_back) {
+            (Some(Coordinate::X), false) => return Coordinate::Y,
+            (Some(Coordinate::Y), true) if !self.is_end(self.selected) => return Coordinate::X,
+            (Some(_), true) => {
+                self.selected = self.selected.checked_sub(1).unwrap_or(count - 1);
+                return Coordinate::Y;
+            }
+            (Some(Coordinate::Y), false) => self.selected = (self.selected + 1) % count,
+            (None, _) => {}
+        }
         // An end has only a `y`.
-        match (coordinate, is_back) {
-            (Coordinate::X, false) => Coordinate::Y,
-            (Coordinate::Y, true) if !self.is_end(self.selected) => Coordinate::X,
-            (_, true) => {
-                self.selected = self.selected.checked_sub(1).unwrap_or(last);
-                Coordinate::Y
-            }
-            (Coordinate::Y, false) => {
-                self.selected = (self.selected + 1) % count;
-                if self.is_end(self.selected) {
-                    Coordinate::Y
-                } else {
-                    Coordinate::X
-                }
-            }
+        if self.is_end(self.selected) {
+            Coordinate::Y
+        } else {
+            Coordinate::X
         }
     }
 }
@@ -388,13 +437,18 @@ mod tests {
         CurveState::new(&value).expect("it is a curve")
     }
 
-    fn plot() -> Bounds<Pixels> {
-        Bounds::new(point(px(10.0), px(20.0)), size(px(100.0), px(100.0)))
+    /// The chart without the numbers of a point.
+    fn area() -> Area {
+        let origin = point(px(10.0), px(20.0));
+        Area {
+            plot: Bounds::new(origin, size(px(100.0), px(100.0))),
+            label: None,
+        }
     }
 
     /// From the bottom left corner of the plot.
     fn at(x: f32, y: f32) -> Point<Pixels> {
-        point(plot().left() + px(x), plot().bottom() - px(y))
+        area().plot.bottom_left() + point(px(x), px(-y))
     }
 
     fn points(curve: &CurveState) -> Vec<(f32, f32)> {
@@ -408,37 +462,37 @@ mod tests {
         assert_eq!(points(&curve), start);
 
         // A new point follows the mouse, also past another one.
-        curve.press(plot(), at(71.0, 48.0), LEFT, false);
+        curve.press(area(), at(71.0, 48.0), LEFT, false);
         assert_eq!((points(&curve)[2], curve.selected), ((0.7, 0.0), 2));
-        curve.mouse_move(plot(), at(31.0, 98.0), true, false);
+        curve.mouse_move(area(), at(31.0, 98.0), true, false);
         let moved = [(0.0, 90.0), (0.3, 180.0), (0.5, 90.0), (1.0, 90.0)];
         assert_eq!((points(&curve), curve.selected), (moved.into(), 1));
         // With finer steps, too. It stays in the plot, and between the ends.
-        curve.mouse_move(plot(), at(33.1, 60.0), true, true);
+        curve.mouse_move(area(), at(33.1, 60.0), true, true);
         assert_eq!(points(&curve)[1], (0.32, 43.0));
-        curve.mouse_move(plot(), at(300.0, -50.0), false, false);
+        curve.mouse_move(area(), at(300.0, -50.0), false, false);
         assert_eq!(points(&curve)[2], (0.95, -180.0));
         curve.release();
-        curve.press(plot(), at(95.0, 0.0), MouseButton::Right, false);
+        curve.press(area(), at(95.0, 0.0), MouseButton::Right, false);
         assert_eq!((points(&curve), curve.selected), (start.into(), 1));
 
         // An end only goes up and down, and stays. A click does not move it.
-        curve.press(plot(), at(97.0, 77.0), LEFT, false);
-        curve.mouse_move(plot(), at(98.0, 75.0), true, false);
+        curve.press(area(), at(97.0, 77.0), LEFT, false);
+        curve.mouse_move(area(), at(98.0, 75.0), true, false);
         assert_eq!((points(&curve), curve.selected), (start.into(), 2));
-        curve.mouse_move(plot(), at(20.0, 52.0), true, false);
+        curve.mouse_move(area(), at(20.0, 52.0), true, false);
         assert_eq!(points(&curve)[2], (1.0, 0.0));
         curve.release();
-        curve.press(plot(), at(100.0, 50.0), MouseButton::Right, false);
+        curve.press(area(), at(100.0, 50.0), MouseButton::Right, false);
         assert_eq!(points(&curve).len(), 3);
 
         // There is one point for an `x`. A typed one stays while only the `y` changes.
-        curve.press(plot(), at(50.0, 20.0), LEFT, false);
+        curve.press(area(), at(50.0, 20.0), LEFT, false);
         assert_eq!(points(&curve)[1..], [(0.5, -105.0), (1.0, 0.0)]);
         curve.release();
         curve.set(Coordinate::X, 0.52);
-        curve.press(plot(), at(52.0, 20.0), LEFT, false);
-        curve.mouse_move(plot(), at(53.0, 50.0), true, false);
+        curve.press(area(), at(52.0, 20.0), LEFT, false);
+        curve.mouse_move(area(), at(53.0, 50.0), true, false);
         assert_eq!(points(&curve)[1..], [(0.52, 0.0), (1.0, 0.0)]);
     }
 
@@ -490,13 +544,44 @@ mod tests {
         curve.set(Y, 7.5);
         assert_eq!((points(&curve)[2], curve.selected), ((0.625, 7.5), 2));
         // An end has no `x` of its own.
-        assert_eq!((curve.next(Y, false), curve.selected), (Y, 3));
-        assert!(curve.limits(X).is_none());
-        assert_eq!((curve.next(Y, false), curve.selected), (Y, 0));
-        assert_eq!((curve.next(Y, false), curve.selected), (X, 1));
-        assert_eq!((curve.next(X, false), curve.selected), (Y, 1));
-        assert_eq!((curve.next(Y, true), curve.selected), (X, 1));
-        assert_eq!((curve.next(X, true), curve.selected), (Y, 0));
-        assert_eq!((curve.next(Y, true), curve.selected), (Y, 3));
+        assert!(curve.limits(2, X).is_some() && curve.limits(3, X).is_none());
+        let mut next = |typed, is_back| (curve.next(typed, is_back), curve.selected);
+        assert_eq!(next(None, false), (X, 2));
+        assert_eq!(next(Some(X), false), (Y, 2));
+        assert_eq!(next(Some(Y), false), (Y, 3));
+        assert_eq!(next(Some(Y), false), (Y, 0));
+        assert_eq!(next(Some(Y), false), (X, 1));
+        assert_eq!(next(Some(X), true), (Y, 0));
+        assert_eq!(next(Some(Y), true), (Y, 3));
+        assert_eq!(next(Some(Y), true), (Y, 2));
+        assert_eq!(next(Some(Y), true), (X, 2));
+    }
+
+    #[test]
+    fn numbers_show_at_one_point() {
+        let mut curve = curve(&[(0.0, 0.0), (0.5, 0.0), (1.0, 0.0)]);
+        let label = Bounds::new(at(20.0, 80.0), size(px(60.0), px(30.0)));
+        let area = Area {
+            label: Some((1, label)),
+            ..area()
+        };
+        // From a point, the mouse gets to its numbers. These are in front of the chart.
+        curve.mouse_move(area, at(50.0, 50.0), true, false);
+        assert_eq!(curve.labelled(false, false), Some(Aim::Point(1)));
+        curve.mouse_move(area, at(25.0, 75.0), false, false);
+        assert_eq!(curve.labelled(false, false), Some(Aim::Point(1)));
+        curve.mouse_move(area, at(90.0, 75.0), true, false);
+        assert!(matches!(curve.labelled(false, false), Some(Aim::New(_))));
+        curve.mouse_move(area, at(90.0, 175.0), false, false);
+        assert_eq!(curve.labelled(false, false), None);
+
+        // Those of a point that was changed by a key stay until the mouse is at one.
+        curve.selected = 1;
+        curve.set(Coordinate::Y, 15.0);
+        curve.mouse_move(area, at(90.0, 75.0), true, false);
+        assert_eq!(curve.labelled(false, true), Some(Aim::Point(1)));
+        curve.mouse_move(area, at(0.0, 50.0), true, false);
+        assert_eq!(curve.labelled(false, true), Some(Aim::Point(0)));
+        assert_eq!(curve.labelled(true, true), Some(Aim::Point(1)));
     }
 }

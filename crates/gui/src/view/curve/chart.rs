@@ -5,12 +5,12 @@ use glam::Vec2;
 use gpui::{
     AnyElement, App, AvailableSpace, BorderStyle, Bounds, ContentMask, CursorStyle, Entity, Hitbox,
     HitboxBehavior, Hsla, IntoElement, LineCap, LineJoin, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Styled,
-    Window, canvas, div, fill, point, px, quad, size,
+    MouseUpEvent, PathBuilder, PathStyle, Pixels, Point, Size, StrokeOptions, Styled, Window,
+    canvas, fill, point, px, quad, size,
 };
 
 use super::MARGIN;
-use super::state::{Aim, CurveState};
+use super::state::{Aim, Area, CurveState};
 use crate::view::ClickGui;
 use crate::view::theme::{Palette, mix};
 
@@ -26,28 +26,90 @@ pub(super) struct Chart {
     pub(super) grown: Vec<f32>,
     /// Whether the keys are for this chart, from 0 to 1.
     pub(super) focused: f32,
+    pub(super) label: Option<Label>,
+}
+
+/// The numbers of a point.
+pub(super) struct Label {
+    pub(super) aim: Aim,
+    pub(super) numbers: AnyElement,
+}
+
+impl Label {
+    /// Puts the numbers above the point, or below it, away from the rest of the curve if there
+    /// is room. Returns the place of both, which the mouse does not leave right away.
+    fn prepaint(
+        &mut self,
+        curve: &Entity<CurveState>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Bounds<Pixels>> {
+        /// Between the middle of the point and the numbers.
+        const GAP: f32 = 9.0;
+        let numbers = &mut self.numbers;
+        let size = numbers.layout_as_root(AvailableSpace::min_size(), window, cx);
+        let curve = curve.read(cx);
+        let plot = plot(bounds);
+        let at = curve.at(self.aim)?;
+        let place = curve.place(plot, at);
+        let right = bounds.right() - size.width;
+        let left = (place.x - size.width / 2.0).min(right).max(bounds.left());
+        let mut sides = [place.y - px(GAP) - size.height, place.y + px(GAP)];
+        if curve.is_lowest(at) {
+            sides.reverse();
+        }
+        let label = sides
+            .map(|top| Bounds::new(point(left.round(), top.round()), size))
+            .into_iter()
+            .min_by_key(|label| {
+                let is_outside = label.top() < bounds.top() || label.bottom() > bounds.bottom();
+                let label = label.dilate(px(RADIUS));
+                let others = curve.points.iter().filter(|other| **other != at);
+                let covered = others.filter(|other| label.contains(&curve.place(plot, **other)));
+                (is_outside, covered.count())
+            })?;
+        numbers.prepaint_at(label.origin, window, cx);
+        let both = label.union(&Bounds::new(place, Size::default()));
+        Some(both.dilate(px(4.0)))
+    }
+}
+
+/// The part of the chart between the axes.
+fn plot(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    bounds.dilate(px(-MARGIN))
 }
 
 impl Chart {
-    pub(super) fn element(self) -> impl IntoElement + Styled {
-        let (state, palette) = (self.state.clone(), self.palette);
+    pub(super) fn element(mut self) -> impl IntoElement + Styled {
+        let (state, label) = (self.state.clone(), self.label.take());
         canvas(
             move |bounds, window, cx| {
                 let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-                let plot = bounds.dilate(px(-MARGIN));
-                (hitbox, numbers(&state, palette, plot, window, cx))
+                let label = label.and_then(|mut label| {
+                    let place = label.prepaint(&state, bounds, window, cx)?;
+                    Some((label, place))
+                });
+                (hitbox, label)
             },
-            move |bounds, (hitbox, numbers), window, cx| {
-                self.paint(bounds, &hitbox, window, cx);
-                if let Some(mut numbers) = numbers {
-                    numbers.paint(window, cx);
+            move |bounds, (hitbox, label), window, cx| {
+                let area = Area {
+                    plot: plot(bounds),
+                    label: label.as_ref().and_then(|(label, place)| match label.aim {
+                        Aim::Point(index) => Some((index, *place)),
+                        Aim::New(_) => None,
+                    }),
+                };
+                self.paint(area, &hitbox, window, cx);
+                if let Some((mut label, _)) = label {
+                    label.numbers.paint(window, cx);
                 }
             },
         )
     }
 
-    fn paint(self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &App) {
-        let plot = bounds.dilate(px(-MARGIN));
+    fn paint(self, area: Area, hitbox: &Hitbox, window: &mut Window, cx: &App) {
+        let plot = area.plot;
         let palette = self.palette;
         let curve = self.state.read(cx);
         self.paint_grid(plot, window);
@@ -66,11 +128,10 @@ impl Chart {
             paint_point(curve.place(plot, point), RADIUS, ring, inside, window);
         }
         for (index, (point, grown)) in curve.points.iter().zip(&self.grown).enumerate() {
-            let (ring, inside) = if index == curve.selected {
-                (white, palette.accent)
-            } else {
-                (palette.accent, white)
-            };
+            let is_selected = index == curve.selected;
+            let selected = if is_selected { self.focused } else { 0.0 };
+            let ring = mix(palette.accent, white, selected);
+            let inside = mix(white, palette.accent, selected);
             let radius = RADIUS + 1.5 * grown;
             paint_point(curve.place(plot, *point), radius, ring, inside, window);
         }
@@ -84,7 +145,7 @@ impl Chart {
             };
             window.set_cursor_style(cursor, hitbox);
         }
-        self.listen(plot, hitbox, window);
+        self.listen(area, hitbox, window);
     }
 
     fn paint_grid(&self, plot: Bounds<Pixels>, window: &mut Window) {
@@ -142,7 +203,7 @@ impl Chart {
         }
     }
 
-    fn listen(self, plot: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window) {
+    fn listen(self, area: Area, hitbox: &Hitbox, window: &mut Window) {
         let Self { gui, state, .. } = self;
         window.on_mouse_event({
             let (state, hitbox) = (state.clone(), hitbox.clone());
@@ -152,7 +213,7 @@ impl Chart {
                     gui.update(cx, ClickGui::finish_typing);
                     let is_fine = event.modifiers.shift;
                     state.update(cx, |state, cx| {
-                        state.press(plot, event.position, event.button, is_fine);
+                        state.press(area, event.position, event.button, is_fine);
                         cx.notify();
                     });
                 }
@@ -168,7 +229,7 @@ impl Chart {
                         let before = state.aim;
                         let is_dropped = !event.dragging() && state.release();
                         let is_fine = event.modifiers.shift;
-                        state.mouse_move(plot, event.position, is_inside, is_fine);
+                        state.mouse_move(area, event.position, is_inside, is_fine);
                         if is_dropped || state.is_dragged() || state.aim != before {
                             cx.notify();
                         }
@@ -186,41 +247,6 @@ impl Chart {
             }
         });
     }
-}
-
-/// The numbers of the point at the mouse, above it or, if there is no room, below it.
-fn numbers(
-    state: &Entity<CurveState>,
-    palette: Palette,
-    plot: Bounds<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<AnyElement> {
-    /// Between the middle of the point and the numbers.
-    const GAP: f32 = 9.0;
-    let curve = state.read(cx);
-    let at = curve.aimed()?;
-    let place = curve.place(plot, at);
-    let text = format!("{}, {}", curve.x.plain(at.x), curve.y.plain(at.y));
-    let mut numbers = div()
-        .px(px(5.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .bg(palette.popover.opacity(0.9))
-        .text_color(palette.text)
-        .child(text)
-        .into_any_element();
-    let size = numbers.layout_as_root(AvailableSpace::min_size(), window, cx);
-    let above = place.y - px(GAP) - size.height;
-    let top = if above < plot.top() {
-        place.y + px(GAP)
-    } else {
-        above
-    };
-    let right = plot.right() - size.width;
-    let left = (place.x - size.width / 2.0).min(right).max(plot.left());
-    numbers.prepaint_at(point(left, top), window, cx);
-    Some(numbers)
 }
 
 /// Two lines over the whole plot that cross at `place`.
