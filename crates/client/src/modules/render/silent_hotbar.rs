@@ -1,6 +1,4 @@
 use module::{module, Module};
-use crate::modules::render::LookFrom;
-use crate::Rotation;
 
 #[module(
     category = Render,

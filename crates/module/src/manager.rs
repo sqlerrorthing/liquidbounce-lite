@@ -536,7 +536,7 @@ pub(crate) struct Shared {
 /// modules.get::<KillAura>().unwrap().enable();
 /// modules.handle_input(Input::key(71, InputAction::Press));
 /// modules.bus().emit(&mut Tick);
-/// assert_eq!(modules.with::<KillAura, _>(|aura| aura.paused), Some(true));
+/// assert_eq!(modules.with_mut::<KillAura, _>(|aura| aura.paused), Some(true));
 /// ```
 #[derive(Clone)]
 pub struct ModuleManager(Arc<Shared>);
@@ -663,14 +663,22 @@ impl ModuleManager {
     }
 
     /// Locks the module of type `M`; see [`ModuleHandle::with`].
-    pub fn with<M: Module, R>(&self, f: impl FnOnce(&mut M) -> R) -> Option<R> {
+    pub fn with_mut<M: Module, R>(&self, f: impl FnOnce(&mut M) -> R) -> Option<R> {
         self.get::<M>()?.with(f)
+    }
+
+    pub fn with<M: Module, R>(&self, f: impl FnOnce(&M) -> R) -> Option<R> {
+        self.get::<M>().and_then(|m| m.read().map(|m| f(&m)))
+    }
+
+    pub fn is_running_with<M: Module, R>(&self, f: impl FnOnce(&M) -> R) -> Option<R> {
+        self.get::<M>()
+            .and_then(|m| m.is_running().then(|| m.read().map(|m| f(&m))).flatten())
     }
 
     /// Whether the module of type `M` is [running](DynModule::is_running)
     pub fn is_running<M: Module>(&self) -> bool {
-        self.get::<M>()
-            .is_some_and(|m| m.is_running())
+        self.get::<M>().is_some_and(|m| m.is_running())
     }
 
     /// Whether the module of type `M` is [running](DynModule::is_running) and matches

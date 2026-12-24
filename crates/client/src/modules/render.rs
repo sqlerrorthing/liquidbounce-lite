@@ -8,6 +8,7 @@ mod freecam;
 mod full_bright;
 mod rotations;
 pub mod silent_hotbar;
+pub mod true_sight;
 
 pub use anti_blind::{AntiBlind, DoRender};
 pub use chams::Chams;

@@ -61,7 +61,7 @@ fn aiming_at(rotation: Rotation) -> Client {
     client.modules().find("Aim").unwrap().enable();
     client
         .modules()
-        .with(|aim: &mut Aim| aim.at = Some(rotation));
+        .with_mut(|aim: &mut Aim| aim.at = Some(rotation));
     client
 }
 
@@ -82,7 +82,7 @@ fn turns_to_the_target_and_back() {
     assert_eq!(rotations.last(), Some(CAMERA));
 
     // It keeps aiming for `ticks_until_reset`, then turns back at once: 180° per tick.
-    client.modules().with(|aim: &mut Aim| aim.at = None);
+    client.modules().with_mut(|aim: &mut Aim| aim.at = None);
     for _ in 0..4 {
         assert_eq!(tick(&client), None);
         assert_close(rotations.current().unwrap(), target);
@@ -109,7 +109,7 @@ fn smooths_and_resets_within_the_threshold() {
         assert_eq!(tick(&client), None);
         assert_close(rotations.current().unwrap(), Rotation::new(yaw, 5.0));
     }
-    client.modules().with(|aim: &mut Aim| aim.at = None);
+    client.modules().with_mut(|aim: &mut Aim| aim.at = None);
     assert_eq!(tick(&client), None);
     assert_close(rotations.current().unwrap(), Rotation::new(70.0, 5.0));
     assert!(tick(&client).is_some(), "40 is 30 degrees from the camera");
@@ -231,7 +231,7 @@ fn movement_correction() {
         let client = aiming_at(goal);
         client
             .modules()
-            .with(|aim: &mut Aim| aim.rotations = RotationConfig::with_correction(correction));
+            .with_mut(|aim: &mut Aim| aim.rotations = RotationConfig::with_correction(correction));
         tick(&client);
         let rotations = client.rotations();
         assert!(rotations.current().is_some());
@@ -243,7 +243,7 @@ fn movement_correction() {
 #[test]
 fn change_look_turns_the_camera_with_the_mouse() {
     let client = aiming_at(Rotation::new(90.0, 5.0));
-    client.modules().with(|aim: &mut Aim| {
+    client.modules().with_mut(|aim: &mut Aim| {
         aim.rotations = RotationConfig::with_correction(MovementCorrection::ChangeLook);
     });
     let rotations = client.rotations();

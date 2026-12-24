@@ -184,6 +184,6 @@ pub fn teleport(env: &mut Env, minecraft: &Minecraft) -> Result<()> {
     let target = dvec3(env, &hit)?;
     Client::get()
         .modules()
-        .with(|free_cam: &mut FreeCam| free_cam.teleport_camera(target));
+        .with_mut(|free_cam: &mut FreeCam| free_cam.teleport_camera(target));
     Ok(())
 }

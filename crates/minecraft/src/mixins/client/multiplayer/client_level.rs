@@ -1,22 +1,70 @@
-use client::modules::movement::PushBy;
-use client::modules::render::DoRender;
-use patchit::Result;
-use patchit::prelude::*;
-
 use crate::anti_blind::{cancel_if_hidden, hides};
 use crate::java::JavaList;
 use crate::net::minecraft::client::multiplayer::ClientLevel;
 use crate::net::minecraft::core::particles::{ParticleOptions, ParticleTypes};
 use crate::net::minecraft::world::entity::Entity;
+use crate::net::minecraft::world::level::block::{Block, Blocks};
 use crate::net::minecraft::world::phys::AABB;
 use crate::player::prevents_push;
 use crate::simulation;
+use client::Client;
+use client::modules::movement::PushBy;
+use client::modules::render::DoRender;
+use client::modules::render::true_sight::{Sight, TrueSight};
+use patchit::Result;
+use patchit::prelude::*;
+use macros::java;
+use crate::net::minecraft::world::level::block::state::{BlockBehaviour, BlockBehaviour_BlockStateBase, BlockState};
 
 #[mixin(target = ClientLevel)]
 pub struct ClientLevelMixin;
 
 #[mixin_impl]
 impl ClientLevelMixin {
+    #[modify_return_value(
+        method = "getMarkerParticleTarget",
+        at = return
+    )]
+    fn inject_block_particle(env: &mut Env, block: Block) -> Result<Block> {
+        Ok(
+            if Client::get().modules().is_running_and(|m: &TrueSight| m.sight.intersects(Sight::Barriers | Sight::Lights)) {
+                Blocks::barrier(env)?
+            } else {
+                block
+            },
+        )
+    }
+
+    #[redirect(
+        method = "doAnimateTick",
+        at = invoke(
+            "Lnet/minecraft/world/level/block/state/BlockState;getBlock()Lnet/minecraft/world/level/block/Block;",
+            ordinal = 1
+        )
+    )]
+    fn inject_true_sight_marker_particle(
+        env: &mut Env,
+        state: BlockState
+    ) -> Result<Block> {
+        let block = java!(env, state.to::<BlockBehaviour_BlockStateBase>().get_block());
+
+        Ok(if !Client::get().modules().is_running_and(|m: &TrueSight| m.sight.intersects(Sight::Barriers | Sight::Lights)) {
+            block
+        } else {
+            let barrier = Blocks::barrier(env)?;
+            if Client::get().modules().with(|m: &TrueSight| {
+                Ok(
+                    (m.sight.contains(Sight::Barriers) && env.is_same_object(&block, &barrier)?)
+                    || (m.sight.contains(Sight::Lights) && env.is_same_object(&block, Blocks::light(env)?)?)
+                )
+            }).transpose()?.unwrap_or_default() {
+                barrier
+            } else {
+                block
+            }
+        })
+    }
+
     /// The client only moves its own player: these are the ones it is in the way of.
     #[inject(method = "getPushableEntities", at = head, cancellable)]
     fn pushable_entities<'env>(

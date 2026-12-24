@@ -125,7 +125,7 @@ fn shared_manager_and_cross_module_access() {
     bus.emit(&mut Tick);
     bus.emit(&mut Tick);
     assert_eq!(
-        modules.with::<KillAura, _>(|a| a.log.clone()).unwrap(),
+        modules.with_mut::<KillAura, _>(|a| a.log.clone()).unwrap(),
         ["paused", "paused", "swing"]
     );
 
@@ -133,7 +133,7 @@ fn shared_manager_and_cross_module_access() {
     aura.disable();
     aura.enable();
     bus.emit(&mut Tick);
-    let log = modules.with::<KillAura, _>(|a| a.log.clone()).unwrap();
+    let log = modules.with_mut::<KillAura, _>(|a| a.log.clone()).unwrap();
     assert_eq!(log.iter().filter(|l| *l == "swing").count(), 1);
 }
 
@@ -202,7 +202,7 @@ fn handler_methods_run_while_enabled() {
     bus.emit(&mut Tick);
     modules.get::<AutoTool>().unwrap().enable();
     bus.emit(&mut Tick);
-    assert_eq!(modules.with::<AutoTool, _>(|t| t.ticks), Some(1));
+    assert_eq!(modules.with_mut::<AutoTool, _>(|t| t.ticks), Some(1));
 }
 
 #[module(category = Custom("Scripts"))]

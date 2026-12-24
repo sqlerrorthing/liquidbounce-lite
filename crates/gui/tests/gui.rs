@@ -212,7 +212,7 @@ impl Game {
 
     /// Reads KillAura's settings.
     fn aura<R>(&self, f: impl FnOnce(&mut KillAura) -> R) -> R {
-        self.modules.with(f).expect("KillAura is there")
+        self.modules.with_mut(f).expect("KillAura is there")
     }
 
     fn fly_bind(&self) -> Bind {
@@ -284,7 +284,7 @@ fn the_client_has_a_tab() {
     game.left(CLIENT_TAB);
     assert!(is_page(&game) && !is_panel(&game));
     // Its settings show without a click on it: the end of the slider.
-    let delay = |game: &Game| game.modules.with(|it: &mut Behavior| it.delay);
+    let delay = |game: &Game| game.modules.with_mut(|it: &mut Behavior| it.delay);
     assert_eq!(delay(&game), Some(100));
     game.left((935.0, 163.0));
     assert!(delay(&game) > Some(900), "{:?}", delay(&game));
@@ -574,7 +574,7 @@ fn a_curve_is_changed() {
     game.left((880.0, 270.0));
     let points = |game: &Game| -> Vec<(f32, f32)> {
         let points = |fly: &mut Fly| fly.climb.points().iter().map(|at| (at.x, at.y)).collect();
-        game.modules.with(points).unwrap_or_default()
+        game.modules.with_mut(points).unwrap_or_default()
     };
     let mouse_move = |game: &mut Game, (x, y): (f64, f64)| {
         game.gui.mouse_move(x, y);
