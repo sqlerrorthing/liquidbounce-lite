@@ -3153,9 +3153,9 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "patchit"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43b449d56c983c9e6c760f8db1d15269afb7a7e49b4c62fc97438d9bdc1e0488"
+checksum = "77e5a0d13f93821da18592102337da8282c969101038cb9ea76c0b4d48cb2bbe"
 dependencies = [
  "inventory",
  "jni",
@@ -3167,9 +3167,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-bindgen"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eabe50bd056b18fb3997e2b2c172f7f32445490f76e9efb38be54b4ce8f9fea3"
+checksum = "d16b46ae2dcd77756dce05e200e812e4f0e3eae67adf9ba110e620a3f9b1ddc6"
 dependencies = [
  "patchit-classfile",
  "patchit-mappings",
@@ -3179,9 +3179,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-classfile"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ef9f10a430ebdfff30ee58565967728271f7b824e32798f2bd48db31a3aaaea"
+checksum = "fb1fdd231056eb4d34fc32543927db2b6b45273f81e6916fbb22d5ee6e0352bc"
 dependencies = [
  "bitflags 2.13.2",
  "thiserror",
@@ -3189,9 +3189,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-inject"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9a090f5a786dfa33ad9ed7540484e1baa2d50fee5feca8c35498f564bf10711"
+checksum = "2bde6e4b81e7bf21fb72c1f9a0a0f35b0653965362b79989bf85cc1be0151a73"
 dependencies = [
  "patchit-classfile",
  "thiserror",
@@ -3199,9 +3199,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-macros"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1cc84a6ad53630026c40f3e66c977f69c9807ad590d01a1f3835f274be743b8a"
+checksum = "408de37f4843acf01b27fa29c3689b9f3e1c79144b0e7bb493782c215f4774b3"
 dependencies = [
  "patchit-mappings",
  "proc-macro2",
@@ -3211,9 +3211,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-mappings"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e0fec24c8c0650a97230f007200c9c7b5d427e634e7f13060949edf47f2118b"
+checksum = "95861ee1af03d2b3129917241ba3d233039a1e39b17bc24c2e6b671eb584d57e"
 dependencies = [
  "thiserror",
 ]
