@@ -1692,6 +1692,7 @@ name = "gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "client",
  "configuration",
  "cosmic-text",
  "etagere",

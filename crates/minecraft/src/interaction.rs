@@ -8,6 +8,7 @@ use client::{Client, Rotation};
 use patchit::{Env, Result};
 
 use crate::actions::send;
+use crate::hud;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::component::{DataComponentGetter, DataComponents};
@@ -251,6 +252,7 @@ pub fn may_attack(env: &mut Env, player: &LocalPlayer, entity: &Entity) -> Resul
     }
     if is_enemy(env, entity, player)? {
         Client::get().combat().attacked();
+        hud::attacked(env, entity)?;
     }
     Ok(true)
 }

@@ -2,12 +2,11 @@
 
 use std::time::Duration;
 
+use crate::theme::Palette;
 use gpui::{
     Animation, AnimationExt, AnyView, App, AppContext, Context, IntoElement, ParentElement, Render,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, ease_out_quint, px,
 };
-
-use super::theme::Palette;
 
 /// Long enough to not flicker while the mouse passes.
 const DELAY: Duration = Duration::from_millis(350);

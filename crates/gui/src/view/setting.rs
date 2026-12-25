@@ -20,9 +20,9 @@ use serde_json::{Value, json};
 
 use super::editor::Control;
 use super::hint::hint;
-use super::theme::mix;
 use super::{ClickGui, join};
 use crate::model::title;
+use crate::theme::mix;
 
 impl ClickGui {
     pub(super) fn settings(

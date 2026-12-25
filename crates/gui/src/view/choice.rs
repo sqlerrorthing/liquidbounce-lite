@@ -14,8 +14,8 @@ use gpui_component::{Icon, h_flex, v_flex};
 use module::DynModule;
 
 use super::ClickGui;
-use super::theme::mix;
 use crate::model::title;
+use crate::theme::mix;
 
 const FIELD_HEIGHT: f32 = 28.0;
 const OPTION_HEIGHT: f32 = 26.0;

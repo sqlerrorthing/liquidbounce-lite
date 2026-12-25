@@ -6,13 +6,12 @@ mod client;
 mod curve;
 mod editor;
 mod hint;
+mod hud_editor;
 mod icon;
 mod module;
-mod motion;
 mod number;
 mod panel;
 mod setting;
-mod theme;
 
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
@@ -24,26 +23,26 @@ use ::module::{Bind, Category, DynModule, ModuleManager};
 use configuration::{Node, NodeValue};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    App, AppContext, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, Render, ScrollEvent, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    canvas, div, px, radians,
+    Point, Render, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, canvas, div, px, radians,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, Sizable, h_flex};
 
 use crate::Look;
+use crate::hud::HudModel;
 use crate::model::{self, Actions, ModuleState};
+use crate::motion::Motion;
 use crate::platform::Shared;
+use crate::theme::{Palette, mix};
 use choice::Dropdown;
 use client::Tab;
 use editor::Editor;
-use motion::Motion;
+use hud_editor::HudEditor;
 use number::Typing;
 use panel::Panel;
-use theme::{Palette, mix};
-
-pub(crate) use theme::Assets;
 
 /// The least room that is enough, in logical pixels.
 pub(crate) const MIN_SIZE: (f32, f32) = (2.0 * panel::WIDTH, 400.0);
@@ -86,6 +85,7 @@ pub(crate) struct ClickGui {
     own: Arc<dyn DynModule>,
     actions: Actions,
     shared: Arc<Shared>,
+    hud: Entity<HudModel>,
     palette: Palette,
     states: Vec<ModuleState>,
     /// By module and path, for the unfolded settings.
@@ -107,18 +107,21 @@ pub(crate) struct ClickGui {
     capturing: Option<&'static str>,
     search: Entity<InputState>,
     drag: Option<Drag>,
+    hud_editor: HudEditor,
     focus: FocusHandle,
     /// Runs while the GUI is open.
     refreshing: Option<Task<()>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: Vec<Subscription>,
 }
 
 impl ClickGui {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         modules: ModuleManager,
         own: Arc<dyn DynModule>,
         actions: Actions,
         shared: Arc<Shared>,
+        hud: Entity<HudModel>,
         look: Look,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -137,11 +140,20 @@ impl ClickGui {
                 gui.focus.focus(window, cx);
             }
         });
+        let places = hud.read(cx).places.clone();
+        let subscriptions = vec![
+            search_changes,
+            focus_lost,
+            cx.observe(&hud, |gui, _, cx| gui.hud_changed(cx)),
+            cx.observe(&places, |gui, _, cx| gui.hud_changed(cx)),
+        ];
+        let hud_editor = HudEditor::new(window, cx);
         Self {
             modules,
             own,
             actions,
             shared,
+            hud,
             palette,
             states: Vec::new(),
             editors: HashMap::new(),
@@ -157,9 +169,10 @@ impl ClickGui {
             capturing: None,
             search,
             drag: None,
+            hud_editor,
             focus: cx.focus_handle(),
             refreshing: None,
-            _subscriptions: [search_changes, focus_lost],
+            _subscriptions: subscriptions,
         }
     }
 
@@ -172,6 +185,7 @@ impl ClickGui {
                 self.dropdown = None;
                 self.typing = None;
                 self.capture(None);
+                self.close_hud_editor(cx);
                 window.blur(cx);
             }
             Command::Look(look) => {
@@ -240,19 +254,28 @@ impl ClickGui {
     fn sync_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut editors = std::mem::take(&mut self.editors);
         let mut adding = std::mem::take(&mut self.adding);
-        let mut kept = HashMap::new();
-        for state in &self.states {
-            // They also show while they fold up.
-            if !self.shows_settings(state) {
-                continue;
-            }
-            visit(&state.settings, "", &mut |path, node| {
+        let (mut kept, mut fields) = (HashMap::new(), HashMap::new());
+        // They also show while they fold up.
+        let unfolded = self
+            .states
+            .iter()
+            .filter(|state| self.shows_settings(state));
+        let element = self.element_settings();
+        let shown = unfolded
+            .map(|state| (state, "", state.settings.as_slice()))
+            .chain(
+                element
+                    .as_ref()
+                    .map(|(state, path, nodes)| (*state, path.as_str(), nodes.as_slice())),
+            );
+        for (state, prefix, nodes) in shown {
+            visit(nodes, prefix, &mut |path, node| {
                 let key = (state.module.name(), path.to_owned());
                 if matches!(node.value, NodeValue::List { .. }) {
                     let field = adding.remove(&key).unwrap_or_else(|| {
                         cx.new(|cx| InputState::new(window, cx).placeholder("Add"))
                     });
-                    self.adding.insert(key, field);
+                    fields.insert(key, field);
                     return;
                 }
                 let editor = match editors.remove(&key) {
@@ -269,6 +292,7 @@ impl ClickGui {
             });
         }
         self.editors = kept;
+        self.adding = fields;
     }
 
     /// Closes the GUI, by disabling its module.
@@ -298,6 +322,14 @@ impl ClickGui {
         }
         self.sync_editors(window, cx);
         cx.notify();
+    }
+
+    /// For `on_hover` of the element with that name.
+    fn hovering(id: String, cx: &Context<Self>) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        cx.listener(move |gui, is_hovered: &bool, _, cx| {
+            gui.motion.set_hovered(&id, *is_hovered);
+            cx.notify();
+        })
     }
 
     /// Leaves a text field, unless the click was on one.
@@ -464,9 +496,12 @@ impl ClickGui {
             move |_, (), window, _| {
                 window.on_mouse_event({
                     let gui = gui.clone();
-                    move |event: &MouseMoveEvent, phase, _, cx| {
+                    move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase.capture() {
-                            gui.update(cx, |gui, cx| gui.drag(event, cx));
+                            gui.update(cx, |gui, cx| {
+                                gui.drag(event, cx);
+                                gui.drag_element(event, window, cx);
+                            });
                         }
                     }
                 });
@@ -492,7 +527,10 @@ impl ClickGui {
                 });
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                     if phase.capture() {
-                        gui.update(cx, Self::drop);
+                        gui.update(cx, |gui, cx| {
+                            gui.drop(cx);
+                            gui.drop_element(cx);
+                        });
                     }
                 });
             },
@@ -534,6 +572,25 @@ impl ClickGui {
     }
 }
 
+/// What a floating button looks like, before it has something in it.
+fn button(id: &str, palette: Palette, hovered: f32, cx: &Context<ClickGui>) -> Stateful<Div> {
+    h_flex()
+        .id(SharedString::from(id.to_owned()))
+        .on_hover(ClickGui::hovering(id.to_owned(), cx))
+        .occlude()
+        .h(px(44.0))
+        .px_3()
+        .gap_2()
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(mix(palette.border, palette.accent.opacity(0.7), hovered))
+        .bg(palette.window)
+        .text_size(px(13.0))
+        .text_color(mix(palette.muted, palette.text, hovered))
+        .cursor_pointer()
+        .active(|button| button.opacity(0.8))
+}
+
 /// Calls `f` for every setting that shows, with its dotted path.
 fn visit(nodes: &[Node], prefix: &str, f: &mut impl FnMut(&str, &Node)) {
     for node in nodes.iter().filter(|node| node.visible) {
@@ -570,29 +627,41 @@ impl Render for ClickGui {
             // Before a text field gets it.
             .capture_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
-                if keystroke.key == "f" && keystroke.modifiers.secondary(cx) {
+                let is_find = keystroke.key == "f" && keystroke.modifiers.secondary(cx);
+                if is_find && !gui.hud_editor.is_open {
                     gui.toggle_search(window, cx);
                     cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && !gui.close_dropdown(cx)
-                    && !gui.end_search(window, cx)
-                {
+                let is_escape = event.keystroke.key == "escape";
+                if is_escape && gui.close_dropdown(cx) || gui.hud_editor_key(event, window, cx) {
+                    return;
+                }
+                // The search does not show in the editor.
+                if is_escape && (gui.hud_editor.is_open || !gui.end_search(window, cx)) {
                     gui.close();
                 }
             }))
             .child(Self::track_drag(cx))
-            .children(self.tab(window, cx))
-            .child(
-                h_flex()
-                    .absolute()
-                    .top(px(20.0))
-                    .w_full()
-                    .justify_center()
-                    .child(self.bar(window, cx)),
-            )
+            .map(|gui| {
+                if self.hud_editor.is_open {
+                    return gui.child(self.hud_editor(window, cx));
+                }
+                gui.children(self.tab(window, cx)).child(
+                    h_flex()
+                        .absolute()
+                        .top(px(20.0))
+                        .w_full()
+                        .justify_center()
+                        .child(
+                            div()
+                                .relative()
+                                .child(self.bar(window, cx))
+                                .children(self.hud_button(window, cx)),
+                        ),
+                )
+            })
             .into_any_element()
     }
 }

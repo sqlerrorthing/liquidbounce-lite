@@ -1,6 +1,7 @@
 //! Events of the game.
 
 use events::Event;
+use module::Input;
 
 use crate::item::{Equipment, Hand, Tool};
 use crate::math::mouse_turn;
@@ -98,6 +99,12 @@ pub struct BlockBreakingEvent {
 /// The player does not break a block, or stops breaking it.
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StopBreakingEvent;
+
+/// The user presses or releases a key or a mouse button in a world, while no screen is open.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputEvent {
+    pub input: Input,
+}
 
 /// The local player ticks.
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]

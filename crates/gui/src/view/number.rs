@@ -17,7 +17,7 @@ use module::DynModule;
 
 use super::ClickGui;
 use super::editor::{Scale, exact, slider_json};
-use super::theme::mix;
+use crate::theme::mix;
 
 /// Where a typed number goes.
 pub(super) type Take = Rc<dyn Fn(&mut ClickGui, SliderValue, &mut Context<ClickGui>)>;

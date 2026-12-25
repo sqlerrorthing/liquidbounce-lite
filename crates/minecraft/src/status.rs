@@ -7,10 +7,9 @@ use client::event::{EquipmentEvent, PlayerUpdateEvent};
 use client::item::{Equipment, Hand, ItemKind, Stack};
 use client::modules::player::FastExp;
 use client::{MovementKeys, PlayerStatus, UsedItem};
-use patchit::prelude::*;
 use patchit::{Env, Result};
 
-use crate::java::java;
+use crate::java::{any, java};
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::Holder;
@@ -23,11 +22,6 @@ use crate::net::minecraft::world::entity::{Entity, EquipmentSlot, ExperienceOrb,
 use crate::net::minecraft::world::item::enchantment::Enchantments;
 use crate::net::minecraft::world::item::{ItemStack, Items};
 use crate::player::{dvec3, is_chest_open, is_container_open, is_inventory_open, player_view};
-
-patchit::java_class! {
-    JavaIterable => java.lang.Iterable,
-    methods { fn iterator() -> JIterator },
-}
 
 pub fn update_player(
     env: &mut Env,
@@ -196,26 +190,6 @@ fn is_experience_coming(
 fn speed_squared(env: &mut Env, entity: &Entity) -> Result<f64> {
     let velocity = entity.get_delta_movement(env)?;
     Ok(dvec3(env, &velocity)?.length_squared())
-}
-
-/// Whether `f` is true for one of the elements of an `Iterable`.
-pub fn any<'local>(
-    env: &mut Env<'local>,
-    iterable: impl Into<JObject<'local>>,
-    f: impl for<'frame> Fn(&mut Env<'frame>, JObject<'frame>) -> Result<bool>,
-) -> Result<bool> {
-    let iterable = iterable.into();
-    let iterator = env.cast_local::<JavaIterable>(iterable)?.iterator(env)?;
-    while iterator.has_next(env)? {
-        let found = env.with_local_frame(16, |env| match iterator.next(env)? {
-            Some(element) => f(env, element),
-            None => Ok(false),
-        })?;
-        if found {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// A count of the game, which has no unsigned numbers.

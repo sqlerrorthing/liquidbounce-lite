@@ -13,8 +13,8 @@ use module::Category;
 use super::ClickGui;
 use super::hint::hint;
 use super::panel::{GAP, TOP};
-use super::theme::{category_icon, mix};
 use crate::model::{ModuleState, title};
+use crate::theme::{category_icon, mix};
 
 const WIDTH: f32 = 620.0;
 /// With less room than this the sections are below each other.

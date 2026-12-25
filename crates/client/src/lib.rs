@@ -11,6 +11,7 @@ pub mod clicking;
 pub mod combat;
 pub mod event;
 pub mod hotbar;
+pub mod hud;
 pub mod input;
 pub mod inventory;
 pub mod item;
@@ -34,6 +35,7 @@ use combat::CombatManager;
 use event::WorldChangeEvent;
 use events::EventBus;
 use hotbar::SilentHotbar;
+use hud::Notifications;
 use input::InputTracker;
 use inventory::InventoryManager;
 use module::ModuleManager;
@@ -109,6 +111,11 @@ impl Client {
 
     /// What the player does in the inventory.
     pub fn inventory(&self) -> InventoryManager {
+        self.bus().shared()
+    }
+
+    /// What the HUD tells the user.
+    pub fn notifications(&self) -> Notifications {
         self.bus().shared()
     }
 

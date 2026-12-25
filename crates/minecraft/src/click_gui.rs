@@ -12,8 +12,9 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::time::Instant;
 
 use client::Client;
+use client::event::InputEvent;
 use client::modules::render::ClickGui;
-use gui::{CursorStyle, Gui, Look, Pop};
+use gui::{CursorStyle, Gui, Look, Pop, Pose};
 use module::{Input, InputAction, InputDevice, ModuleHandle, keys};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy, Insn, Opcode};
 use patchit::jni::objects::JClass;
@@ -23,11 +24,13 @@ use patchit::{Error, Result};
 
 use crate::com::mojang::blaze3d::platform::Window;
 use crate::com::mojang::blaze3d::platform::cursor::CursorTypes;
+use crate::hud::HudLayer;
 use crate::java::define_class;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::gui::GuiGraphicsExtractor;
 use crate::net::minecraft::client::gui::screens::Screen;
-use renderer::Renderer;
+
+pub(crate) use renderer::Renderer;
 
 /// SDL's modifiers of a shortcut: Ctrl, or Cmd on a Mac.
 const SHORTCUT: i32 = if cfg!(target_os = "macos") {
@@ -58,6 +61,7 @@ pub(crate) fn is_shown() -> bool {
 }
 
 pub(crate) struct Overlay {
+    pub(crate) hud: HudLayer,
     module: ModuleHandle<ClickGui>,
     gui: Gui,
     class: OnceCell<Global<JClass<'static>>>,
@@ -67,6 +71,8 @@ pub(crate) struct Overlay {
     renderer: RefCell<Result<Option<Renderer>, ()>>,
     /// Goes on for a moment when the screen is gone.
     pop: Cell<Pop>,
+    /// How much of the HUD's editor there is, from 0 to 1, and when that was.
+    editing: Cell<(f32, Option<Instant>)>,
     /// Whether a screen that is not ours shows.
     is_covered: Cell<bool>,
     /// Whether the game was asked for typed text.
@@ -85,6 +91,8 @@ impl Overlay {
         let look = look(&module)?;
         match Gui::start(modules.clone(), module.as_dyn(), look) {
             Ok(gui) => Some(Self {
+                hud: HudLayer::default(),
+                editing: Cell::default(),
                 module,
                 gui,
                 class: OnceCell::new(),
@@ -108,6 +116,8 @@ impl Overlay {
             // The game is still starting.
             return Ok(());
         }
+        self.fade();
+        self.hud.frame(env, minecraft, &self.gui, self.is_open())?;
         let module = self.module.as_dyn();
         if !self.gui.is_running() {
             // It could not be closed.
@@ -154,6 +164,21 @@ impl Overlay {
         self.pop_to(false);
         self.typing.set(false);
         *self.screen.borrow_mut() = None;
+    }
+
+    /// The game is neither dim nor blurred while the HUD is edited.
+    fn fade(&self) {
+        const SECONDS: f32 = 0.15;
+        let now = Instant::now();
+        let (shown, last) = self.editing.get();
+        let target = if self.gui.is_editing() { 1.0 } else { 0.0 };
+        let step = last.map_or(0.0, |last| (now - last).as_secs_f32() / SECONDS);
+        let shown = if shown < target {
+            (shown + step).min(target)
+        } else {
+            (shown - step).max(target)
+        };
+        self.editing.set((shown, Some(now)));
     }
 
     fn pop_to(&self, is_open: bool) {
@@ -230,6 +255,10 @@ impl Overlay {
         Ok(())
     }
 
+    pub(crate) fn draw_hud(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
+        self.hud.draw(env, graphics, &self.gui)
+    }
+
     /// Draws the GUI over everything.
     pub(crate) fn draw(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
         self.try_render(env, graphics);
@@ -273,7 +302,7 @@ impl Overlay {
         };
         let renderer = match renderer {
             Some(renderer) => renderer,
-            None => renderer.insert(Renderer::new(env)?),
+            None => renderer.insert(Renderer::new(env, "ClickGUI")?),
         };
         if let Some(frame) = self.gui.take_frame() {
             let has_picture = renderer.draw(env, &frame)?;
@@ -283,7 +312,11 @@ impl Overlay {
             }
         }
         match self.pop.get().pose(Instant::now()) {
-            Some(pose) => renderer.show(env, graphics, pose),
+            Some(Pose { scale, opacity }) => {
+                let editing = self.editing.get().0;
+                Renderer::dim(env, graphics, opacity * (1.0 - editing))?;
+                renderer.show(env, graphics, scale, opacity)
+            }
             None => Ok(()),
         }
     }
@@ -315,7 +348,9 @@ impl Overlay {
     pub(crate) fn blurriness(&self, normal: i32) -> i32 {
         let is_popping = self.is_open() || !self.is_covered.get();
         match self.pop.get().pose(Instant::now()) {
-            Some(pose) if is_popping => (normal as f32 * pose.opacity).ceil() as i32,
+            Some(pose) if is_popping => {
+                (normal as f32 * pose.opacity * (1.0 - self.editing.get().0)).ceil() as i32
+            }
             // It is about to pop in.
             None if self.is_open() => 0,
             _ => normal,
@@ -342,6 +377,9 @@ impl Overlay {
             // Releases always count, or a module could stay enabled that a key holds.
             if input.action == InputAction::Release || screen.is_null() {
                 modules.handle_input(input);
+            }
+            if screen.is_null() && !minecraft.player(env)?.is_null() {
+                modules.bus().post(InputEvent { input });
             }
             return Ok(());
         }
@@ -386,7 +424,7 @@ impl Overlay {
 
 /// The size of the game's GUI in pixels. Rounding to its scale can make it a bit larger
 /// than the window; a picture of the window's size would be stretched.
-fn picture_size(env: &mut Env, window: &Window) -> Result<(u32, u32)> {
+pub(crate) fn picture_size(env: &mut Env, window: &Window) -> Result<(u32, u32)> {
     let scale = window.get_gui_scale(env)?;
     let width = window.get_gui_scaled_width(env)?.saturating_mul(scale);
     let height = window.get_gui_scaled_height(env)?.saturating_mul(scale);

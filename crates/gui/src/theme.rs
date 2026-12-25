@@ -8,22 +8,22 @@ use crate::platform::FONT;
 
 /// The colors of the GUI. Most are see-through, for the game behind it.
 #[derive(Clone, Copy)]
-pub(super) struct Palette {
-    pub(super) accent: Hsla,
-    pub(super) window: Hsla,
-    pub(super) popover: Hsla,
-    pub(super) card: Hsla,
-    pub(super) card_hover: Hsla,
-    pub(super) control: Hsla,
-    pub(super) control_hover: Hsla,
-    pub(super) border: Hsla,
-    pub(super) text: Hsla,
-    pub(super) muted: Hsla,
-    pub(super) faint: Hsla,
+pub(crate) struct Palette {
+    pub(crate) accent: Hsla,
+    pub(crate) window: Hsla,
+    pub(crate) popover: Hsla,
+    pub(crate) card: Hsla,
+    pub(crate) card_hover: Hsla,
+    pub(crate) control: Hsla,
+    pub(crate) control_hover: Hsla,
+    pub(crate) border: Hsla,
+    pub(crate) text: Hsla,
+    pub(crate) muted: Hsla,
+    pub(crate) faint: Hsla,
 }
 
 impl Palette {
-    pub(super) fn new(accent: Rgba) -> Self {
+    pub(crate) fn new(accent: Rgba) -> Self {
         let white = |alpha| hsla(0.0, 0.0, 1.0, alpha);
         Self {
             accent: accent.into(),
@@ -41,7 +41,7 @@ impl Palette {
     }
 
     /// The color of text on the accent color.
-    pub(super) fn on_accent(&self) -> Hsla {
+    pub(crate) fn on_accent(&self) -> Hsla {
         let Rgba { r, g, b, .. } = self.accent.into();
         if r * 0.30 + g * 0.59 + b * 0.11 > 0.65 {
             rgb(0x0010_1116).into()
@@ -51,7 +51,7 @@ impl Palette {
     }
 
     /// Makes the components of gpui-kit look like the rest.
-    pub(super) fn apply(&self, cx: &mut App) {
+    pub(crate) fn apply(&self, cx: &mut App) {
         Theme::change(ThemeMode::Dark, None, cx);
         let palette = *self;
         Theme::update(cx, |theme| {
@@ -86,7 +86,7 @@ impl Palette {
 
 /// The color at `phase` of the way between two colors, blended as they show: a transparent
 /// one does not turn the other gray.
-pub(super) fn mix(from: Hsla, to: Hsla, phase: f32) -> Hsla {
+pub(crate) fn mix(from: Hsla, to: Hsla, phase: f32) -> Hsla {
     let phase = phase.clamp(0.0, 1.0);
     let (from, to): (Rgba, Rgba) = (from.into(), to.into());
     let a = from.a + (to.a - from.a) * phase;
@@ -103,7 +103,7 @@ pub(super) fn mix(from: Hsla, to: Hsla, phase: f32) -> Hsla {
     .into()
 }
 
-pub(super) const fn category_icon(category: Category) -> &'static str {
+pub(crate) const fn category_icon(category: Category) -> &'static str {
     match category {
         Category::Combat => "icons/swords.svg",
         Category::Player => "icons/user.svg",
@@ -124,7 +124,10 @@ gpui_kit_assets::icon_assets!(
         // The categories.
         Box, Bug, Eye, Footprints, Gamepad2, Globe, Puzzle, Settings, Swords, User,
         // The rest of the GUI.
-        ChevronDown, Close, Keyboard, LayoutGrid, RotateCcw, Search,
+        ArrowLeft, ChevronDown, Close, Keyboard, LayoutDashboard, LayoutGrid, RotateCcw, Search,
+        Trash,
+        // The HUD and what can be added to it.
+        Bell, CircleAlert, CircleCheck, Drumstick, Heart, Info, Power, Shield, Sparkles, Wind,
         // The components of gpui-kit.
         Check, ChevronLeft, ChevronRight, ChevronsUpDown, Copy, Loader, Minus, Plus,
     ]

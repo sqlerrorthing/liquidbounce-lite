@@ -6,7 +6,7 @@ use client::weapon::{WeaponEnchantments, WeaponItem, Weapons};
 use client::world::WeaponKind;
 use patchit::{Env, Result};
 
-use crate::java::java;
+use crate::java::{any, java};
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::component::{
     DataComponentGetter, DataComponentHolder, DataComponents,
@@ -20,7 +20,7 @@ use crate::net::minecraft::world::entity::{EquipmentSlot, LivingEntity};
 use crate::net::minecraft::world::item::component::ItemAttributeModifiers;
 use crate::net::minecraft::world::item::enchantment::Enchantable;
 use crate::net::minecraft::world::item::{ItemStack, MaceItem};
-use crate::status::{any, unsigned};
+use crate::status::unsigned;
 
 pub fn read_weapons(env: &mut Env, player: &LocalPlayer) -> Result<Weapons> {
     let living: &LivingEntity = player.as_ref();

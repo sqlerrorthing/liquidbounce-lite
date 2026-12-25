@@ -1,16 +1,28 @@
 use client::Client;
+use client::hud::Elements;
 use client::modules::render::{DoRender, FreeCam};
 use patchit::Result;
 use patchit::prelude::*;
 
 use crate::anti_blind::cancel_if_hidden;
-use crate::net::minecraft::client::gui::{GuiGraphicsExtractor, Hud};
+use crate::net::minecraft::client::gui::{GuiGraphicsExtractor, Hud, Hud_ContextualInfo};
 use crate::net::minecraft::client::{CameraType, DeltaTracker};
 use crate::net::minecraft::resources::Identifier;
 use crate::net::minecraft::world::entity::LivingEntity;
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::Vec3;
-use crate::{camera, click_gui, reach, shapes};
+use crate::{camera, click_gui, hud, reach, shapes};
+
+fn cancel_if_replaced(
+    env: &mut Env,
+    ci: &mut CallbackInfo,
+    by: impl FnOnce(&Elements) -> bool,
+) -> Result<()> {
+    if hud::replaces(by) {
+        ci.cancel(env)?;
+    }
+    Ok(())
+}
 
 #[mixin(target = Hud)]
 pub struct HudMixin;
@@ -37,6 +49,56 @@ impl HudMixin {
         _delta: DeltaTracker,
     ) -> Result<()> {
         shapes::collect_overlay(env, &graphics)
+    }
+
+    /// Below the chat and the list of players.
+    #[inject(method = "extractHotbarAndDecorations", at = head)]
+    fn draw_hud(env: &mut Env, graphics: GuiGraphicsExtractor, _delta: DeltaTracker) -> Result<()> {
+        click_gui::with(|overlay| overlay.draw_hud(env, &graphics))
+    }
+
+    #[inject(method = "extractScoreboardSidebar", at = head, cancellable)]
+    fn replace_scoreboard(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_replaced(env, ci, |elements| elements.scoreboard.enabled)
+    }
+
+    #[inject(method = "extractEffects", at = head, cancellable)]
+    fn replace_effects(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_replaced(env, ci, |elements| elements.effects.enabled)
+    }
+
+    #[inject(
+        method = ["extractItemHotbar", "extractPlayerHealth", "extractSelectedItemName", "extractOverlayMessage"],
+        at = head,
+        cancellable
+    )]
+    fn replace_hotbar(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        cancel_if_replaced(env, ci, |elements| elements.hotbar.enabled)
+    }
+
+    /// The bar above the hotbar.
+    #[modify_return_value(method = "nextContextualInfoState", at = return)]
+    fn replace_experience<'env>(
+        env: &mut Env<'env>,
+        original: Hud_ContextualInfo<'env>,
+    ) -> Result<Hud_ContextualInfo<'env>> {
+        if !hud::replaces(|elements| elements.hotbar.enabled) {
+            return Ok(original);
+        }
+        let experience = Hud_ContextualInfo::experience(env)?;
+        if env.is_same_object(&original, &experience)? {
+            return Ok(Hud_ContextualInfo::empty(env)?);
+        }
+        Ok(original)
+    }
+
+    /// And the level.
+    #[modify_expression_value(
+        method = "extractHotbarAndDecorations",
+        at = invoke("Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;hasExperience()Z")
+    )]
+    fn replace_level(original: bool) -> bool {
+        original && !hud::replaces(|elements| elements.hotbar.enabled)
     }
 
     /// There is nothing to aim at with a free camera that does not interact.
