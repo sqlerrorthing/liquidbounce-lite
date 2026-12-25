@@ -1,40 +1,29 @@
+use client::Client;
+use client::modules::movement::PushBy;
+use client::modules::render::{DoRender, Sight, TrueSight};
+use patchit::Result;
+use patchit::prelude::*;
+
 use crate::anti_blind::{cancel_if_hidden, hides};
-use crate::java::JavaList;
+use crate::java::{JavaList, java};
 use crate::net::minecraft::client::multiplayer::ClientLevel;
 use crate::net::minecraft::core::particles::{ParticleOptions, ParticleTypes};
 use crate::net::minecraft::world::entity::Entity;
+use crate::net::minecraft::world::level::block::state::{
+    BlockBehaviour_BlockStateBase, BlockState,
+};
 use crate::net::minecraft::world::level::block::{Block, Blocks};
 use crate::net::minecraft::world::phys::AABB;
 use crate::player::prevents_push;
 use crate::simulation;
-use client::Client;
-use client::modules::movement::PushBy;
-use client::modules::render::DoRender;
-use client::modules::render::true_sight::{Sight, TrueSight};
-use patchit::Result;
-use patchit::prelude::*;
-use macros::java;
-use crate::net::minecraft::world::level::block::state::{BlockBehaviour, BlockBehaviour_BlockStateBase, BlockState};
 
 #[mixin(target = ClientLevel)]
 pub struct ClientLevelMixin;
 
 #[mixin_impl]
 impl ClientLevelMixin {
-    #[modify_return_value(
-        method = "getMarkerParticleTarget",
-        at = return
-    )]
-    fn inject_block_particle(env: &mut Env, block: Block) -> Result<Block> {
-        Ok(
-            if Client::get().modules().is_running_and(|m: &TrueSight| m.sight.intersects(Sight::Barriers | Sight::Lights)) {
-                Blocks::barrier(env)?
-            } else {
-                block
-            },
-        )
-    }
-
+    /// The game marks a block with a particle if it is the one that a player in creative mode
+    /// holds. For a block to show, this says that it is: `held` is null for everyone else.
     #[redirect(
         method = "doAnimateTick",
         at = invoke(
@@ -42,27 +31,21 @@ impl ClientLevelMixin {
             ordinal = 1
         )
     )]
-    fn inject_true_sight_marker_particle(
-        env: &mut Env,
-        state: BlockState
-    ) -> Result<Block> {
+    fn mark_hidden_block<'env>(
+        env: &mut Env<'env>,
+        state: BlockState<'env>,
+        #[local(args_only)] held: Block<'env>,
+    ) -> Result<Block<'env>> {
         let block = java!(env, state.to::<BlockBehaviour_BlockStateBase>().get_block());
-
-        Ok(if !Client::get().modules().is_running_and(|m: &TrueSight| m.sight.intersects(Sight::Barriers | Sight::Lights)) {
-            block
-        } else {
-            let barrier = Blocks::barrier(env)?;
-            if Client::get().modules().with(|m: &TrueSight| {
-                Ok(
-                    (m.sight.contains(Sight::Barriers) && env.is_same_object(&block, &barrier)?)
-                    || (m.sight.contains(Sight::Lights) && env.is_same_object(&block, Blocks::light(env)?)?)
-                )
-            }).transpose()?.unwrap_or_default() {
-                barrier
-            } else {
-                block
-            }
-        })
+        let modules = Client::get().modules();
+        let Some(sight) = modules.is_running_with(|module: &TrueSight| module.sight) else {
+            return Ok(block);
+        };
+        let barrier = Blocks::barrier(env)?;
+        let light = Blocks::light(env)?;
+        let shows = (sight.contains(Sight::Barriers) && env.is_same_object(&block, &barrier)?)
+            || (sight.contains(Sight::Lights) && env.is_same_object(&block, &light)?);
+        Ok(if shows { held } else { block })
     }
 
     /// The client only moves its own player: these are the ones it is in the way of.

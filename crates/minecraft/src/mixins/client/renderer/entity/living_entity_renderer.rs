@@ -2,84 +2,28 @@ use client::modules::render::{BodyPart, DoRender, Rotations};
 use client::{Client, Rotation};
 use patchit::prelude::*;
 use patchit::{Env, Result};
-use client::modules::render::true_sight::{Sight, TrueSight};
-use macros::java;
+
 use crate::anti_blind::hides;
 use crate::camera;
 use crate::chams;
 use crate::com::mojang::blaze3d::vertex::PoseStack;
 use crate::net::minecraft::client::model::Model;
+use crate::net::minecraft::client::renderer::SubmitNodeCollector;
 use crate::net::minecraft::client::renderer::entity::LivingEntityRenderer;
 use crate::net::minecraft::client::renderer::entity::state::{
     EntityRenderState, LivingEntityRenderState,
 };
 use crate::net::minecraft::client::renderer::rendertype::{RenderType, RenderTypes};
-use crate::net::minecraft::client::renderer::SubmitNodeCollector;
 use crate::net::minecraft::client::renderer::texture::UvMapping;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::player::is_local_player;
+use crate::true_sight;
 
 #[mixin(target = LivingEntityRenderer)]
 pub struct LivingEntityRendererMixin;
 
 #[mixin_impl]
 impl LivingEntityRendererMixin {
-    #[wrap_operation(
-        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
-        at = invoke("Lnet/minecraft/client/renderer/SubmitNodeCollector;submitModel(Lnet/minecraft/client/model/Model;Ljava/lang/Object;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/rendertype/RenderType;IIILnet/minecraft/client/renderer/texture/UvMapping;I)V")
-    )]
-    fn inject_true_sight(
-        env: &mut Env,
-        instance: SubmitNodeCollector,
-        model: Model,
-        o: JObject,
-        pose_stack: PoseStack,
-        render_type: RenderType,
-        light: i32,
-        overlay: i32,
-        mut tinted_color: i32,
-        uv_mapping: UvMapping,
-        outline_color: i32,
-        original: Operation<()>,
-        #[local(args_only)] state: LivingEntityRenderState
-    ) -> Result<()> {
-        if Client::get().modules().is_running_and(|m: &TrueSight| m.sight.contains(Sight::Entities)) && java!(env, state.to::<Entity>().is_invisible()) {
-            tinted_color = Client::get().modules().with(|m: &TrueSight| m.entity_color.to_argb_u32()).unwrap_or_default() as _;
-        }
-
-        original.call(env, (instance, model, o, pose_stack, render_type, light, overlay, tinted_color, uv_mapping, outline_color))?;
-        Ok(())
-    }
-
-    #[modify_return_value(
-        method = "getRenderType",
-        at = return
-    )]
-    fn inject_ture_sight(
-        &self,
-        env: &mut Env,
-        original: RenderType,
-        state: LivingEntityRenderState,
-        show_body: bool,
-        translucent: bool,
-        show_outline: bool
-    ) -> Result<RenderType> {
-        if show_body || translucent || show_outline {
-            return Ok(original);
-        }
-
-        let reveals = Client::get()
-            .modules()
-            .is_running_and(|m: &TrueSight| m.sight.contains(Sight::Entities)) && java!(env, state.to::<Entity>().is_invisible());
-        if !reveals {
-            return Ok(original);
-        }
-
-        java!(env, state.to::<EntityRenderState>().set_is_invisible(false));
-        let texture = self.get_texture_location(env, &state)?;
-        Ok(RenderTypes::entity_translucent_cull(env, &texture)?)
-    }
-
     #[modify_expression_value(
         method = "extractRenderState(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;F)V",
         at = invoke("Lnet/minecraft/client/renderer/entity/LivingEntityRenderer;solveBodyRot(Lnet/minecraft/world/entity/LivingEntity;FF)F")
@@ -167,7 +111,8 @@ impl LivingEntityRendererMixin {
         _partial_ticks: f32,
     ) -> Result<()> {
         let state = AsRef::<EntityRenderState>::as_ref(&state);
-        chams::track_entity(env, entity.as_ref(), state)
+        chams::track_entity(env, entity.as_ref(), state)?;
+        true_sight::track_entity(env, entity.as_ref(), state)
     }
 
     #[modify_expression_value(
@@ -181,6 +126,67 @@ impl LivingEntityRendererMixin {
     ) -> Result<RenderType> {
         chams::track_model(env, AsRef::<EntityRenderState>::as_ref(&state), &original)?;
         Ok(original)
+    }
+
+    /// The game has no way to draw an invisible entity that does not glow.
+    #[modify_return_value(method = "getRenderType", at = return)]
+    fn reveal<'env>(
+        &self,
+        env: &mut Env<'env>,
+        original: RenderType<'env>,
+        state: LivingEntityRenderState<'env>,
+        show_body: bool,
+        translucent: bool,
+        show_outline: bool,
+    ) -> Result<RenderType<'env>> {
+        let state_base = AsRef::<EntityRenderState>::as_ref(&state);
+        if show_body || translucent || show_outline || !true_sight::shows(env, state_base)? {
+            return Ok(original);
+        }
+        // Its layers ask for this one.
+        state_base.set_is_invisible(env, false)?;
+        let texture = self.get_texture_location(env, &state)?;
+        Ok(RenderTypes::entity_translucent_cull(env, &texture)?)
+    }
+
+    #[wrap_operation(
+        method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
+        at = invoke("Lnet/minecraft/client/renderer/SubmitNodeCollector;submitModel(Lnet/minecraft/client/model/Model;Ljava/lang/Object;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/rendertype/RenderType;IIILnet/minecraft/client/renderer/texture/UvMapping;I)V")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    fn tint_revealed(
+        env: &mut Env,
+        collector: SubmitNodeCollector,
+        model: Model,
+        model_state: JObject,
+        pose: PoseStack,
+        render_type: RenderType,
+        light: i32,
+        overlay: i32,
+        tint: i32,
+        uv_mapping: UvMapping,
+        outline_color: i32,
+        original: Operation<()>,
+        #[local(args_only)] state: LivingEntityRenderState,
+    ) -> Result<()> {
+        let state = AsRef::<EntityRenderState>::as_ref(&state);
+        let tint = true_sight::tint(env, state, |module| module.entity_color)?.unwrap_or(tint);
+        original.call(
+            env,
+            (
+                collector,
+                model,
+                model_state,
+                pose,
+                render_type,
+                light,
+                overlay,
+                tint,
+                uv_mapping,
+                outline_color,
+            ),
+        )?;
+        Ok(())
     }
 }
 
