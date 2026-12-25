@@ -298,9 +298,13 @@ impl Overlay {
             return Ok(());
         }
         graphics.next_stratum(env)?;
+        let minecraft = Minecraft::get_instance(env)?;
+        // Ticks, packets and other mods may have opened a screen since `sync`.
+        let screen = minecraft.gui(env)?.screen(env)?;
+        self.is_covered.set(!screen.is_null());
         // The game can blur only once for each frame, and another screen does it too.
         if self.blurs() && !self.is_covered.get() {
-            let options = Minecraft::get_instance(env)?.options(env)?;
+            let options = minecraft.options(env)?;
             if options.get_menu_background_blurriness(env)? >= 1 {
                 graphics.blur_before_this_stratum(env)?;
                 graphics.next_stratum(env)?;
