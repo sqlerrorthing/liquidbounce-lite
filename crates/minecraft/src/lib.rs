@@ -13,7 +13,10 @@
 //!
 //! Options: `enable` lists the modules to turn on besides those enabled by default,
 //! separated by `+`. `config` is the path of a JSON file with settings, like
-//! `{"Sprint": {"settings": {"mode": "Omnidirectional"}}}`. patchit's own options (`verbose`, `quiet`) work too.
+//! `{"Sprint": {"settings": {"mode": "Omnidirectional"}}}`. `verbose` prints
+//! every patched class, `quiet` only errors.
+//!
+//! The patched classes are written to `.lite-patchit` in the game's working directory.
 
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
@@ -31,6 +34,7 @@ mod java;
 mod keys;
 pub mod mixins;
 mod packets;
+mod patches;
 mod player;
 mod reach;
 mod shapes;
@@ -53,6 +57,8 @@ pub const CLIENT_JAR: &str = env!("MINECRAFT_CLIENT_JAR");
 
 /// Registers the modules and the mixins, and applies the agent's options.
 pub fn setup(agent: &mut AgentBuilder) -> Result<()> {
+    patches::init_log(agent);
+    patches::dump_classes(agent);
     agent.add_all()?;
     Client::get().set_world(GameWorld);
     let modules = Client::get().modules();

@@ -1,6 +1,7 @@
 //! Every mixin applies to the classes of the real client jar. Needs Java 25, like the
 //! game; skipped without it (set `JAVA_HOME`).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -164,7 +165,14 @@ fn mixins_apply_to_the_game() {
         eprintln!("skipping: Java 25 not found (set JAVA_HOME)");
         return;
     };
+    let game = Path::new(env!("CARGO_TARGET_TMPDIR")).join("game");
+    let dump = game.join(".lite-patchit");
+    // Left by a previous run of the game.
+    let old = dump.join("Old.class");
+    fs::create_dir_all(&dump).unwrap();
+    fs::write(&old, []).unwrap();
     let out = Command::new(java)
+        .current_dir(&game)
         .args(["-Xverify:all", "-Xcheck:jni"])
         .arg(format!(
             "-agentpath:{}=verbose,enable=Sprint",
@@ -181,13 +189,18 @@ fn mixins_apply_to_the_game() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stdout}\n{stderr}");
-    assert!(!stderr.contains("[patchit] error"), "{stderr}");
+    assert!(!stderr.contains("ERROR"), "{stderr}");
+    assert!(!old.exists(), "the dump of the previous run is gone");
     for (class, points) in TARGETS {
         let line = format!(
             "patched {} (on load, {points} injection point(s)",
             class.replace('.', "/")
         );
         assert!(stderr.contains(&line), "no `{line}` in\n{stderr}");
+
+        let path = format!("{}.class", class.replace('.', "/"));
+        let patched = fs::read(dump.join(&path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(patched.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]), "{path}");
     }
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
