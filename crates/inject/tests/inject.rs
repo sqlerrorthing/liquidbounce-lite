@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
-use std::{mem, ptr, thread};
+use std::{fs, mem, ptr, thread};
 
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
@@ -142,8 +142,11 @@ fn patches_a_running_game() {
         return;
     };
     let dll = dll();
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("game");
+    fs::create_dir_all(&directory).unwrap();
     let mut game = Game(
         Command::new(java)
+            .current_dir(&directory)
             .args(["-Xverify:all", "-Xcheck:jni", "-cp", minecraft::CLIENT_JAR])
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -165,7 +168,19 @@ fn patches_a_running_game() {
     let log = read_until(&stderr, "[liquidbounce]");
     let started = format!("started, patched {} loaded class(es)", LOADED.len());
     assert!(log.last().unwrap().contains(&started), "{log:#?}");
-    assert!(!log.iter().any(|l| l.contains("error")), "{log:#?}");
+    assert!(
+        !log.iter()
+            .any(|l| l.contains("ERROR") || l.contains("error")),
+        "{log:#?}"
+    );
+
+    // Handlers of loaded classes are in bridges, which the dump has too.
+    for class in LOADED {
+        for made in ["", "$patchit$Bridge"] {
+            let path = format!(".lite-patchit/{}{made}.class", class.replace('.', "/"));
+            assert!(directory.join(&path).exists(), "no {path}");
+        }
+    }
 
     // The patched classes still run.
     drop(game.0.stdin.take());
