@@ -1,0 +1,7 @@
+# Fixed, because since 1.101 the windows-gnu targets use native thread-local storage, and the
+# linker of MinGW in Ubuntu 24.04 (binutils 2.41.90) breaks it: the DLL crashes in `DllMain`,
+# so `LoadLibrary` fails. Before an update, load the DLL that CI built into the game.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

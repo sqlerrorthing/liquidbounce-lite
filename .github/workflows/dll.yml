@@ -21,8 +21,9 @@ jobs:
 
       - name: Install Rust and MinGW
         run: |
-          rustup toolchain install stable --profile minimal --target "$TARGET"
-          rustup default stable
+          # The version in rust-toolchain.toml.
+          rustup toolchain install
+          rustup target add "$TARGET"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
 
@@ -33,6 +34,17 @@ jobs:
 
       - name: Build
         run: cargo build --release --locked -p inject --target "$TARGET"
+
+      # 32-bit relocations in a 64-bit DLL are a bug of the linker (see rust-toolchain.toml):
+      # Windows would refuse to load it.
+      - name: Check the relocations
+        run: |
+          x86_64-w64-mingw32-objdump -p "target/$TARGET/release/liquidbounce.dll" > headers.txt
+          grep -q DIR64 headers.txt
+          if grep -m 5 HIGHLOW headers.txt; then
+            echo "::error::liquidbounce.dll has 32-bit relocations and will not load"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v7
         with:
