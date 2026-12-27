@@ -1,6 +1,6 @@
 //! Java itself, beside the game: classes of the JDK, and classes of our own.
 
-use client::Mat4;
+use glam::Mat4;
 use patchit::jni::objects::JFloatArray;
 use patchit::jni::strings::JNIStr;
 use patchit::prelude::*;
@@ -99,7 +99,7 @@ patchit::java_class! {
 
 patchit::java_class! {
     pub JavaIterable => java.lang.Iterable,
-    methods { fn iterator { sig = () -> "java.util.Iterator" } },
+    methods { fn iterator() -> JIterator },
 }
 
 patchit::java_class! {

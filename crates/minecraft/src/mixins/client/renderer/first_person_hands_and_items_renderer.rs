@@ -1,3 +1,4 @@
+use bindings::IntoJava;
 use client::item::Hand;
 use patchit::Result;
 use patchit::prelude::*;
@@ -6,7 +7,6 @@ use crate::auto_blocking;
 use crate::net::minecraft::client::renderer::FirstPersonHandsAndItemsRenderer;
 use crate::net::minecraft::world::InteractionHand;
 use crate::net::minecraft::world::item::ItemStack;
-use crate::world::interaction_hand;
 
 /// As long as a shield lasts: an item that is shown as if it blocked has not been used for
 /// any time.
@@ -42,7 +42,7 @@ impl FirstPersonHandsAndItemsRendererMixin {
         #[local(args_only)] item: ItemStack<'env>,
     ) -> Result<InteractionHand<'env>> {
         if auto_blocking::poses(env, &item, &hand)? {
-            interaction_hand(env, Hand::Main)
+            Hand::Main.into_java(env)
         } else {
             Ok(original)
         }

@@ -1,8 +1,8 @@
 //! The client, without the game: the [events](event) the game's hooks emit, the
 //! [modules] that handle them, and the [`Client`] both sides share.
 //!
-//! Nothing here touches the JVM, so modules are tested by posting events. The `minecraft`
-//! crate patches the game and emits these events from it.
+//! Modules get events, and ask the game for the rest through [`world`]. The `minecraft` crate
+//! patches the game, emits the events from it, and carries out what modules want.
 
 mod aabb;
 pub mod action;
@@ -51,7 +51,6 @@ pub use movement::{
 use rotation::RotationManager;
 use server::ServerObserver;
 use timer::Timer;
-use world::{World, WorldCtx};
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
@@ -121,11 +120,6 @@ impl Client {
         self.bus().shared()
     }
 
-    /// Called once by the game, which answers what modules ask about the world.
-    pub fn set_world(&self, world: impl World + 'static) {
-        self.bus().world().set(world);
-    }
-
     /// What modules want the player to do.
     pub fn actions(&self) -> PlayerActions {
         self.bus().shared()
@@ -134,7 +128,6 @@ impl Client {
     /// Called by the game when a tick starts, before its events: what modules asked for
     /// some ticks ends in time.
     pub fn start_tick(&self) {
-        self.bus().world().forget_player();
         self.hotbar().tick();
         self.timer().tick();
         self.combat().tick();
@@ -151,7 +144,6 @@ impl Client {
         self.inventory().reset();
         self.actions().take();
         self.bus().post(WorldChangeEvent);
-        self.bus().world().forget_player();
     }
 
     /// Called by the game when the player leaves the server, after

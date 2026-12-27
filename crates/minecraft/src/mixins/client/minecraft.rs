@@ -1,5 +1,6 @@
 use client::Client;
 use client::event::GameTickEvent;
+use client::world::{player_view, simulation};
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -9,10 +10,8 @@ use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::{HitResult, HitResult_Type, Vec3};
-use crate::player::{local_player, movement_keys, player_view, update_rotation};
-use crate::{
-    actions, auto_blocking, camera, click_gui, inventory, packets, reach, simulation, status,
-};
+use crate::player::{local_player, movement_keys, update_rotation};
+use crate::{actions, auto_blocking, camera, click_gui, inventory, packets, reach, status};
 
 #[mixin(target = Minecraft)]
 pub struct MinecraftMixin;

@@ -10,10 +10,11 @@ mod renderer;
 
 use std::cell::{Cell, RefCell};
 
+use bindings::FromJava;
 use client::event::{OverlayRenderEvent, WorldRenderEvent};
 use client::modules::render::DoRender;
 use client::render::{Camera, OverlayShape};
-use client::{Client, Mat4, Vec2, Vec3};
+use client::{Client, DVec3, Mat4, Vec2, Vec3};
 use configuration::Color;
 use patchit::Result;
 use patchit::prelude::*;
@@ -24,7 +25,6 @@ use crate::java::{Matrix3x2fStack, matrix};
 use crate::net::minecraft::client::gui::GuiGraphicsExtractor;
 use crate::net::minecraft::client::renderer::GameRenderer;
 use crate::net::minecraft::client::{DeltaTracker, Minecraft};
-use crate::player::dvec3;
 use renderer::{Batches, Renderer};
 
 thread_local! {
@@ -76,7 +76,7 @@ fn camera(env: &mut Env, game: &GameRenderer) -> Result<Camera> {
     let view = camera.view_rotation_matrix(env)?;
     let position = camera.pos(env)?;
     Ok(Camera {
-        position: dvec3(env, &position)?,
+        position: DVec3::from_java(env, &position)?,
         view: matrix(env, view)?,
         projection: matrix(env, projection)? * matrix(env, bobbing)? * distortion,
     })

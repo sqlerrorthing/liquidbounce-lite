@@ -1,4 +1,4 @@
-use module::{module, Module};
+use module::{Module, module};
 
 #[module(
     category = Render,

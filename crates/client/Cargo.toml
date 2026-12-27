@@ -1,11 +1,12 @@
 [package]
 name = "client"
-description = "The client itself, independent of the game: game events, modules and the shared instance"
+description = "The client itself: the game's things as modules see them, events, modules and the shared instance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bindings.workspace = true
 configuration.workspace = true
 erased-serde.workspace = true
 events.workspace = true
@@ -14,6 +15,7 @@ fastrand = "2"
 glam.workspace = true
 module.workspace = true
 parking_lot.workspace = true
+patchit.workspace = true
 serde.workspace = true
 smol_str = "0.3"
 uuid = "1"

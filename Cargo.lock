@@ -362,6 +362,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bindings"
+version = "0.1.0"
+dependencies = [
+ "codegen",
+ "glam",
+ "macros",
+ "patchit",
+ "patchit-bindgen",
+]
+
+[[package]]
 name = "bit_field"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -535,6 +546,7 @@ dependencies = [
 name = "client"
 version = "0.1.0"
 dependencies = [
+ "bindings",
  "codegen",
  "configuration",
  "erased-serde",
@@ -544,6 +556,7 @@ dependencies = [
  "glam",
  "module",
  "parking_lot",
+ "patchit",
  "serde",
  "serde_json",
  "smol_str",
@@ -2726,16 +2739,14 @@ dependencies = [
 name = "minecraft"
 version = "0.1.0"
 dependencies = [
+ "bindings",
  "client",
- "codegen",
  "configuration",
  "fastnbt",
  "gui",
  "image",
- "macros",
  "module",
  "patchit",
- "patchit-bindgen",
  "serde_json",
  "smol_str",
  "tracing-subscriber",

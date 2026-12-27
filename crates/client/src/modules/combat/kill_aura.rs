@@ -28,10 +28,10 @@ use crate::rotation::{
 };
 use crate::target::{TargetCategory, TargetRenderer, TargetSelector, distance_squared};
 use crate::world::{
-    AttackRange, Entity, EntityHit, LocalPlayer, Shapes, WeaponKind, World, WorldCtx,
+    AttackRange, Entity, EntityHit, HeldItem, Level, LocalPlayer, Shapes, WeaponKind,
     entity_in_crosshair,
 };
-use crate::{DirectionalInput, Rotation};
+use crate::{Aabb, DirectionalInput, Rotation};
 use range_indicator::Ranges;
 use scene::Scene;
 
@@ -69,7 +69,7 @@ impl FightRange {
     }
 
     fn reach(&self, player: &LocalPlayer) -> Reachable {
-        let range = player.entity_range + self.range_increase;
+        let range = player.entity_range() + self.range_increase;
         Reachable {
             range,
             walls_range: self.through_walls_range.min(range),
@@ -84,7 +84,7 @@ impl FightRange {
 
     /// How far from the eyes the weapon hits.
     fn attack_range(&self, player: &LocalPlayer) -> AttackRange {
-        let range = player.weapon.range;
+        let range = player.attack_range();
         AttackRange {
             max: range.max + self.range_increase,
             ..range
@@ -216,8 +216,8 @@ impl KillAura {
         let previous = self.scene.take().and_then(|scene| scene.target);
         if let Some(mut scene) = self.look_around(cx) {
             let player = &scene.player;
-            if !player.dead
-                && !player.spectator
+            if !player.is_dead()
+                && !player.is_spectator()
                 && (self.ignore_open_inventory || !scene.in_inventory())
                 && self.is_allowed(player, cx)
             {
@@ -247,7 +247,7 @@ impl KillAura {
         let Some(mut scene) = self.scene.take() else {
             return;
         };
-        if !scene.player.dead && !scene.player.spectator {
+        if !scene.player.is_dead() && !scene.player.is_spectator() {
             self.fight_in(&mut scene, cx);
         }
         self.scene = Some(scene);
@@ -285,10 +285,9 @@ impl KillAura {
     }
 
     #[on]
-    fn draw(&mut self, event: &mut WorldRenderEvent, cx: &mut Ctx<'_, Self>) {
-        let world = cx.world();
+    fn draw(&mut self, event: &mut WorldRenderEvent) {
         let target = self.scene.as_ref().and_then(|scene| scene.target);
-        let target = || world.entity(target?);
+        let target = || Level::get()?.entity(target?);
         if self.target_rendering.enabled {
             self.target_rendering.draw(event, target);
         }
@@ -298,7 +297,7 @@ impl KillAura {
             && self.range_indicator.respect_inventory_setting;
         if self.range_indicator.enabled
             && !is_hidden
-            && let Some(player) = world.player_now()
+            && let Some(player) = LocalPlayer::get()
         {
             let ranges = Ranges::of(&mut self.range, &player);
             let target = target();
@@ -308,10 +307,10 @@ impl KillAura {
     }
 
     #[on]
-    fn draw_overlay(&mut self, event: &mut OverlayRenderEvent, cx: &mut Ctx<'_, Self>) {
+    fn draw_overlay(&mut self, event: &mut OverlayRenderEvent) {
         if self.target_rendering.enabled {
             let target = self.scene.as_ref().and_then(|scene| scene.target);
-            let target = || cx.world().entity(target?);
+            let target = || Level::get()?.entity(target?);
             self.target_rendering.draw_overlay(event, target);
         }
     }
@@ -323,7 +322,7 @@ impl KillAura {
         /// Entities do not get closer in a tick than that.
         const MARGIN: f64 = 2.0;
 
-        let player = cx.world().player()?;
+        let player = LocalPlayer::get()?;
         let reach = self.range.reach(&player);
         let mut distance = self.range.scan_range(reach);
         if self.fail_swing.enabled {
@@ -337,20 +336,21 @@ impl KillAura {
 
     /// Whether everything is as the user requires it.
     fn is_allowed(&self, player: &LocalPlayer, cx: &Ctx<'_, Self>) -> bool {
-        let weapon = &player.weapon;
+        let weapon = |has: fn(&HeldItem) -> bool| player.held_item().as_ref().is_some_and(has);
         let input = || cx.bus().shared::<InputTracker>();
         self.requires.iter().all(|requirement| match requirement {
             Requirement::Click => {
-                player.attack_key || input().pressed_attack_within(Duration::from_millis(250))
+                player.holds_attack_key()
+                    || input().pressed_attack_within(Duration::from_millis(250))
             }
             Requirement::MouseMovement => input().moved_mouse_within(Duration::from_millis(100)),
-            Requirement::Weapon => {
+            Requirement::Weapon => weapon(|weapon| {
                 let kinds = [WeaponKind::Sword, WeaponKind::Axe, WeaponKind::Mace];
-                kinds.contains(&weapon.kind) || weapon.has_knockback
-            }
-            Requirement::EmptyHand => weapon.empty,
-            Requirement::VanillaName => !weapon.has_custom_name,
-            Requirement::NotBreaking => !player.breaking,
+                kinds.contains(&weapon.weapon_kind()) || weapon.has_knockback()
+            }),
+            Requirement::EmptyHand => weapon(HeldItem::is_empty),
+            Requirement::VanillaName => !weapon(HeldItem::has_custom_name),
+            Requirement::NotBreaking => !player.is_breaking(),
         })
     }
 
@@ -358,11 +358,10 @@ impl KillAura {
     fn enemies<'a>(&mut self, scene: &'a Scene) -> Vec<&'a Entity> {
         let player = &scene.player;
         let selector = &self.target.selector;
-        let mut enemies = selector.select(player, &scene.entities, &scene.modules);
+        let mut enemies = selector.select(player, scene.entities.values(), &scene.modules);
         if !self.target.ignore_shield && !scene.breaks_shields {
             enemies.retain(|enemy| {
-                enemy.status.category != Some(TargetCategory::Players)
-                    || !scene.world.blocks_hits(enemy.id)
+                enemy.category() != Some(TargetCategory::Players) || !enemy.blocks_hits()
             });
         }
         self.nearest_squared = enemies
@@ -395,21 +394,21 @@ impl KillAura {
             .chain(far)
             .find(|enemy| self.turn_to(enemy, Reachable { range, ..reach }, scene, cx));
         if let Some(target) = target {
-            return Some(target.id);
+            return Some(target.id());
         }
         if !self.fight_bot.enabled {
             return None;
         }
 
         let target = self.fight_bot.find_target(&enemies, scene);
-        let camera = scene.player.view.rotation.yaw;
+        let camera = scene.player.yaw();
         let mut rotation = Rotation::new(self.last_input.movement_yaw(camera), 0.0);
         if let Some(target) = target {
-            let center = target.hitbox.center();
-            rotation.pitch = Rotation::looking_at(center, scene.player.view.eyes).pitch;
+            let center = target.hitbox().center();
+            rotation.pitch = Rotation::looking_at(center, scene.player.eyes()).pitch;
         }
         self.request(rotation, None, scene, cx);
-        target.map(|target| target.id)
+        target.map(Entity::id)
     }
 
     /// Turns to an entity, unless it is not the time for that yet. Returns whether the
@@ -447,10 +446,10 @@ impl KillAura {
     ) {
         let target = self.rotations.smooth.target(rotation);
         let mut target = target.consider_inventory(!self.ignore_open_inventory);
-        target.entity = entity.map(|entity| AimBox {
-            eyes: scene.player.view.eyes,
-            min: entity.hitbox.min,
-            max: entity.hitbox.max,
+        target.entity = entity.map(|entity| {
+            let Aabb { min, max } = entity.hitbox();
+            let eyes = scene.player.eyes();
+            AimBox { eyes, min, max }
         });
         cx.rotate(target, RequestPriority::IMPORTANT_FOR_USAGE_2);
     }
@@ -465,19 +464,19 @@ impl KillAura {
     ) -> Option<Rotation> {
         let player = &scene.player;
         if self.rotations.lazy_rotation {
-            let current = rotations.current().unwrap_or(player.view.rotation);
+            let current = rotations.current().unwrap_or(player.rotation());
             if scene.hit(entity, current, reach).is_some() {
                 return Some(current);
             }
         }
-        let eyes = player.view.eyes;
-        let movement = player.position - player.last_position;
+        let eyes = player.eyes();
+        let movement = player.position() - player.last_position();
         let point = self
             .aim_point
             .find(eyes, entity, movement.x.hypot(movement.z));
         let look = |reach| {
             look_at_box(eyes, &point.hitbox, reach, point.position, |from, to| {
-                scene.world.is_free(from, to, Shapes::Outline)
+                player.is_free(from, to, Shapes::Outline)
             })
         };
         look(reach).or_else(|| {
@@ -520,12 +519,12 @@ impl KillAura {
         let rotation = rotations.normalized(
             on_tick
                 .or_else(|| rotations.current())
-                .unwrap_or(scene.player.view.rotation),
+                .unwrap_or(scene.player.rotation()),
         );
-        let mut victim = target.id;
+        let mut victim = target.id();
         if let Some(EntityHit { entity, .. }) = self.in_crosshair(rotation, scene) {
-            victim = entity.id;
-            if self.target.selector.fights(&entity.status, &scene.modules) {
+            victim = entity.id();
+            if self.target.selector.fights(entity, &scene.modules) {
                 scene.target = Some(victim);
             }
         }
@@ -550,17 +549,12 @@ impl KillAura {
     /// What the player looks at with `rotation`, if [`raycast`](Self::raycast) counts it.
     fn in_crosshair<'a>(&self, rotation: Rotation, scene: &'a Scene) -> Option<EntityHit<'a>> {
         let selector = &self.target.selector;
-        let entities = scene.entities.iter().filter(|entity| match self.raycast {
+        let entities = scene.entities.values().filter(|entity| match self.raycast {
             Raycast::None => false,
-            Raycast::Enemy => selector.fights(&entity.status, &scene.modules),
+            Raycast::Enemy => selector.fights(entity, &scene.modules),
             Raycast::All => true,
         });
-        entity_in_crosshair(
-            entities,
-            scene.player.view.eyes,
-            rotation,
-            scene.reach.range,
-        )
+        entity_in_crosshair(entities, scene.player.eyes(), rotation, scene.reach.range)
     }
 
     /// Attacks an entity if it is in reach and time for that, or else blocks.
@@ -569,11 +563,11 @@ impl KillAura {
         let Some(entity) = scene.entity(victim) else {
             return;
         };
-        let eyes = scene.player.view.eyes;
+        let eyes = scene.player.eyes();
         let hit = scene.hit(entity, rotation, scene.reach);
         if !hit.is_some_and(|point| self.range.includes(eyes.distance(point), &scene.player)) {
             let scan_range = self.range.scan_range(scene.reach);
-            let distance = scene.player.hitbox.distance_squared(entity.eyes);
+            let distance = scene.player.hitbox().distance_squared(entity.eyes());
             let blocks = self.auto_blocking.enabled && self.auto_blocking.on_scan_range;
             if blocks && distance <= scan_range * scan_range {
                 self.block_again(scene, cx);
@@ -625,7 +619,7 @@ impl KillAura {
             return false;
         }
         let blocking = &mut self.auto_blocking;
-        if scene.player.blocking || blocking.is_blocking() {
+        if scene.blocking || blocking.is_blocking() {
             if !blocking.enabled {
                 return false;
             }
@@ -633,7 +627,7 @@ impl KillAura {
                 self.pause = blocking.pause_ticks();
                 return false;
             }
-        } else if scene.player.uses_item {
+        } else if scene.uses_item {
             return false;
         }
 
@@ -648,7 +642,7 @@ impl KillAura {
 
     fn finish_clicks(&mut self, turn: Option<Rotation>, scene: &mut Scene, cx: &Ctx<'_, Self>) {
         if let Some(Rotation { yaw, .. }) = turn {
-            let camera = scene.player.view.rotation;
+            let camera = scene.player.rotation();
             // Without a jump by a full turn.
             let yaw = yaw + wrap_degrees(camera.yaw - yaw);
             cx.act(PlayerAction::SendRotation(Rotation::new(yaw, camera.pitch)));
@@ -669,10 +663,10 @@ impl KillAura {
 
     fn block(&mut self, scene: &mut Scene, cx: &Ctx<'_, Self>) {
         let rotation = cx.rotations().current();
-        let rotation = rotation.unwrap_or(scene.player.view.rotation);
+        let rotation = rotation.unwrap_or(scene.player.rotation());
         let facing = match self.in_crosshair(rotation, scene) {
             Some(EntityHit { entity, point }) => Interact::Entity {
-                id: entity.id,
+                id: entity.id(),
                 point,
             },
             None => Interact::Block,
@@ -696,9 +690,9 @@ impl KillAura {
             return;
         }
         let selector = &self.target.selector;
-        let is_enemy = |entity: &Entity| selector.fights(&entity.status, &scene.modules);
+        let is_enemy = |entity: &Entity| selector.fights(entity, &scene.modules);
         let rotation = cx.rotations().current();
-        let rotation = rotation.unwrap_or(scene.player.view.rotation);
+        let rotation = rotation.unwrap_or(scene.player.rotation());
         let Some(miss) = self.fail_swing.find_miss(target, rotation, is_enemy, scene) else {
             return;
         };
@@ -720,7 +714,7 @@ impl KillAura {
 /// Whether the player is about to do a critical hit, for which it must not sprint.
 fn prepares_crit(criticals: CriticalHits, clicker: &mut Clicker, scene: &Scene) -> bool {
     criticals != CriticalHits::Ignore
-        && !scene.player.on_ground
+        && !scene.player.is_on_ground()
         && scene.target.is_some()
         && clicker.will_click_in(1, scene)
 }

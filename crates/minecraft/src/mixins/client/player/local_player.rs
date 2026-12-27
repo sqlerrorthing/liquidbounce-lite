@@ -1,7 +1,8 @@
+use bindings::FromJava;
 use client::event::{AutoJumpEvent, PlayerMoveEvent, PlayerTickEvent, SprintEvent, SprintSource};
 use client::modules::movement::{Ignore, NoJumpDelay, PushBy, Sprint};
 use client::modules::render::DoRender;
-use client::{Client, Rotation};
+use client::{Client, DVec3, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -10,7 +11,7 @@ use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity, MoverType};
 use crate::net::minecraft::world::phys::{HitResult, Vec3};
 use crate::player::{
-    dvec3, is_local_player, pick_block, pick_entity, player_state, prevents_push, view_vector,
+    is_local_player, pick_block, pick_entity, player_state, prevents_push, view_vector,
 };
 use crate::{camera, reach};
 
@@ -94,7 +95,7 @@ impl LocalPlayerMixin {
 
     #[inject(method = "move", at = head)]
     fn moved(env: &mut Env, _by: MoverType, movement: Vec3) -> Result<()> {
-        let movement = dvec3(env, &movement)?;
+        let movement = DVec3::from_java(env, &movement)?;
         Client::get().bus().post(PlayerMoveEvent { movement });
         Ok(())
     }

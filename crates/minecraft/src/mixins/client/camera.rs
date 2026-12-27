@@ -1,10 +1,10 @@
+use bindings::IntoJava;
 use patchit::Result;
 use patchit::prelude::*;
 
 use crate::camera;
 use crate::net::minecraft::client::{Camera, CameraType};
 use crate::net::minecraft::world::phys::Vec3;
-use crate::player::vec3;
 
 #[mixin(target = Camera)]
 pub struct CameraMixin;
@@ -84,7 +84,7 @@ impl CameraMixin {
         Ok(match camera::free_camera(env, &entity)? {
             Some(camera) => {
                 let position = camera.position_at(partial_ticks);
-                (vec3(env, position)?,)
+                (position.into_java(env)?,)
             }
             None => (original,),
         })

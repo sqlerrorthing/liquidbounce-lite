@@ -44,22 +44,46 @@ struct Lowering {
     before: Vec<TokenStream>,
 }
 
+/// A chain of calls as Rust code.
+pub struct Chain {
+    pub tokens: TokenStream,
+    /// Whether the code is an `Option`, because of a `.try_to::<Class>()`.
+    pub tries: bool,
+    /// Whether that cast is the last thing in the chain.
+    pub ends_with_try: bool,
+}
+
+/// The path to the module with `Probe`.
+pub fn cast_path() -> Path {
+    syn::parse_quote!(::bindings::java::cast)
+}
+
 pub fn expand(input: TokenStream, cast: Path) -> syn::Result<TokenStream> {
     let Input { env, chain } = syn::parse2(input)?;
+    Ok(lower(env, &chain, cast)?.tokens)
+}
+
+pub fn lower(env: Expr, chain: &Expr, cast: Path) -> syn::Result<Chain> {
     let mut lowering = Lowering {
         env,
         cast,
         before: Vec::new(),
     };
-    let Lowered { tokens, tries, .. } = lowering.lower(&chain)?;
+    let Lowered { tokens, tries, .. } = lowering.lower(chain)?;
     let before = lowering.before;
-    Ok(if tries {
-        let chain = chain_label();
-        quote!(#chain: { #(#before)* ::core::option::Option::Some(#tokens) })
+    let tokens = if tries {
+        let label = chain_label();
+        quote!(#label: { #(#before)* ::core::option::Option::Some(#tokens) })
     } else if before.is_empty() {
         tokens
     } else {
         quote!({ #(#before)* #tokens })
+    };
+    let ends_with_try = matches!(chain, Expr::MethodCall(call) if call.method == "try_to");
+    Ok(Chain {
+        tokens,
+        tries,
+        ends_with_try,
     })
 }
 

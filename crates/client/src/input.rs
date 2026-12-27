@@ -1,9 +1,13 @@
 //! What the user did with the mouse and the keys lately; LiquidBounce's `InputTracker`.
 
+mod keys;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+
+pub use keys::{button_changed, is_held, mapped_button};
 
 #[derive(Debug, Default)]
 struct State {

@@ -1,0 +1,25 @@
+[package]
+name = "bindings"
+description = "Minecraft 26.3 and Java from Rust: bindings to the game's classes, and macros to wrap them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# For `DEP_MINECRAFT_CONVERSION`, see `build.rs`.
+links = "minecraft"
+
+[dependencies]
+glam.workspace = true
+macros.workspace = true
+patchit.workspace = true
+
+[build-dependencies]
+codegen.workspace = true
+patchit-bindgen.workspace = true
+
+# Bindings expand to JNI glue, so this crate does not inherit the workspace's
+# `unsafe_code = "forbid"`.
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

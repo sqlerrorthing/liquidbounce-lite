@@ -3,7 +3,7 @@ use patchit::prelude::*;
 
 use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::phys::Vec3;
-use crate::simulation;
+use client::world::simulation;
 
 /// The class is not the game's: [`simulation`] makes it, and this moves it like the local
 /// player.

@@ -8,6 +8,7 @@ use client::hud::{
     Caption, CaptionDirection, Effect, Elements, HudData, HudPlayer, HudTarget, Key,
     OverlayMessage, RichText, Scoreboard, Span,
 };
+use client::world::player_view;
 use gui::components;
 use patchit::prelude::*;
 use patchit::{Env, Result};
@@ -30,7 +31,7 @@ use crate::net::minecraft::world::inventory::{AbstractContainerMenu, Slot};
 use crate::net::minecraft::world::item::ItemStack;
 use crate::net::minecraft::world::level::Level;
 use crate::net::minecraft::world::scores::{DisplaySlot, Objective, PlayerScoreEntry, TeamColor};
-use crate::player::{local_player, player_view, selected_slot};
+use crate::player::{local_player, selected_slot};
 use crate::status::unsigned;
 
 /// How many slots the player has: the inventory, the armor and the off hand.
@@ -159,7 +160,7 @@ fn read_target(env: &mut Env, target: &LivingEntity) -> Result<HudTarget> {
     let name = entity.get_name(env)?.get_string(env)?;
     Ok(HudTarget {
         name: name.try_to_string(env)?,
-        is_player: crate::target::is::<Player>(env, entity)?,
+        is_player: env.as_cast::<Player>(entity).is_ok(),
         health: target.get_health(env)?,
         max_health: target.get_max_health(env)?,
         absorption: target.get_absorption_amount(env)?,

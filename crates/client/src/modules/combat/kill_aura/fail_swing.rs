@@ -83,18 +83,18 @@ impl FailSwing {
             Some(target) => scene.entity(target),
             None => scene
                 .entities
-                .iter()
+                .values()
                 .filter(|entity| is_enemy(entity))
                 .min_by(|a, b| distance_squared(a).total_cmp(&distance_squared(b))),
         }?;
         let range = scene.reach.range + self.addition();
         if distance_squared(entity) > range * range
-            || !matches!(scene.player.crosshair, Crosshair::Block | Crosshair::Miss)
+            || !matches!(scene.player.crosshair(), Crosshair::Block | Crosshair::Miss)
         {
             return None;
         }
-        let eyes = scene.player.view.eyes;
-        let distance = eyes.distance(entity.hitbox.center());
+        let eyes = scene.player.eyes();
+        let distance = eyes.distance(entity.hitbox().center());
         Some(eyes + rotation.direction_vector() * distance)
     }
 
