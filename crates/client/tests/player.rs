@@ -83,7 +83,7 @@ fn fast_use_finishes_at_once() {
         .write()
         .unwrap()
         .conditions
-        .remove(&UseCondition::NotInTheAir);
+        .remove(UseCondition::NotInTheAir);
     assert_eq!(update(&client, jumping), FINISH);
 
     let mut blocking = eating(1);

@@ -11,6 +11,7 @@ use patchit::jni::refs::Reference;
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
+use crate::java::java;
 use crate::net::minecraft::client::gui::screens::LevelLoadingScreen;
 use crate::net::minecraft::client::gui::screens::inventory::{
     AbstractContainerScreen, ContainerScreen, InventoryScreen,
@@ -213,8 +214,14 @@ pub fn silent_slot() -> Option<i32> {
 /// Lets modules decide what is left of a rotation the server set, once the player has it.
 /// `camera` is the one before.
 pub fn keep_camera(env: &mut Env, player: &LocalPlayer, camera: Rotation) -> Result<()> {
-    let screen = Minecraft::get_instance(env)?.gui(env)?.screen(env)?;
-    if !screen.is_null() && env.cast_local::<LevelLoadingScreen>(screen).is_ok() {
+    let loading = java!(
+        env,
+        Minecraft::get_instance()
+            .gui()
+            .screen()
+            .try_to::<LevelLoadingScreen>()
+    );
+    if loading.is_some() {
         return Ok(());
     }
     let rotation = player_view(env, player)?.rotation;

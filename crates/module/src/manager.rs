@@ -28,8 +28,8 @@ struct ModuleCell<M> {
 }
 
 impl<M: Module> EventListener for ModuleCell<M> {
-    fn running(&self) -> bool {
-        (self.enabled || M::INFO.not_activatable) && self.module.should_run()
+    fn running(&self, bus: &EventBus) -> bool {
+        (self.enabled || M::INFO.not_activatable) && self.module.should_run(bus)
     }
 
     /// The module is the only child; its own `running` (and its fields') gate the rest.
@@ -196,7 +196,9 @@ impl<M: Module> DynModule for ModuleInner<M> {
 
     fn is_running(&self) -> bool {
         // Locked by its own handler on this thread: it is running right now.
-        self.reg.read().is_none_or(|cell| cell.running())
+        self.reg
+            .read()
+            .is_none_or(|cell| cell.running(self.reg.bus()))
     }
 
     fn set_enabled(&self, enabled: bool) {
@@ -536,7 +538,7 @@ pub(crate) struct Shared {
 /// modules.get::<KillAura>().unwrap().enable();
 /// modules.handle_input(Input::key(71, InputAction::Press));
 /// modules.bus().emit(&mut Tick);
-/// assert_eq!(modules.with::<KillAura, _>(|aura| aura.paused), Some(true));
+/// assert_eq!(modules.with_mut::<KillAura, _>(|aura| aura.paused), Some(true));
 /// ```
 #[derive(Clone)]
 pub struct ModuleManager(Arc<Shared>);
@@ -663,8 +665,22 @@ impl ModuleManager {
     }
 
     /// Locks the module of type `M`; see [`ModuleHandle::with`].
-    pub fn with<M: Module, R>(&self, f: impl FnOnce(&mut M) -> R) -> Option<R> {
+    pub fn with_mut<M: Module, R>(&self, f: impl FnOnce(&mut M) -> R) -> Option<R> {
         self.get::<M>()?.with(f)
+    }
+
+    pub fn with<M: Module, R>(&self, f: impl FnOnce(&M) -> R) -> Option<R> {
+        self.get::<M>().and_then(|m| m.read().map(|m| f(&m)))
+    }
+
+    pub fn is_running_with<M: Module, R>(&self, f: impl FnOnce(&M) -> R) -> Option<R> {
+        self.get::<M>()
+            .and_then(|m| m.is_running().then(|| m.read().map(|m| f(&m))).flatten())
+    }
+
+    /// Whether the module of type `M` is [running](DynModule::is_running)
+    pub fn is_running<M: Module>(&self) -> bool {
+        self.get::<M>().is_some_and(|m| m.is_running())
     }
 
     /// Whether the module of type `M` is [running](DynModule::is_running) and matches

@@ -89,7 +89,7 @@ impl Scene {
         });
         // The player has another item in the hand now.
         if hotbar.slot() != previous
-            && let Some(player) = self.world.player()
+            && let Some(player) = self.world.player_now()
         {
             self.player = player;
         }

@@ -8,7 +8,8 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use module::events::Ctx;
+use module::events::{Ctx, EventBus};
+use parking_lot::Mutex;
 
 use crate::aabb::Aabb;
 use crate::item::Hand;
@@ -133,6 +134,8 @@ pub struct LocalPlayer {
 
     pub on_ground: bool,
     pub in_water: bool,
+    /// Whether it swims with its whole body, not just stands or floats in the water.
+    pub swimming: bool,
     pub in_vehicle: bool,
     /// Whether a wall stopped the player in the last tick.
     pub collides_horizontally: bool,
@@ -274,64 +277,116 @@ pub fn entity_in_crosshair<'a>(
 /// A handle: clones are the same. Every [`Client`](crate::Client) has
 /// [one](crate::Client::set_world), and handlers reach it with [`WorldCtx`].
 #[derive(Debug, Clone, Default)]
-pub struct WorldAccess(Arc<OnceLock<Box<dyn World>>>);
+pub struct WorldAccess(Arc<Inner>);
+
+#[derive(Debug, Default)]
+struct Inner {
+    world: OnceLock<Box<dyn World>>,
+    /// The player as it was when someone asked last in this tick.
+    player: Mutex<Option<LocalPlayer>>,
+}
 
 impl WorldAccess {
     /// Sets the world, once and for all: it stands for whatever world the player is in.
     pub fn set(&self, world: impl World + 'static) {
-        assert!(self.0.set(Box::new(world)).is_ok(), "the world is set");
+        assert!(
+            self.0.world.set(Box::new(world)).is_ok(),
+            "the world is set"
+        );
+    }
+
+    /// The player as it is right now. [`player`](World::player) is much faster, but does not
+    /// see what happened since it was first asked in the tick: the player moved, or a module
+    /// changed the item in its hand.
+    pub fn player_now(&self) -> Option<LocalPlayer> {
+        let player = self.0.world.get()?.player();
+        *self.0.player.lock() = player;
+        player
+    }
+
+    /// Makes the next one who asks for the player look again.
+    pub(crate) fn forget_player(&self) {
+        *self.0.player.lock() = None;
     }
 }
 
 impl World for WorldAccess {
+    /// Read from the game once a tick, so that even
+    /// [`running`](module::events::EventListener::running) can ask for it; see
+    /// [`player_now`](WorldAccess::player_now).
     fn player(&self) -> Option<LocalPlayer> {
-        self.0.get()?.player()
+        let player = *self.0.player.lock();
+        player.or_else(|| self.player_now())
     }
 
     fn weapons(&self) -> Weapons {
         self.0
+            .world
             .get()
             .map_or_else(Weapons::default, |world| world.weapons())
     }
 
     fn entities(&self, distance: f64) -> Vec<Entity> {
         self.0
+            .world
             .get()
             .map_or_else(Vec::new, |world| world.entities(distance))
     }
 
     fn entity(&self, id: i32) -> Option<Entity> {
-        self.0.get()?.entity(id)
+        self.0.world.get()?.entity(id)
     }
 
     fn find_player(&self, name: &str) -> Option<DVec3> {
-        self.0.get()?.find_player(name)
+        self.0.world.get()?.find_player(name)
     }
 
     fn is_free(&self, from: DVec3, to: DVec3, shapes: Shapes) -> bool {
         self.0
+            .world
             .get()
             .is_none_or(|world| world.is_free(from, to, shapes))
     }
 
     fn collides(&self, aabb: &Aabb) -> bool {
-        self.0.get().is_some_and(|world| world.collides(aabb))
+        self.0.world.get().is_some_and(|world| world.collides(aabb))
     }
 
     fn position_in(&self, entity: i32, ticks: u32) -> Option<DVec3> {
-        self.0.get()?.position_in(entity, ticks)
+        self.0.world.get()?.position_in(entity, ticks)
     }
 
     fn landing(&self, motion: DVec3, ticks: u32) -> Option<u32> {
-        self.0.get()?.landing(motion, ticks)
+        self.0.world.get()?.landing(motion, ticks)
     }
 
     fn blocks_hits(&self, entity: i32) -> bool {
-        self.0.get().is_some_and(|world| world.blocks_hits(entity))
+        self.0
+            .world
+            .get()
+            .is_some_and(|world| world.blocks_hits(entity))
     }
 }
 
-/// Asks the game from a handler.
+/// Asks the game from a handler, or from the condition for handlers to run:
+///
+/// ```
+/// use client::world::{World, WorldCtx};
+/// use module::configuration::{self, Config};
+/// use module::events::EventBus;
+///
+/// #[derive(Config, Debug)]
+/// #[config(running = Self::can_run)]
+/// struct Boost {
+///     while_swimming: bool,
+/// }
+///
+/// impl Boost {
+///     fn can_run(&self, bus: &EventBus) -> bool {
+///         self.while_swimming || bus.world().player().is_some_and(|it| !it.swimming)
+///     }
+/// }
+/// ```
 pub trait WorldCtx {
     fn world(&self) -> WorldAccess;
 }
@@ -339,5 +394,11 @@ pub trait WorldCtx {
 impl<T: 'static> WorldCtx for Ctx<'_, T> {
     fn world(&self) -> WorldAccess {
         self.bus().shared()
+    }
+}
+
+impl WorldCtx for EventBus {
+    fn world(&self) -> WorldAccess {
+        self.shared()
     }
 }

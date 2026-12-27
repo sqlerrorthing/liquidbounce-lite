@@ -3,6 +3,7 @@
 mod client_input;
 mod keyboard_input;
 mod local_player;
+pub mod first_person_hands_and_items;
 
 pub use client_input::ClientInputMixin;
 pub use keyboard_input::KeyboardInputMixin;

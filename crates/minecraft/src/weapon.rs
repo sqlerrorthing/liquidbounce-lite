@@ -181,8 +181,8 @@ pub fn weapon_kind(env: &mut Env, stack: &ItemStack) -> Result<WeaponKind> {
             return Ok(*kind);
         }
     }
-    let item = stack.get_item(env)?;
-    Ok(if env.as_cast::<MaceItem>(&item).is_ok() {
+    let mace = java!(env, stack.get_item().try_to::<MaceItem>());
+    Ok(if mace.is_some() {
         WeaponKind::Mace
     } else {
         WeaponKind::Other

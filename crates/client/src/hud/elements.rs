@@ -292,13 +292,14 @@ pub struct ArrayList {
 pub struct Notifications {
     #[config(default = Placement::new(X::Right, 15, Y::Bottom, 5))]
     pub placement: Placement,
-    #[config(default = [
-        Severity::Info,
-        Severity::Success,
-        Severity::Error,
-        Severity::Enabled,
-        Severity::Disabled,
-    ].into_iter().collect(), not_empty)]
+    #[config(
+        default = Severity::Info
+            | Severity::Success
+            | Severity::Error
+            | Severity::Enabled
+            | Severity::Disabled,
+        not_empty
+    )]
     pub severities: MultiChoice<Severity>,
 }
 
@@ -313,11 +314,7 @@ pub enum ScoreboardPart {
 pub struct Scoreboard {
     #[config(default = Placement::new(X::Left, 15, Y::CenterTranslated, 0))]
     pub placement: Placement,
-    #[config(default = [
-        ScoreboardPart::Header,
-        ScoreboardPart::Name,
-        ScoreboardPart::Score,
-    ].into_iter().collect(), not_empty)]
+    #[config(default = ScoreboardPart::Header | ScoreboardPart::Name | ScoreboardPart::Score, not_empty)]
     pub show: MultiChoice<ScoreboardPart>,
 }
 

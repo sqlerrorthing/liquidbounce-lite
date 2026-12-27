@@ -25,7 +25,7 @@ pub struct NoPush {
     // LiquidBounce lists what still pushes since its commit 6ce2fd8a3, which replaced a
     // switch for each of them, but goes on to treat `Sinking` like before. These are the
     // meaning and the defaults of the switches.
-    #[config(default = [PushBy::Entities, PushBy::Blocks].into_iter().collect())]
+    #[config(default = PushBy::Entities | PushBy::Blocks)]
     pub no_push_by: MultiChoice<PushBy>,
 }
 
@@ -49,6 +49,6 @@ impl NoPush {
 
 impl NoPush {
     pub fn prevents(&self, by: PushBy) -> bool {
-        self.no_push_by.contains(&by)
+        self.no_push_by.contains(by)
     }
 }

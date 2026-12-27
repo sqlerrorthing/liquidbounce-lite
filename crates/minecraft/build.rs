@@ -1,20 +1,12 @@
-//! Generates bindings to the game's classes from the official client jar.
-//!
-//! Minecraft ships without obfuscation since 26.1, so the names in the jar are Mojang's
-//! own and no mappings are involved. The jar is taken from `MINECRAFT_JAR`, or downloaded
-//! once into `libs/` (ignored by git: it must not be redistributed).
+//! Generates bindings to the game's classes from the official client jar, and the conversion
+//! of the packets.
 
-use std::error::Error;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::{env, fs};
+use std::collections::BTreeSet;
 
+use codegen::jar::{self, VERSION};
 use patchit_bindgen::Builder;
 
-/// `downloads.client` of 26.3 in Mojang's version manifest.
-const VERSION: &str = "26.3";
-const CLIENT_SHA1: &str = "e877b6a07acd633fb3bb475002175cec036e7b87";
-
+/// Beside those that packets are made of.
 const CLASSES: &[&str] = &[
     "com.mojang.blaze3d.pipeline.PipelineCache",
     "com.mojang.blaze3d.pipeline.RenderTarget",
@@ -94,12 +86,14 @@ const CLASSES: &[&str] = &[
     "net.minecraft.client.particle.ParticleEngine",
     "net.minecraft.client.player.AbstractClientPlayer",
     "net.minecraft.client.player.ClientInput",
+    "net.minecraft.client.player.FirstPersonHandsAndItems",
     "net.minecraft.client.player.KeyboardInput",
     "net.minecraft.client.player.LocalPlayer",
     "net.minecraft.client.renderer.FirstPersonHandsAndItemsRenderer",
     "net.minecraft.client.renderer.GameRenderer",
     "net.minecraft.client.renderer.LightmapRenderStateExtractor",
     "net.minecraft.client.renderer.MapRenderer",
+    "net.minecraft.client.renderer.OrderedSubmitNodeCollector",
     "net.minecraft.client.renderer.RenderBuffers",
     "net.minecraft.client.renderer.RenderPipelines",
     "net.minecraft.client.renderer.ScreenEffectRenderer",
@@ -118,6 +112,7 @@ const CLASSES: &[&str] = &[
     "net.minecraft.client.renderer.entity.layers.EquipmentLayerRenderer",
     "net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer",
     "net.minecraft.client.renderer.entity.layers.ItemInHandLayer",
+    "net.minecraft.client.renderer.entity.layers.RenderLayer",
     "net.minecraft.client.renderer.entity.player.AvatarRenderer",
     "net.minecraft.client.renderer.entity.state.ArmedEntityRenderState",
     "net.minecraft.client.renderer.entity.state.AvatarRenderState",
@@ -135,6 +130,7 @@ const CLASSES: &[&str] = &[
     "net.minecraft.client.renderer.item.ItemStackRenderState$FoilType",
     "net.minecraft.client.renderer.rendertype.RenderSetup",
     "net.minecraft.client.renderer.rendertype.RenderType",
+    "net.minecraft.client.renderer.rendertype.RenderTypes",
     "net.minecraft.client.renderer.state.GameRenderState",
     "net.minecraft.client.renderer.state.OptionsRenderState",
     "net.minecraft.client.renderer.state.level.CameraRenderState",
@@ -147,21 +143,39 @@ const CLASSES: &[&str] = &[
     "net.minecraft.client.resources.model.sprite.AtlasManager",
     "net.minecraft.client.resources.model.sprite.SpriteGetter",
     "net.minecraft.client.resources.model.sprite.SpriteId",
+    "net.minecraft.commands.arguments.blocks.BlockStateParser",
+    "net.minecraft.commands.arguments.blocks.BlockStateParser$BlockResult",
     "net.minecraft.core.BlockPos",
     "net.minecraft.core.DefaultedRegistry",
     "net.minecraft.core.Direction",
     "net.minecraft.core.Holder",
+    "net.minecraft.core.HolderGetter",
+    "net.minecraft.core.HolderLookup",
+    "net.minecraft.core.HolderLookup$Provider",
+    "net.minecraft.core.HolderLookup$RegistryLookup",
     "net.minecraft.core.HolderSet",
+    "net.minecraft.core.PositionAndRotation",
+    "net.minecraft.core.PositionAndRotation$Immutable",
     "net.minecraft.core.Registry",
+    "net.minecraft.core.RegistryAccess",
+    "net.minecraft.core.SectionPos",
     "net.minecraft.core.TypedInstance",
     "net.minecraft.core.Vec3i",
     "net.minecraft.core.component.DataComponentGetter",
     "net.minecraft.core.component.DataComponentHolder",
+    "net.minecraft.core.component.DataComponentMap",
+    "net.minecraft.core.component.DataComponentPatch",
+    "net.minecraft.core.component.DataComponentPatch$Builder",
+    "net.minecraft.core.component.DataComponentPatch$SplitResult",
     "net.minecraft.core.component.DataComponentType",
     "net.minecraft.core.component.DataComponents",
+    "net.minecraft.core.component.TypedDataComponent",
     "net.minecraft.core.particles.ParticleOptions",
     "net.minecraft.core.particles.ParticleTypes",
     "net.minecraft.core.registries.BuiltInRegistries",
+    "net.minecraft.nbt.CompoundTag",
+    "net.minecraft.nbt.NbtIo",
+    "net.minecraft.nbt.Tag",
     "net.minecraft.network.Connection",
     "net.minecraft.network.chat.Component",
     "net.minecraft.network.chat.ComponentContents",
@@ -171,48 +185,33 @@ const CLASSES: &[&str] = &[
     "net.minecraft.network.chat.contents.TranslatableContents",
     "net.minecraft.network.chat.numbers.NumberFormat",
     "net.minecraft.network.chat.numbers.StyledFormat",
+    "net.minecraft.network.protocol.BundlePacket",
     "net.minecraft.network.protocol.Packet",
     "net.minecraft.network.protocol.PacketFlow",
-    "net.minecraft.network.protocol.game.ClientboundContainerClosePacket",
-    "net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket",
-    "net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket",
-    "net.minecraft.network.protocol.game.ClientboundOpenScreenPacket",
-    "net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket",
-    "net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket",
-    "net.minecraft.network.protocol.game.ClientboundRespawnPacket",
-    "net.minecraft.network.protocol.game.ClientboundSetCursorItemPacket",
-    "net.minecraft.network.protocol.game.ClientboundSetHealthPacket",
-    "net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket",
-    "net.minecraft.network.protocol.game.ClientboundSetTimePacket",
-    "net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket",
-    "net.minecraft.network.protocol.game.ServerboundAttackPacket",
-    "net.minecraft.network.protocol.game.ServerboundChatCommandPacket",
-    "net.minecraft.network.protocol.game.ServerboundChatPacket",
-    "net.minecraft.network.protocol.game.ServerboundContainerClickPacket",
-    "net.minecraft.network.protocol.game.ServerboundContainerClosePacket",
-    "net.minecraft.network.protocol.game.ServerboundInteractPacket",
+    "net.minecraft.network.protocol.game.ClientboundBundlePacket",
+    "net.minecraft.network.protocol.game.ClientboundMoveEntityPacket",
+    "net.minecraft.network.protocol.game.ClientboundMoveEntityPacket$Pos",
+    "net.minecraft.network.protocol.game.ClientboundMoveEntityPacket$PosRot",
+    "net.minecraft.network.protocol.game.ClientboundMoveEntityPacket$Rot",
     "net.minecraft.network.protocol.game.ServerboundMovePlayerPacket",
     "net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$Pos",
     "net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$PosRot",
     "net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$Rot",
     "net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$StatusOnly",
-    "net.minecraft.network.protocol.game.ServerboundPlayerActionPacket",
-    "net.minecraft.network.protocol.game.ServerboundPlayerActionPacket$Action",
-    "net.minecraft.network.protocol.game.ServerboundPunchPacket",
-    "net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket",
-    "net.minecraft.network.protocol.game.ServerboundUseItemOnPacket",
-    "net.minecraft.network.protocol.game.ServerboundUseItemPacket",
-    "net.minecraft.network.protocol.handshake.ClientIntentionPacket",
-    "net.minecraft.network.protocol.ping.ServerboundPingRequestPacket",
-    "net.minecraft.network.protocol.status.ServerboundStatusRequestPacket",
+    "net.minecraft.network.syncher.EntityDataSerializer",
+    "net.minecraft.network.syncher.SynchedEntityData$DataValue",
     "net.minecraft.resources.Identifier",
     "net.minecraft.resources.ResourceKey",
     "net.minecraft.sounds.SoundEvent",
     "net.minecraft.sounds.SoundEvents",
     "net.minecraft.sounds.SoundSource",
+    "net.minecraft.stats.Stat",
+    "net.minecraft.stats.StatType",
     "net.minecraft.tags.ItemTags",
     "net.minecraft.tags.TagKey",
+    "net.minecraft.util.Crypt",
     "net.minecraft.util.FormattedCharSequence",
+    "net.minecraft.util.Unit",
     "net.minecraft.world.Container",
     "net.minecraft.world.InteractionHand",
     "net.minecraft.world.InteractionResult",
@@ -231,6 +230,7 @@ const CLASSES: &[&str] = &[
     "net.minecraft.world.entity.Entity",
     "net.minecraft.world.entity.EntityEquipment",
     "net.minecraft.world.entity.EntityFluidInteraction",
+    "net.minecraft.world.entity.EntityReference",
     "net.minecraft.world.entity.EntitySelector",
     "net.minecraft.world.entity.EntityType",
     "net.minecraft.world.entity.EquipmentSlot",
@@ -240,6 +240,8 @@ const CLASSES: &[&str] = &[
     "net.minecraft.world.entity.MoverType",
     "net.minecraft.world.entity.NeutralMob",
     "net.minecraft.world.entity.Pose",
+    "net.minecraft.world.entity.PositionMoveRotation",
+    "net.minecraft.world.entity.Relative",
     "net.minecraft.world.entity.ai.attributes.Attribute",
     "net.minecraft.world.entity.ai.attributes.AttributeMap",
     "net.minecraft.world.entity.ai.attributes.Attributes",
@@ -279,6 +281,7 @@ const CLASSES: &[&str] = &[
     "net.minecraft.world.item.enchantment.Enchantable",
     "net.minecraft.world.item.enchantment.Enchantments",
     "net.minecraft.world.item.enchantment.ItemEnchantments",
+    "net.minecraft.world.item.trading.MerchantOffers",
     "net.minecraft.world.level.BlockGetter",
     "net.minecraft.world.level.ClipContext",
     "net.minecraft.world.level.ClipContext$Block",
@@ -289,6 +292,7 @@ const CLASSES: &[&str] = &[
     "net.minecraft.world.level.Level",
     "net.minecraft.world.level.LevelHeightAccessor",
     "net.minecraft.world.level.block.Block",
+    "net.minecraft.world.level.block.Blocks",
     "net.minecraft.world.level.block.FallingParticlesLeavesBlock",
     "net.minecraft.world.level.block.WebBlock",
     "net.minecraft.world.level.block.entity.SignText",
@@ -317,59 +321,30 @@ const CLASSES: &[&str] = &[
     "net.minecraft.world.scores.TeamColor",
 ];
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> codegen::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=MINECRAFT_JAR");
-    let jar = match env::var_os("MINECRAFT_JAR") {
-        Some(jar) => PathBuf::from(jar),
-        None => download()?,
-    };
+    let jar = jar::client_jar()?;
     // For the tests, which run the game's classes.
     println!("cargo:rustc-env=MINECRAFT_CLIENT_JAR={}", jar.display());
+    let model = codegen::model()?;
+    let mut classes: BTreeSet<_> = CLASSES.iter().map(|class| (*class).to_owned()).collect();
+    classes.extend(model.classes());
     let mut builder = Builder::new().jar(jar).private_members(true);
-    for class in CLASSES {
-        builder = builder.allow(*class);
+    for class in &classes {
+        builder = builder.allow(class);
     }
     let bindings = builder.write_to_out_dir("bindings.rs")?;
-    if bindings.len() != CLASSES.len() {
-        return Err(format!(
-            "the jar has {} of the {} classes to bind; is it Minecraft {VERSION}?",
-            bindings.len(),
-            CLASSES.len()
-        )
-        .into());
+    let is_bound = |class: &String| {
+        bindings
+            .class(class)
+            .is_some_and(|c| c.rust_path().is_some())
+    };
+    classes.retain(|class| !is_bound(class));
+    if !classes.is_empty() {
+        return Err(format!("the jar has no {classes:?}; is it Minecraft {VERSION}?").into());
     }
-    Ok(())
-}
-
-fn download() -> Result<PathBuf, Box<dyn Error>> {
-    let dir = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("libs");
-    let jar = dir.join(format!("minecraft-{VERSION}-client.jar"));
-    if jar.exists() {
-        return Ok(jar);
-    }
-    fs::create_dir_all(&dir)?;
-    let part = jar.with_extension("part");
-    let url = format!("https://piston-data.mojang.com/v1/objects/{CLIENT_SHA1}/client.jar");
-    let status = Command::new("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--output",
-        ])
-        .arg(&part)
-        .arg(&url)
-        .status()
-        .map_err(|e| format!("cannot run curl ({e}); set MINECRAFT_JAR to the client jar"))?;
-    if !status.success() {
-        return Err(format!("cannot download {url}; set MINECRAFT_JAR to the client jar").into());
-    }
-    let sha1 = sha1_smol::Sha1::from(fs::read(&part)?).digest().to_string();
-    if sha1 != CLIENT_SHA1 {
-        return Err(format!("{url} has SHA-1 {sha1}, expected {CLIENT_SHA1}").into());
-    }
-    fs::rename(&part, &jar)?;
-    Ok(jar)
+    codegen::write(
+        "conversion.rs",
+        codegen::conversion::conversion(&model, &bindings)?,
+    )
 }

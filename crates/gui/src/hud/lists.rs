@@ -117,7 +117,7 @@ impl Drawing<'_> {
         let cards: Vec<_> = self
             .notifications
             .iter()
-            .filter(|(notification, _)| settings.severities.contains(&notification.severity))
+            .filter(|(notification, _)| settings.severities.contains(notification.severity))
             .map(|(it, is_there)| {
                 let id = notification(it);
                 let shown = self.motion.appear(&id, *is_there, self.window);

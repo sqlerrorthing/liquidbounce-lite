@@ -3,7 +3,7 @@
 pub mod renderer;
 mod selector;
 
-use configuration::{Choice, Config, MultiChoice};
+use configuration::{Config, MultiChoice};
 
 use crate::registry;
 
@@ -66,7 +66,7 @@ pub struct VisualTargets {
     pub entities: MultiChoice<TargetCategory>,
     /// More entities by their type, like `cow`.
     pub entity_types: Vec<String>,
-    #[config(default = [VisualAllow::Invisible].into_iter().collect())]
+    #[config(default = VisualAllow::Invisible.into())]
     pub allow: MultiChoice<VisualAllow>,
 }
 
@@ -77,27 +77,23 @@ pub struct CombatTargets {
     pub entities: MultiChoice<TargetCategory>,
     /// More entities by their type, like `cow`.
     pub entity_types: Vec<String>,
-    #[config(default = [CombatAllow::Invisible].into_iter().collect())]
+    #[config(default = CombatAllow::Invisible.into())]
     pub allow: MultiChoice<CombatAllow>,
 }
 
 fn default_categories() -> MultiChoice<TargetCategory> {
-    [
-        TargetCategory::Players,
-        TargetCategory::Hostile,
-        TargetCategory::Angerable,
-        TargetCategory::WaterCreature,
-    ]
-    .into_iter()
-    .collect()
+    TargetCategory::Players
+        | TargetCategory::Hostile
+        | TargetCategory::Angerable
+        | TargetCategory::WaterCreature
 }
 
 impl VisualTargets {
     pub fn contains(&self, entity: &EntityStatus) -> bool {
         if entity.own {
-            return self.allow.contains(&VisualAllow::Own) && entity.own_visible;
+            return self.allow.contains(VisualAllow::Own) && entity.own_visible;
         }
-        let allows = |option| self.allow.contains(&option);
+        let allows = |option| self.allow.contains(option);
         entity.living
             && (entity.alive || allows(VisualAllow::Dead))
             && (!entity.invisible || allows(VisualAllow::Invisible))
@@ -108,7 +104,7 @@ impl VisualTargets {
 
 impl CombatTargets {
     pub fn contains(&self, entity: &EntityStatus) -> bool {
-        let allows = |option| self.allow.contains(&option);
+        let allows = |option| self.allow.contains(option);
         !entity.own
             && entity.living
             && entity.attackable
@@ -125,6 +121,6 @@ fn is_listed(
     types: &[String],
 ) -> bool {
     let category = entity.category;
-    category.is_some_and(|category| categories.contains_index(category.selected()))
+    category.is_some_and(|category| categories.contains(category))
         || registry::lists(types, &entity.kind)
 }

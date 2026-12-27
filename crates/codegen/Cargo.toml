@@ -1,0 +1,18 @@
+[package]
+name = "codegen"
+description = "Generates the packets, and what they are made of, from the classes of the game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+patchit-bindgen.workspace = true
+prettyplease = "0.2"
+proc-macro2.workspace = true
+quote.workspace = true
+sha1_smol = "1"
+syn.workspace = true
+zip = { version = "7", default-features = false }
+
+[lints]
+workspace = true

@@ -1,6 +1,7 @@
 //! Every mixin applies to the classes of the real client jar. Needs Java 25, like the
 //! game; skipped without it (set `JAVA_HOME`).
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,7 +16,7 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.gui.components.BossHealthOverlay", 1),
     ("net.minecraft.client.gui.components.SubtitleOverlay", 5),
     ("net.minecraft.client.gui.screens.Screen", 1),
-    ("net.minecraft.client.multiplayer.ClientLevel", 5),
+    ("net.minecraft.client.multiplayer.ClientLevel", 6),
     ("net.minecraft.client.multiplayer.ClientPacketListener", 14),
     ("net.minecraft.client.multiplayer.LevelLoadTracker", 1),
     (
@@ -25,6 +26,7 @@ const TARGETS: &[(&str, usize)] = &[
     ("net.minecraft.client.multiplayer.MultiPlayerGameMode", 6),
     ("net.minecraft.client.particle.ParticleEngine", 1),
     ("net.minecraft.client.player.ClientInput", 1),
+    ("net.minecraft.client.player.FirstPersonHandsAndItems", 2),
     ("net.minecraft.client.player.KeyboardInput", 1),
     ("net.minecraft.client.player.LocalPlayer", 27),
     (
@@ -63,7 +65,7 @@ const TARGETS: &[(&str, usize)] = &[
     ),
     (
         "net.minecraft.client.renderer.entity.LivingEntityRenderer",
-        7,
+        12,
     ),
     ("net.minecraft.client.renderer.entity.layers.CapeLayer", 1),
     (
@@ -82,6 +84,7 @@ const TARGETS: &[(&str, usize)] = &[
         "net.minecraft.client.renderer.entity.layers.ItemInHandLayer",
         2,
     ),
+    ("net.minecraft.client.renderer.entity.layers.RenderLayer", 2),
     (
         "net.minecraft.client.renderer.entity.player.AvatarRenderer",
         1,
@@ -106,7 +109,7 @@ const TARGETS: &[(&str, usize)] = &[
         "net.minecraft.client.renderer.fog.environment.WaterFogEnvironment",
         1,
     ),
-    ("net.minecraft.network.Connection", 3),
+    ("net.minecraft.network.Connection", 2),
     ("net.minecraft.world.entity.Entity", 1),
     ("net.minecraft.world.entity.EntityFluidInteraction", 1),
     ("net.minecraft.world.entity.LivingEntity", 5),
@@ -163,7 +166,14 @@ fn mixins_apply_to_the_game() {
         eprintln!("skipping: Java 25 not found (set JAVA_HOME)");
         return;
     };
+    let game = Path::new(env!("CARGO_TARGET_TMPDIR")).join("game");
+    let dump = game.join(".lite-patchit");
+    // Left by a previous run of the game.
+    let old = dump.join("Old.class");
+    fs::create_dir_all(&dump).unwrap();
+    fs::write(&old, []).unwrap();
     let out = Command::new(java)
+        .current_dir(&game)
         .args(["-Xverify:all", "-Xcheck:jni"])
         .arg(format!(
             "-agentpath:{}=verbose,enable=Sprint",
@@ -180,13 +190,18 @@ fn mixins_apply_to_the_game() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stdout}\n{stderr}");
-    assert!(!stderr.contains("[patchit] error"), "{stderr}");
+    assert!(!stderr.contains("ERROR"), "{stderr}");
+    assert!(!old.exists(), "the dump of the previous run is gone");
     for (class, points) in TARGETS {
         let line = format!(
             "patched {} (on load, {points} injection point(s)",
             class.replace('.', "/")
         );
         assert!(stderr.contains(&line), "no `{line}` in\n{stderr}");
+
+        let path = format!("{}.class", class.replace('.', "/"));
+        let patched = fs::read(dump.join(&path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(patched.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]), "{path}");
     }
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),

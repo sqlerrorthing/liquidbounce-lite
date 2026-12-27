@@ -7,9 +7,11 @@ use super::scene::Scene;
 use crate::Rotation;
 use crate::action::{ActionCtx, Block, Interact, PlayerAction};
 use crate::blink::{BlinkAction, BlinkEvent};
-use crate::event::{BlockingEvent, GameTickEvent, PacketEvent, PacketKind, WorldChangeEvent};
+use crate::event::{BlockingEvent, GameTickEvent, PacketEvent, WorldChangeEvent};
 use crate::item::Hand;
 use crate::math::chance;
+use crate::packet::ServerboundPlayerActionPacketAction;
+use crate::packet::{Packet, ServerboundUseItemPacket};
 use crate::rotation::Reachable;
 use crate::world::{Entity, Shapes, World};
 
@@ -284,18 +286,28 @@ impl AutoBlocking {
     }
 
     /// The server stops the use of an item that is not in the hand anymore.
-    #[on]
+    #[on(priority = MONITOR)]
     fn item_changed(&mut self, event: &PacketEvent) {
-        match event.packet {
-            PacketKind::SelectSlot if self.hand == Some(Hand::Main) => self.reset(),
-            PacketKind::SwapHands => self.reset(),
+        if event.cancelled {
+            return;
+        }
+        match &event.packet {
+            Packet::ServerboundSetCarriedItemPacket(_) if self.hand == Some(Hand::Main) => {
+                self.reset();
+            }
+            Packet::ServerboundPlayerActionPacket(packet)
+                if packet.action == ServerboundPlayerActionPacketAction::SwapItemWithOffhand =>
+            {
+                self.reset();
+            }
             _ => {}
         }
     }
 
     #[on]
     fn hold_back(&mut self, event: &mut BlinkEvent) {
-        let is_blocking = self.hand.is_some() || event.packet == Some(PacketKind::UseItem);
+        let uses_item = |packet: &Packet| packet.is::<ServerboundUseItemPacket>();
+        let is_blocking = self.hand.is_some() || event.packet.as_ref().is_some_and(uses_item);
         if !self.shows_pose() || is_blocking || self.flush_ticks >= self.blink {
             self.flush_ticks = 0;
         } else {

@@ -33,7 +33,7 @@ pub enum StopOn {
 pub struct Sprint {
     pub mode: SprintMode,
     pub ignore: MultiChoice<Ignore>,
-    #[config(default = [StopOn::Sneaking, StopOn::UsingItem].into_iter().collect())]
+    #[config(default = StopOn::Sneaking | StopOn::UsingItem)]
     pub stop_on: MultiChoice<StopOn>,
 }
 
@@ -77,11 +77,11 @@ impl Sprint {
     }
 
     pub fn ignores(&self, condition: Ignore) -> bool {
-        self.ignore.contains(&condition)
+        self.ignore.contains(condition)
     }
 
     fn should_stop(&self, player: &PlayerState) -> bool {
-        self.stop_on.contains(&StopOn::UsingItem) && player.slowed_by_item
-            || self.stop_on.contains(&StopOn::Sneaking) && player.sneaking
+        self.stop_on.contains(StopOn::UsingItem) && player.slowed_by_item
+            || self.stop_on.contains(StopOn::Sneaking) && player.sneaking
     }
 }

@@ -1,13 +1,18 @@
+use client::Client;
 use client::modules::movement::PushBy;
-use client::modules::render::DoRender;
+use client::modules::render::{DoRender, Sight, TrueSight};
 use patchit::Result;
 use patchit::prelude::*;
 
 use crate::anti_blind::{cancel_if_hidden, hides};
-use crate::java::JavaList;
+use crate::java::{JavaList, java};
 use crate::net::minecraft::client::multiplayer::ClientLevel;
 use crate::net::minecraft::core::particles::{ParticleOptions, ParticleTypes};
 use crate::net::minecraft::world::entity::Entity;
+use crate::net::minecraft::world::level::block::state::{
+    BlockBehaviour_BlockStateBase, BlockState,
+};
+use crate::net::minecraft::world::level::block::{Block, Blocks};
 use crate::net::minecraft::world::phys::AABB;
 use crate::player::prevents_push;
 use crate::simulation;
@@ -17,6 +22,32 @@ pub struct ClientLevelMixin;
 
 #[mixin_impl]
 impl ClientLevelMixin {
+    /// The game marks a block with a particle if it is the one that a player in creative mode
+    /// holds. For a block to show, this says that it is: `held` is null for everyone else.
+    #[redirect(
+        method = "doAnimateTick",
+        at = invoke(
+            "Lnet/minecraft/world/level/block/state/BlockState;getBlock()Lnet/minecraft/world/level/block/Block;",
+            ordinal = 1
+        )
+    )]
+    fn mark_hidden_block<'env>(
+        env: &mut Env<'env>,
+        state: BlockState<'env>,
+        #[local(args_only)] held: Block<'env>,
+    ) -> Result<Block<'env>> {
+        let block = java!(env, state.to::<BlockBehaviour_BlockStateBase>().get_block());
+        let modules = Client::get().modules();
+        let Some(sight) = modules.is_running_with(|module: &TrueSight| module.sight) else {
+            return Ok(block);
+        };
+        let barrier = Blocks::barrier(env)?;
+        let light = Blocks::light(env)?;
+        let shows = (sight.contains(Sight::Barriers) && env.is_same_object(&block, &barrier)?)
+            || (sight.contains(Sight::Lights) && env.is_same_object(&block, &light)?);
+        Ok(if shows { held } else { block })
+    }
+
     /// The client only moves its own player: these are the ones it is in the way of.
     #[inject(method = "getPushableEntities", at = head, cancellable)]
     fn pushable_entities<'env>(

@@ -1,4 +1,4 @@
-use configuration::{Choice, Config, MultiChoice};
+use configuration::{Config, MultiChoice};
 use module::{Module, module};
 
 /// What the game shows, and may be in the way.
@@ -58,27 +58,18 @@ impl Module for AntiBlind {}
 
 impl AntiBlind {
     pub fn hides(&self, what: DoRender) -> bool {
-        !self.do_render.contains(&what)
+        !self.do_render.contains(what)
     }
 }
 
 fn shown_by_default() -> MultiChoice<DoRender> {
-    let mut shown = MultiChoice::default();
-    for index in 0..DoRender::default().variants().len() {
-        shown.set_index(index, true);
-    }
-    for hidden in [
-        DoRender::Blinding,
-        DoRender::Darkness,
-        DoRender::Nausea,
-        DoRender::PumpkinBlur,
-        DoRender::LiquidsFog,
-        DoRender::PowderSnowFog,
-        DoRender::FloatingItems,
-        DoRender::PortalOverlay,
-        DoRender::WallOverlay,
-    ] {
-        shown.remove(&hidden);
-    }
-    shown
+    !(DoRender::Blinding
+        | DoRender::Darkness
+        | DoRender::Nausea
+        | DoRender::PumpkinBlur
+        | DoRender::LiquidsFog
+        | DoRender::PowderSnowFog
+        | DoRender::FloatingItems
+        | DoRender::PortalOverlay
+        | DoRender::WallOverlay)
 }

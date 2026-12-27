@@ -72,7 +72,7 @@ impl UseCondition {
 #[derive(Debug)]
 pub struct FastUse {
     pub mode: Modes<FastUseMode>,
-    #[config(default = [UseCondition::NotInTheAir].into_iter().collect())]
+    #[config(default = UseCondition::NotInTheAir.into())]
     pub conditions: MultiChoice<UseCondition>,
     /// Stands still while the use key is down.
     pub stop_input: bool,

@@ -7,7 +7,7 @@
 use events::Event;
 
 use crate::Client;
-use crate::event::PacketKind;
+use crate::packet::Packet;
 
 /// What to do with a packet. If handlers want different things, the last of these wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -23,10 +23,10 @@ pub enum BlinkAction {
 
 /// Asks what to do with a packet before the game sends it, and once per frame whether to go
 /// on holding back what is.
-#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Event, Debug, Clone, PartialEq)]
 pub struct BlinkEvent {
     /// `None` once per frame.
-    pub packet: Option<PacketKind>,
+    pub packet: Option<Packet>,
     action: BlinkAction,
 }
 
@@ -39,7 +39,7 @@ impl BlinkEvent {
 impl Client {
     /// Called by the game with every packet it is about to send, and with `None` once per
     /// frame, when [`BlinkAction::Flush`] is what sends the packets that wait.
-    pub fn blink(&self, packet: Option<PacketKind>) -> BlinkAction {
+    pub fn blink(&self, packet: Option<Packet>) -> BlinkAction {
         let action = BlinkAction::default();
         self.bus().post(BlinkEvent { packet, action }).action
     }

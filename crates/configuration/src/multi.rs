@@ -2,6 +2,9 @@
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::ops::{
+    BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Not, Sub, SubAssign,
+};
 
 use events::EventListener;
 use serde::de::{SeqAccess, Visitor};
@@ -21,6 +24,9 @@ pub struct MultiChoiceOptions {
 /// Any number of the options of a unit-variant `#[derive(Config)]` enum, shown as a list
 /// of checkboxes; LiquidBounce's `multiEnumChoice`.
 ///
+/// Options combine into a set with `|`, and `!` selects all the others. Whatever takes a
+/// set takes a single option too.
+///
 /// ```
 /// use configuration::{Config, MultiChoice};
 ///
@@ -29,14 +35,20 @@ pub struct MultiChoiceOptions {
 ///
 /// #[derive(Config)]
 /// struct Aura {
-///     #[config(not_empty, default = [Target::Players].into_iter().collect())]
+///     #[config(not_empty, default = Target::Players | Target::Mobs)]
 ///     targets: MultiChoice<Target>,
 /// }
 ///
 /// let mut aura = Aura::default();
-/// aura.targets.insert(Target::Mobs);
-/// assert!(aura.targets.contains(&Target::Mobs));
+/// assert!(aura.targets.contains(Target::Mobs));
+/// assert!(aura.targets.contains(Target::Players | Target::Mobs)); // all of them
+/// assert!(aura.targets.intersects(Target::Mobs | Target::Animals)); // any of them
 /// assert_eq!(serde_json::to_string(&aura.targets).unwrap(), r#"["Players","Mobs"]"#);
+///
+/// aura.targets |= Target::Animals;
+/// aura.targets -= Target::Players;
+/// assert_eq!(aura.targets, !Target::Players);
+/// assert_eq!(aura.targets & Target::Mobs, Target::Mobs.into());
 /// ```
 ///
 /// # Panics
@@ -89,22 +101,38 @@ impl<E: Choice + Default> MultiChoice<E> {
         E::default().variants()
     }
 
-    pub fn contains(&self, option: &E) -> bool {
-        self.contains_index(option.selected())
+    /// Every option selected.
+    pub fn all() -> Self {
+        !Self::new()
+    }
+
+    /// Whether all of `options` are selected; always the case for none.
+    pub fn contains(&self, options: impl Into<Self>) -> bool {
+        let options = options.into().bits;
+        self.bits & options == options
+    }
+
+    /// Whether any of `options` is selected; never the case for none.
+    pub fn intersects(&self, options: impl Into<Self>) -> bool {
+        self.bits & options.into().bits != 0
     }
 
     pub fn contains_index(&self, index: usize) -> bool {
         index < 64 && self.bits & bit(index) != 0
     }
 
-    /// Returns whether it was not selected before.
-    pub fn insert(&mut self, option: E) -> bool {
-        self.set_index(option.selected(), true)
+    /// Selects `options`. Returns whether any of them was not selected before.
+    pub fn insert(&mut self, options: impl Into<Self>) -> bool {
+        let before = *self;
+        *self |= options;
+        *self != before
     }
 
-    /// Returns whether it was selected.
-    pub fn remove(&mut self, option: &E) -> bool {
-        self.set_index(option.selected(), false)
+    /// Deselects `options`. Returns whether any of them was selected.
+    pub fn remove(&mut self, options: impl Into<Self>) -> bool {
+        let before = *self;
+        *self -= options;
+        *self != before
     }
 
     /// Selects or deselects an option by index (for a GUI). Returns whether that
@@ -150,6 +178,60 @@ impl<E: Choice + Default> MultiChoice<E> {
     pub fn names(&self) -> Vec<&'static str> {
         let variants = Self::variants();
         self.indices().map(|i| variants[i].name).collect()
+    }
+}
+
+impl<E: Choice> From<E> for MultiChoice<E> {
+    fn from(option: E) -> Self {
+        Self {
+            bits: bit(option.selected()),
+            _choice: PhantomData,
+        }
+    }
+}
+
+macro_rules! operators {
+    ($($(#[$doc:meta])* $op:ident::$method:ident, $assign:ident::$assign_method:ident: |$a:ident, $b:ident| $bits:expr;)*) => {$(
+        $(#[$doc])*
+        impl<E, R: Into<MultiChoice<E>>> $op<R> for MultiChoice<E> {
+            type Output = Self;
+
+            fn $method(mut self, options: R) -> Self {
+                self.$assign_method(options);
+                self
+            }
+        }
+
+        $(#[$doc])*
+        impl<E, R: Into<MultiChoice<E>>> $assign<R> for MultiChoice<E> {
+            fn $assign_method(&mut self, options: R) {
+                let ($a, $b) = (self.bits, options.into().bits);
+                self.bits = $bits;
+            }
+        }
+    )*};
+}
+
+operators! {
+    /// The options selected in either set.
+    BitOr::bitor, BitOrAssign::bitor_assign: |a, b| a | b;
+    /// The options selected in both sets.
+    BitAnd::bitand, BitAndAssign::bitand_assign: |a, b| a & b;
+    /// The options selected in just one of the sets.
+    BitXor::bitxor, BitXorAssign::bitxor_assign: |a, b| a ^ b;
+    /// The options selected in this set but not in the other one.
+    Sub::sub, SubAssign::sub_assign: |a, b| a & !b;
+}
+
+/// The options that are not selected.
+impl<E: Choice + Default> Not for MultiChoice<E> {
+    type Output = Self;
+
+    fn not(mut self) -> Self {
+        // Without the bits past the last option, which would make equal sets differ.
+        let count = Self::variants().len().min(64);
+        self.bits = !self.bits & (u64::MAX >> (64 - count));
+        self
     }
 }
 

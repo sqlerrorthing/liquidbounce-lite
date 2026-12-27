@@ -407,7 +407,7 @@ impl Drawing<'_> {
     pub(super) fn scoreboard(&self, settings: &ScoreboardElement) -> Option<AnyElement> {
         let palette = self.palette;
         let Scoreboard { title, rows } = self.state.data.scoreboard.as_ref()?;
-        let shows = |part: ScoreboardPart| settings.show.contains(&part);
+        let shows = |part: ScoreboardPart| settings.show.contains(part);
         let header = shows(ScoreboardPart::Header).then(|| {
             h_flex()
                 .justify_center()

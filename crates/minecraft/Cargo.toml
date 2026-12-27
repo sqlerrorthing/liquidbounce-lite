@@ -11,16 +11,20 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 client.workspace = true
 configuration.workspace = true
+fastnbt = "2"
 gui.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 macros.workspace = true
 module.workspace = true
 patchit.workspace = true
 serde_json.workspace = true
+smol_str = "0.3"
+tracing-subscriber.workspace = true
+uuid = "1"
 
 [build-dependencies]
+codegen.workspace = true
 patchit-bindgen.workspace = true
-sha1_smol = "1"
 
 # Mixins expand to JNI glue, so this crate does not inherit the workspace's
 # `unsafe_code = "forbid"`.

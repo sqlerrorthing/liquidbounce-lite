@@ -19,11 +19,12 @@ use client::rotation::PlayerLook;
 use client::target::{EntityStatus, TargetCategory};
 use client::weapon::{WeaponEnchantments, WeaponItem, Weapons};
 use client::world::{
-    AttackRange, Crosshair, Entity, LocalPlayer, Shapes, Weapon, WeaponKind, World,
+    AttackRange, Crosshair, Entity, LocalPlayer, Shapes, Weapon, WeaponKind, World, WorldCtx,
 };
 use client::{Aabb, Client, DVec3, DirectionalInput, MovementKeys, PlayerState, PlayerView};
 use module::ModuleHandle;
-use module::configuration::Config;
+use module::configuration::{self, Config};
+use module::events::EventBus;
 use parking_lot::Mutex;
 
 const EYES: DVec3 = DVec3::new(0.0, 1.62, 0.0);
@@ -509,7 +510,7 @@ fn takes_the_best_weapon_for_a_hit() {
 #[test]
 fn does_not_wait_to_break_a_shield_with_another_weapon() {
     let (fight, auto_weapon) = armed(1000.0, &[SWORD, AXE]);
-    auto_weapon.write().unwrap().change_on = [ChangeOn::Target].into_iter().collect();
+    auto_weapon.write().unwrap().change_on = ChangeOn::Target.into();
     let hits = || fight.real_ticks(10).concat().contains(&HIT);
     assert!(!hits());
     assert_eq!(fight.client.hotbar().slot(), Some(0));
@@ -519,4 +520,56 @@ fn does_not_wait_to_break_a_shield_with_another_weapon() {
     auto_weapon.disable();
     assert_eq!(fight.client.hotbar().slot(), None);
     assert!(!hits(), "the sword breaks no shield");
+}
+
+#[derive(Config, Debug)]
+#[config(running = Self::can_run)]
+struct OnLand {
+    while_swimming: bool,
+    #[config(skip)]
+    ticks: u32,
+}
+
+#[configuration::handlers]
+impl OnLand {
+    fn can_run(&self, bus: &EventBus) -> bool {
+        self.while_swimming || bus.world().player().is_some_and(|it| !it.swimming)
+    }
+
+    #[on(PlayerUpdateEvent)]
+    fn count(&mut self) {
+        self.ticks += 1;
+    }
+}
+
+#[derive(Config, Debug)]
+struct Walker {
+    on_land: OnLand,
+}
+
+#[test]
+fn conditions_see_the_player_of_the_tick() {
+    let fight = Fight::new(5.0, Vec::new());
+    let bus = fight.client.bus();
+    let walker = bus.register(Walker::default());
+    let ticks = || {
+        bus.post(PlayerUpdateEvent::default());
+        walker.read().unwrap().on_land.ticks
+    };
+    let swim = |swimming| fight.arena.0.lock().player.swimming = swimming;
+
+    fight.client.start_tick();
+    assert_eq!(ticks(), 1);
+    swim(true);
+    assert_eq!(ticks(), 2, "the game is not asked again in the same tick");
+    fight.client.start_tick();
+    assert_eq!(ticks(), 2);
+    swim(false);
+    assert!(!bus.world().player_now().unwrap().swimming);
+    assert_eq!(ticks(), 3, "whoever looked again did so for everyone");
+    swim(true);
+    fight.client.change_world();
+    assert_eq!(ticks(), 3);
+    walker.write().unwrap().on_land.while_swimming = true;
+    assert_eq!(ticks(), 4);
 }

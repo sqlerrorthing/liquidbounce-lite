@@ -10,6 +10,7 @@ pub mod blink;
 pub mod clicking;
 pub mod combat;
 pub mod event;
+pub mod game;
 pub mod hotbar;
 pub mod hud;
 pub mod input;
@@ -18,6 +19,7 @@ pub mod item;
 mod math;
 pub mod modules;
 mod movement;
+pub mod packet;
 pub mod registry;
 pub mod render;
 pub mod request;
@@ -41,7 +43,7 @@ use inventory::InventoryManager;
 use module::ModuleManager;
 
 pub use aabb::Aabb;
-pub use glam::{DVec3, Mat4, Vec2, Vec3};
+pub use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
 pub use math::Rotation;
 pub use movement::{
     DirectionalInput, MovementKeys, PlayerState, PlayerStatus, PlayerView, UsedItem,
@@ -49,7 +51,7 @@ pub use movement::{
 use rotation::RotationManager;
 use server::ServerObserver;
 use timer::Timer;
-use world::{World, WorldAccess};
+use world::{World, WorldCtx};
 
 /// The event bus and the modules registered on it.
 #[derive(Debug)]
@@ -121,7 +123,7 @@ impl Client {
 
     /// Called once by the game, which answers what modules ask about the world.
     pub fn set_world(&self, world: impl World + 'static) {
-        self.bus().shared::<WorldAccess>().set(world);
+        self.bus().world().set(world);
     }
 
     /// What modules want the player to do.
@@ -132,6 +134,7 @@ impl Client {
     /// Called by the game when a tick starts, before its events: what modules asked for
     /// some ticks ends in time.
     pub fn start_tick(&self) {
+        self.bus().world().forget_player();
         self.hotbar().tick();
         self.timer().tick();
         self.combat().tick();
@@ -148,6 +151,7 @@ impl Client {
         self.inventory().reset();
         self.actions().take();
         self.bus().post(WorldChangeEvent);
+        self.bus().world().forget_player();
     }
 
     /// Called by the game when the player leaves the server, after

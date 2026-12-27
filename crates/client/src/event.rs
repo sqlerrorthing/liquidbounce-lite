@@ -5,6 +5,7 @@ use module::Input;
 
 use crate::item::{Equipment, Hand, Tool};
 use crate::math::mouse_turn;
+use crate::packet::{Packet, TransferOrigin};
 use crate::render::{Camera, Drawing, OverlayShape};
 use crate::{DVec3, MovementKeys, PlayerState, PlayerStatus, PlayerView, Rotation, Vec2};
 
@@ -153,22 +154,17 @@ pub struct BlockingEvent {
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttackKeyEvent;
 
-/// The packets that modules tell apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PacketKind {
-    /// Uses an item, without a block or an entity.
-    UseItem,
-    /// Selects a hotbar slot.
-    SelectSlot,
-    /// Exchanges the items in the hands.
-    SwapHands,
-    Other,
-}
-
-/// The game sends a packet to the server.
-#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+/// The game sends a packet to the server, or gets one from it, which happens on the thread
+/// of the network.
+///
+/// Handlers may change the packet or put another one in its place. A cancelled one is not
+/// sent, or not handled by the game.
+#[derive(Event, Debug, Clone, PartialEq)]
 pub struct PacketEvent {
-    pub packet: PacketKind,
+    pub origin: TransferOrigin,
+    pub packet: Packet,
+    #[event(cancel)]
+    pub cancelled: bool,
 }
 
 /// The server puts the local player somewhere else.

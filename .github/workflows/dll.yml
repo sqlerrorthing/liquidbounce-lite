@@ -9,6 +9,9 @@ permissions:
 
 env:
   TARGET: x86_64-pc-windows-gnu
+  # Not MinGW's own linker: the one in Ubuntu 24.04 (binutils 2.41.90) breaks the native
+  # thread-local storage that Rust uses since 1.101, and the DLL crashes in `DllMain`.
+  CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
 
 jobs:
   build:
@@ -24,7 +27,9 @@ jobs:
           rustup toolchain install stable --profile minimal --target "$TARGET"
           rustup default stable
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 lld
+          # MinGW's GCC looks for LLD only under this name, else it silently takes its own linker.
+          sudo ln -sf "$(command -v ld.lld)" "$(command -v x86_64-w64-mingw32-ld).lld"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -33,6 +38,17 @@ jobs:
 
       - name: Build
         run: cargo build --release --locked -p inject --target "$TARGET"
+
+      # A 64-bit DLL has no 32-bit relocations, unless the linker broke it (see `env`): then
+      # Windows cannot load it.
+      - name: Check the relocations
+        run: |
+          x86_64-w64-mingw32-objdump -p "target/$TARGET/release/liquidbounce.dll" > headers.txt
+          grep -q DIR64 headers.txt
+          if grep -m 5 HIGHLOW headers.txt; then
+            echo "::error::liquidbounce.dll has 32-bit relocations and will not load"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v7
         with:
