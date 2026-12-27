@@ -3,31 +3,30 @@
 //!
 //! A copy is a player of a class of our own that is never added to the world. The game
 //! moves it like any other entity. What `LocalPlayer` does on top of that, like sprinting
-//! and crouching, comes from a
-//! [mixin](crate::mixins::world::entity::player::SimulatedPlayerMixin): a `LocalPlayer`
-//! itself cannot tick without telling the server.
+//! and crouching, comes from a mixin, `SimulatedPlayerMixin`: a `LocalPlayer` itself cannot
+//! tick without telling the server.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 
-use client::{DVec3, DirectionalInput, MovementKeys, Rotation, Vec2};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy};
 use patchit::jni::objects::JClass;
 use patchit::jni::{JValue, jni_sig, jni_str};
 use patchit::prelude::*;
 use patchit::{Env, Error, Result};
 
-use crate::java::{JavaList, define_class, java};
-use crate::net::minecraft::client::player::LocalPlayer;
-use crate::net::minecraft::core::component::{DataComponentHolder, DataComponents};
-use crate::net::minecraft::world::effect::MobEffectInstance;
-use crate::net::minecraft::world::entity::ai::attributes::Attributes;
-use crate::net::minecraft::world::entity::player::Player;
-use crate::net::minecraft::world::entity::{Entity, EquipmentSlot, LivingEntity, Pose};
-use crate::net::minecraft::world::item::component::UseEffects;
-use crate::net::minecraft::world::phys::Vec3;
-use crate::player::{directional_input, dvec3, vec3};
-use crate::target::is;
+use bindings::java::{JavaList, define_class, java};
+use bindings::net::minecraft::client::player::LocalPlayer;
+use bindings::net::minecraft::core::component::{DataComponentHolder, DataComponents};
+use bindings::net::minecraft::world::effect::MobEffectInstance;
+use bindings::net::minecraft::world::entity::ai::attributes::Attributes;
+use bindings::net::minecraft::world::entity::player::Player;
+use bindings::net::minecraft::world::entity::{Entity, EquipmentSlot, LivingEntity, Pose};
+use bindings::net::minecraft::world::item::component::UseEffects;
+use bindings::net::minecraft::world::phys::Vec3;
+use bindings::{FromJava, IntoJava};
+
+use crate::{DVec3, DirectionalInput, MovementKeys, Rotation, Vec2};
 
 /// How many ticks ahead a player is moved at most.
 const MAX_FORECAST: u32 = 30;
@@ -82,10 +81,10 @@ pub fn forget() {
 /// seems to hold, everything else with its speed.
 pub fn position_in(env: &mut Env, entity: &Entity, ticks: u32) -> Result<DVec3> {
     let position = entity.position(env)?;
-    let position = dvec3(env, &position)?;
-    if !is::<Player>(env, entity)? {
+    let position = DVec3::from_java(env, &position)?;
+    if !env.as_cast::<Player>(entity).is_ok() {
         let last_position = entity.old_position(env)?;
-        let speed = position - dvec3(env, &last_position)?;
+        let speed = position - DVec3::from_java(env, &last_position)?;
         return Ok(position + speed * f64::from(ticks));
     }
     let id = entity.get_id(env)?;
@@ -118,7 +117,7 @@ pub fn landing(
     let input = player.input(env)?.key_presses(env)?;
     let entity: &Entity = player.as_ref();
     let keys = MovementKeys {
-        input: directional_input(env, &input)?,
+        input: DirectionalInput::from_java(env, &input)?,
         jump: false,
         sneak: entity.is_shift_key_down(env)?,
     };
@@ -179,7 +178,7 @@ impl Forecast {
         copy.tick(env)?;
         self.controls = copy.controls;
         let position = AsRef::<Entity>::as_ref(&copy.player).position(env)?;
-        self.positions.push(dvec3(env, &position)?);
+        self.positions.push(DVec3::from_java(env, &position)?);
         Ok(())
     }
 }
@@ -229,7 +228,7 @@ impl<'local> Copied<'local> {
         copy_attributes(env, source, &player)?;
         copy_abilities(env, source, &player)?;
         copy_movement(env, source, &player)?;
-        let motion = vec3(env, motion)?;
+        let motion = motion.into_java(env)?;
         AsRef::<Entity>::as_ref(&player).set_delta_movement_vec3(env, &motion)?;
 
         let sneaking_speed = Attributes::sneaking_speed(env)?;
@@ -435,7 +434,7 @@ pub fn before_step(env: &mut Env, player: &Player) -> Result<()> {
     if flying && keys.jump != keys.sneak {
         let speed = f64::from(abilities.get_flying_speed(env)?) * 3.0;
         let up = if keys.jump { speed } else { -speed };
-        let motion = vec3(env, DVec3::new(0.0, up, 0.0))?;
+        let motion = DVec3::new(0.0, up, 0.0).into_java(env)?;
         entity.add_delta_movement(env, &motion)?;
     }
     Ok(())
@@ -497,7 +496,7 @@ pub fn is_collision_minor(env: &mut Env, player: &Player, movement: &Vec3) -> Re
     let yaw = AsRef::<Entity>::as_ref(player).get_y_rot(env)?;
     let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
     let wanted = DVec3::new(side * cos - ahead * sin, 0.0, ahead * cos + side * sin);
-    let moved = dvec3(env, movement)?.with_y(0.0);
+    let moved = DVec3::from_java(env, movement)?.with_y(0.0);
     if wanted.length_squared() < MINOR_COLLISION_LENGTH_SQUARED
         || moved.length_squared() < MINOR_COLLISION_LENGTH_SQUARED
     {

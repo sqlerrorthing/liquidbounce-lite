@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
+use bindings::{FromJava, IntoJava};
 use client::game::{
     self, Block, BlockState, Component, DataComponent, DataComponentPatch, DataComponentType,
     EntityDataValue, Holder, HolderSet, Identifier, Item, ItemStack, MerchantOffer, Nbt,
@@ -44,7 +45,6 @@ use crate::net::minecraft::world::level::block;
 use crate::net::minecraft::world::phys::{self, HitResult};
 use crate::net::minecraft::{util, world};
 use crate::packets::{class, generated};
-use crate::player::{dvec3, vec3};
 
 /// The value of an `Optional`, or null.
 fn or_null<'local>(env: &mut Env<'local>, optional: JObject<'local>) -> Result<JObject<'local>> {
@@ -778,11 +778,11 @@ impl Codec for Position {
 
     fn read<'local>(env: &mut Env<'local>, java: JObject<'local>) -> Result<DVec3> {
         let java = env.cast_local::<phys::Vec3>(not_null(java)?)?;
-        dvec3(env, &java)
+        DVec3::from_java(env, &java)
     }
 
     fn write<'local>(env: &mut Env<'local>, value: &DVec3) -> Result<JObject<'local>> {
-        Ok(vec3(env, *value)?.into())
+        Ok(value.into_java(env)?.into())
     }
 }
 
@@ -827,13 +827,13 @@ impl Codec for PositionAndRotation {
         let java = env.cast_local::<core::PositionAndRotation>(not_null(java)?)?;
         let position = java.position(env)?;
         Ok(game::PositionAndRotation {
-            position: dvec3(env, &position)?,
+            position: DVec3::from_java(env, &position)?,
             rotation: Rotation::new(java.y_rot(env)?, java.x_rot(env)?),
         })
     }
 
     fn write<'local>(env: &mut Env<'local>, value: &Self::Rust) -> Result<JObject<'local>> {
-        let position = vec3(env, value.position)?;
+        let position = value.position.into_java(env)?;
         let Rotation { yaw, pitch } = value.rotation;
         Ok(core::PositionAndRotation_Immutable::new(env, &position, yaw, pitch)?.into())
     }
@@ -853,7 +853,7 @@ impl Codec for BlockHit {
         Ok(game::BlockHit {
             block: BlockPosition::read(env, block.into())?,
             side: game::Direction::read(env, side.into())?,
-            location: dvec3(env, &location)?,
+            location: DVec3::from_java(env, &location)?,
             inside: java.is_inside(env)?,
             world_border: java.is_world_border_hit(env)?,
         })
@@ -861,7 +861,7 @@ impl Codec for BlockHit {
 
     fn write<'local>(env: &mut Env<'local>, value: &game::BlockHit) -> Result<JObject<'local>> {
         let (location, side) = (
-            vec3(env, value.location)?,
+            value.location.into_java(env)?,
             game::Direction::write(env, &value.side)?,
         );
         let side = env.cast_local::<core::Direction>(side)?;

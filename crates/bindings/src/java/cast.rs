@@ -12,6 +12,7 @@ use patchit::jni::errors::{Error, Result};
 use patchit::jni::refs::{Cast, Reference};
 use patchit::prelude::*;
 
+#[derive(Debug)]
 pub struct Probe<T, To>(PhantomData<(T, To)>);
 
 impl<T, To> Probe<T, To> {
@@ -21,9 +22,11 @@ impl<T, To> Probe<T, To> {
 }
 
 /// To a super class or an interface that the bindings know of.
+#[derive(Debug)]
 pub struct Up;
 
 /// To anything else, which the object may turn out not to be.
+#[derive(Debug)]
 pub struct Down;
 
 pub trait IsUp {

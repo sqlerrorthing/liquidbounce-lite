@@ -138,9 +138,9 @@ impl HeightMode {
             Self::Feet(mode) => mode.offset.into(),
             Self::Top(mode) => target.height() + f64::from(mode.offset),
             Self::Relative(mode) => target.height() * f64::from(mode.height),
-            Self::Health if target.max_health <= 0.0 => 0.0,
+            Self::Health if target.max_health() <= 0.0 => 0.0,
             Self::Health => {
-                let left = (target.health / target.max_health).min(1.0);
+                let left = (target.health() / target.max_health()).min(1.0);
                 target.height() * f64::from(left)
             }
             Self::Animated(mode) => mode.height(target, partial_ticks, 0.0),
@@ -164,7 +164,7 @@ impl HeightMode {
 impl Animated {
     #[allow(clippy::cast_precision_loss)]
     fn height(&self, target: &Entity, partial_ticks: f32, offset: f32) -> f64 {
-        let time = (target.age as f32 + partial_ticks) * self.speed + offset;
+        let time = (target.age() as f32 + partial_ticks) * self.speed + offset;
         (time.sin() * self.height_multiplier + self.height_offset).into()
     }
 }

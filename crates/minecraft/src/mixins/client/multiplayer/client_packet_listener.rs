@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use client::event::{HealthUpdateEvent, PlayerTeleportEvent, ServerSlotEvent};
 use client::inventory::InventoryPacket;
+use client::world::player_view;
 use client::{Client, Rotation};
 use patchit::Result;
 use patchit::prelude::*;
@@ -17,7 +18,7 @@ use crate::net::minecraft::network::protocol::game::{
     ClientboundSetTimePacket,
 };
 use crate::net::minecraft::world::level::Level;
-use crate::player::{keep_camera, local_player, player_view};
+use crate::player::{keep_camera, local_player};
 use crate::{actions, inventory};
 
 thread_local! {

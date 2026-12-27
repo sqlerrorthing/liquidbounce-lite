@@ -2,7 +2,7 @@ use patchit::Result;
 use patchit::prelude::*;
 
 use crate::net::minecraft::world::level::Level;
-use crate::simulation;
+use client::world::simulation;
 
 #[mixin(target = Level)]
 pub struct LevelMixin;

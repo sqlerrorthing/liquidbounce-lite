@@ -104,9 +104,9 @@ impl RangeIndicator {
         /// How far players hit without anything special.
         const PLAYER_RANGE: f32 = 3.0;
 
-        if self.hide_when_dead && player.dead
-            || self.hide_when_spectator && player.spectator
-            || self.hide_in_vehicle && player.in_vehicle
+        if self.hide_when_dead && player.is_dead()
+            || self.hide_when_spectator && player.is_spectator()
+            || self.hide_in_vehicle && player.is_in_vehicle()
         {
             return;
         }

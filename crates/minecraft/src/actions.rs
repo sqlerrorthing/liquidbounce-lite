@@ -1,5 +1,6 @@
 //! Carries out what modules make the player do.
 
+use bindings::IntoJava;
 use client::action::{MovePacket, PlayerAction};
 use client::{Client, Rotation};
 use patchit::{Env, Result};
@@ -21,7 +22,7 @@ use crate::net::minecraft::world::effect::{MobEffectInstance, MobEffects};
 use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::entity::{Entity, LivingEntity};
 use crate::net::minecraft::world::inventory::{AbstractContainerMenu, ContainerInput};
-use crate::player::{silent_slot, vec3};
+use crate::player::silent_slot;
 
 const HOTBAR_SLOTS: i32 = 9;
 /// The id of the menu of the player's own inventory.
@@ -50,7 +51,7 @@ fn run_action(
 ) -> Result<()> {
     match action {
         PlayerAction::SetVelocity(velocity) => {
-            let velocity = vec3(env, velocity)?;
+            let velocity = velocity.into_java(env)?;
             let entity: &Entity = player.as_ref();
             entity.set_delta_movement_vec3(env, &velocity)?;
         }

@@ -7,7 +7,7 @@ use module::{Module, handlers, module};
 use crate::event::AttackEntityEvent;
 use crate::hotbar::SilentHotbar;
 use crate::weapon::{WeaponItem, Weapons};
-use crate::world::{WeaponKind, World, WorldCtx};
+use crate::world::{Entity, Level, LocalPlayer, WeaponKind};
 
 /// The kinds of items to fight with.
 #[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,14 +95,15 @@ impl AutoWeapon {
     /// The game tells the server about the slot before it attacks.
     #[on]
     fn change_weapon(&mut self, event: &AttackEntityEvent, cx: &mut Ctx<'_, Self>) {
-        let world = cx.world();
-        let is_living = || {
-            let entity = world.entity(event.entity);
-            entity.is_some_and(|entity| entity.status.living)
-        };
-        if self.change_on.contains(ChangeOn::Attack) && is_living() {
+        if !self.change_on.contains(ChangeOn::Attack) {
+            return;
+        }
+        let target = Level::get().and_then(|level| level.entity(event.entity));
+        if let Some(target) = target.filter(Entity::is_living)
+            && let Some(player) = LocalPlayer::get()
+        {
             let hotbar = cx.bus().shared::<SilentHotbar>();
-            self.select(event.entity, &world.weapons(), &world, &hotbar);
+            self.select(&target, &player.weapons(), &hotbar);
         }
     }
 }
@@ -110,23 +111,17 @@ impl AutoWeapon {
 impl AutoWeapon {
     /// Changes the weapon for an entity that is about to be fought, if
     /// [`change_on`](Self::change_on) wants that.
-    pub(super) fn prepare(
-        &self,
-        target: i32,
-        weapons: &Weapons,
-        world: &impl World,
-        hotbar: &SilentHotbar,
-    ) {
+    pub(super) fn prepare(&self, target: &Entity, weapons: &Weapons, hotbar: &SilentHotbar) {
         if self.change_on.contains(ChangeOn::Target) {
-            self.select(target, weapons, world, hotbar);
+            self.select(target, weapons, hotbar);
         }
     }
 
-    fn select(&self, target: i32, weapons: &Weapons, world: &impl World, hotbar: &SilentHotbar) {
+    fn select(&self, target: &Entity, weapons: &Weapons, hotbar: &SilentHotbar) {
         if weapons.consumes_main_hand {
             return;
         }
-        let is_shielded = self.auto_shield_break && world.blocks_hits(target);
+        let is_shielded = self.auto_shield_break && target.blocks_hits();
         if let Some((slot, _)) = self.best(weapons, is_shielded) {
             hotbar.select::<Self>(slot, self.switch_back);
         }
@@ -149,11 +144,11 @@ impl AutoWeapon {
 
     /// How fast the weapon of the next hit attacks, if it is only taken for the hit itself:
     /// the cooldown is the one of that weapon then.
-    pub fn attack_speed(&self, world: &impl World) -> Option<f64> {
+    pub fn attack_speed(&self, player: &LocalPlayer) -> Option<f64> {
         if !self.change_on.contains(ChangeOn::Attack) {
             return None;
         }
-        let weapons = world.weapons();
+        let weapons = player.weapons();
         let (_, item) = self.best(&weapons, false)?;
         Some(item.attack_speed)
     }

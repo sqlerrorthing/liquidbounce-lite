@@ -1,33 +1,25 @@
 //! What the events at the start of a tick tell about the local player.
 
-use std::cell::Cell;
-
+use bindings::FromJava;
 use client::Client;
 use client::event::{EquipmentEvent, PlayerUpdateEvent};
 use client::item::{Equipment, Hand, ItemKind, Stack};
 use client::modules::player::FastExp;
-use client::{MovementKeys, PlayerStatus, UsedItem};
-use patchit::prelude::*;
+use client::world::{enchantment_level, player_view};
+use client::{DVec3, MovementKeys, PlayerStatus, UsedItem};
 use patchit::{Env, Result};
 
-use crate::java::java;
+use crate::java::{any, java};
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
-use crate::net::minecraft::core::Holder;
 use crate::net::minecraft::core::component::{DataComponentHolder, DataComponents};
-use crate::net::minecraft::resources::ResourceKey;
 use crate::net::minecraft::world::InteractionHand;
 use crate::net::minecraft::world::effect::MobEffects;
 use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::entity::{Entity, EquipmentSlot, ExperienceOrb, LivingEntity};
 use crate::net::minecraft::world::item::enchantment::Enchantments;
 use crate::net::minecraft::world::item::{ItemStack, Items};
-use crate::player::{dvec3, is_chest_open, is_container_open, is_inventory_open, player_view};
-
-patchit::java_class! {
-    JavaIterable => java.lang.Iterable,
-    methods { fn iterator() -> JIterator },
-}
+use crate::player::{is_chest_open, is_container_open, is_inventory_open};
 
 pub fn update_player(
     env: &mut Env,
@@ -52,7 +44,7 @@ fn status(env: &mut Env, player: &LocalPlayer) -> Result<PlayerStatus> {
     let movement = player.input(env)?.move_vector(env)?;
     let regeneration = MobEffects::regeneration(env)?;
     Ok(PlayerStatus {
-        velocity: dvec3(env, &velocity)?,
+        velocity: DVec3::from_java(env, &velocity)?,
         moving: movement.x(env)? != 0.0 || movement.y(env)? != 0.0,
         on_ground: entity.on_ground(env)?,
         in_liquid: entity.is_in_liquid(env)?,
@@ -160,22 +152,6 @@ fn has_mending(env: &mut Env, stack: &ItemStack) -> Result<bool> {
     Ok(enchantment_level(env, stack, &mending)? > 0)
 }
 
-/// The level of an enchantment, 0 without it.
-pub fn enchantment_level(env: &mut Env, stack: &ItemStack, kind: &ResourceKey) -> Result<u32> {
-    let enchantments = stack.get_enchantments(env)?;
-    let level = Cell::new(0);
-    let kinds = enchantments.key_set(env)?;
-    any(env, kinds, |env, enchantment| {
-        let enchantment = env.cast_local::<Holder>(enchantment)?;
-        let found = enchantment.is_resource_key(env, kind)?;
-        if found {
-            level.set(unsigned(enchantments.get_level(env, &enchantment)?));
-        }
-        Ok(found)
-    })?;
-    Ok(level.get())
-}
-
 /// Whether an orb flies to the player, faster than the player moves.
 fn is_experience_coming(
     env: &mut Env,
@@ -195,27 +171,7 @@ fn is_experience_coming(
 
 fn speed_squared(env: &mut Env, entity: &Entity) -> Result<f64> {
     let velocity = entity.get_delta_movement(env)?;
-    Ok(dvec3(env, &velocity)?.length_squared())
-}
-
-/// Whether `f` is true for one of the elements of an `Iterable`.
-pub fn any<'local>(
-    env: &mut Env<'local>,
-    iterable: impl Into<JObject<'local>>,
-    f: impl for<'frame> Fn(&mut Env<'frame>, JObject<'frame>) -> Result<bool>,
-) -> Result<bool> {
-    let iterable = iterable.into();
-    let iterator = env.cast_local::<JavaIterable>(iterable)?.iterator(env)?;
-    while iterator.has_next(env)? {
-        let found = env.with_local_frame(16, |env| match iterator.next(env)? {
-            Some(element) => f(env, element),
-            None => Ok(false),
-        })?;
-        if found {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(DVec3::from_java(env, &velocity)?.length_squared())
 }
 
 /// A count of the game, which has no unsigned numbers.

@@ -2,16 +2,17 @@
 
 use std::cell::Cell;
 
+use bindings::{FromJava, IntoJava};
 use client::event::{Perspective, PerspectiveEvent};
 use client::modules::render::{Camera, FreeCam, FreeLook};
-use client::world::Shapes;
-use client::{Client, Rotation};
+use client::world::{Shapes, clip};
+use client::{Client, DVec3, Rotation};
 use patchit::{Env, Result};
 
 use crate::net::minecraft::client::{Camera as GameCamera, CameraType, Minecraft};
 use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::phys::HitResult;
-use crate::player::{clip, dvec3, is_local_player, vec3};
+use crate::player::is_local_player;
 
 /// How far away the block may be that a middle click moves the camera to.
 const TELEPORT_RANGE: f64 = 200.0;
@@ -117,7 +118,7 @@ pub fn from_camera<'local, T>(
 
     let eye_height = f64::from(entity.get_eye_height(env)?);
     let (new, new_last) = (camera.position, camera.last_position);
-    let new_position = vec3(env, new.with_y(new.y - eye_height))?;
+    let new_position = new.with_y(new.y - eye_height).into_java(env)?;
     let offset = new_position.subtract_vec3(env, &position)?;
     let new_bounds = bounds.move__vec3(env, &offset)?;
 
@@ -176,12 +177,12 @@ pub fn teleport(env: &mut Env, minecraft: &Minecraft) -> Result<()> {
     if entity.is_null() {
         return Ok(());
     }
-    let from = vec3(env, camera.position)?;
+    let from = camera.position.into_java(env)?;
     let to = camera.position + camera.rotation.direction_vector() * TELEPORT_RANGE;
-    let to = vec3(env, to)?;
+    let to = to.into_java(env)?;
     let hit = clip(env, &entity, &from, &to, Shapes::Outline)?;
     let hit = AsRef::<HitResult>::as_ref(&hit).get_location(env)?;
-    let target = dvec3(env, &hit)?;
+    let target = DVec3::from_java(env, &hit)?;
     Client::get()
         .modules()
         .with_mut(|free_cam: &mut FreeCam| free_cam.teleport_camera(target));

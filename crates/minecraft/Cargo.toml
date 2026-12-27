@@ -1,6 +1,6 @@
 [package]
 name = "minecraft"
-description = "Minecraft 26.3 bindings, the mixins that emit the client's events, and the JVMTI agent"
+description = "The mixins that emit the client's events, and the JVMTI agent"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,22 +9,18 @@ rust-version.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+bindings.workspace = true
 client.workspace = true
 configuration.workspace = true
 fastnbt = "2"
 gui.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-macros.workspace = true
 module.workspace = true
 patchit.workspace = true
 serde_json.workspace = true
 smol_str = "0.3"
 tracing-subscriber.workspace = true
 uuid = "1"
-
-[build-dependencies]
-codegen.workspace = true
-patchit-bindgen.workspace = true
 
 # Mixins expand to JNI glue, so this crate does not inherit the workspace's
 # `unsafe_code = "forbid"`.

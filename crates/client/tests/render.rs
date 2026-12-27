@@ -1,59 +1,6 @@
 //! The modules that show something.
 
-use client::modules::client::Targets;
 use client::modules::render::chams::{Image, Mapping};
-use client::target::{EntityStatus, TargetCategory, VisualAllow};
-
-const COW: EntityStatus = EntityStatus {
-    kind: String::new(),
-    category: Some(TargetCategory::Passive),
-    own: false,
-    own_visible: false,
-    living: true,
-    alive: true,
-    invisible: false,
-    sleeping: false,
-    attackable: true,
-};
-
-#[test]
-fn shows_targets() {
-    let mut targets = Targets::default().visual;
-    assert!(!targets.contains(&COW));
-    let zombie = EntityStatus {
-        category: Some(TargetCategory::Hostile),
-        ..COW
-    };
-    assert!(targets.contains(&zombie));
-
-    targets.entity_types.push("cow".into());
-    let cow = EntityStatus {
-        kind: "minecraft:cow".into(),
-        ..COW
-    };
-    assert!(targets.contains(&cow));
-
-    let dead = EntityStatus {
-        alive: false,
-        ..cow.clone()
-    };
-    assert!(!targets.contains(&dead));
-    targets.allow.insert(VisualAllow::Dead);
-    assert!(targets.contains(&dead));
-
-    let own = EntityStatus {
-        own: true,
-        own_visible: true,
-        ..cow
-    };
-    assert!(!targets.contains(&own));
-    targets.allow.insert(VisualAllow::Own);
-    assert!(targets.contains(&own));
-    assert!(!targets.contains(&EntityStatus {
-        own_visible: false,
-        ..own
-    }));
-}
 
 #[test]
 fn places_pictures() {

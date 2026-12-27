@@ -1,6 +1,6 @@
 //! Java itself, beside the game: classes of the JDK, and classes of our own.
 
-use client::Mat4;
+use glam::Mat4;
 use patchit::jni::objects::JFloatArray;
 use patchit::jni::strings::JNIStr;
 use patchit::prelude::*;
@@ -99,7 +99,7 @@ patchit::java_class! {
 
 patchit::java_class! {
     pub JavaIterable => java.lang.Iterable,
-    methods { fn iterator { sig = () -> "java.util.Iterator" } },
+    methods { fn iterator() -> JIterator },
 }
 
 patchit::java_class! {
@@ -324,4 +324,24 @@ pub fn define_class<'local>(
     let minecraft = Minecraft::get_instance(env)?;
     let loader = env.get_object_class(&minecraft)?.get_class_loader(env)?;
     Ok(env.define_class(Some(name), &loader, bytes)?)
+}
+
+/// Whether `f` is true for one of the elements of an `Iterable`.
+pub fn any<'local>(
+    env: &mut Env<'local>,
+    iterable: impl Into<JObject<'local>>,
+    f: impl for<'frame> Fn(&mut Env<'frame>, JObject<'frame>) -> Result<bool>,
+) -> Result<bool> {
+    let iterable = iterable.into();
+    let iterator = env.cast_local::<JavaIterable>(iterable)?.iterator(env)?;
+    while iterator.has_next(env)? {
+        let found = env.with_local_frame(16, |env| match iterator.next(env)? {
+            Some(element) => f(env, element),
+            None => Ok(false),
+        })?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

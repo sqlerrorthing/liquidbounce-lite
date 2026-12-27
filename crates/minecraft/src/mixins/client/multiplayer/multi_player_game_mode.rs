@@ -48,9 +48,7 @@ impl MultiPlayerGameModeMixin {
         #[local(args_only)] target: Entity,
         ci: &mut CallbackInfo,
     ) -> Result<()> {
-        if let Some(player) = local_player(env)?
-            && !may_attack(env, &player, &target)?
-        {
+        if !may_attack(env, &target)? {
             ci.cancel(env)?;
         }
         Ok(())

@@ -178,7 +178,7 @@ fn mixins_apply_to_the_game() {
             "-agentpath:{}=verbose,enable=Sprint",
             agent().display()
         ))
-        .args(["-cp", env!("MINECRAFT_CLIENT_JAR")])
+        .args(["-cp", minecraft::CLIENT_JAR])
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/java/LoadTargets.java"
