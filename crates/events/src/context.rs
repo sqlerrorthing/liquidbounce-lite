@@ -48,7 +48,7 @@ where
     bus.insert::<E>(owner.id, priority, transient, move |hook_id| -> HookFn<E> {
         Box::new(move |event: &mut E, bus: &EventBus| {
             let mut remove = false;
-            let reach = access.with(&mut |this: &mut T| {
+            let reach = access.with(bus, &mut |this: &mut T| {
                 let mut cx = Ctx {
                     bus,
                     owner: &owner,
@@ -222,7 +222,7 @@ impl<'a, T: Send + 'static> Subscriber<'a, T> {
     pub fn child<C: Send + 'static>(
         &mut self,
         project: fn(&mut T) -> Option<&mut C>,
-        running: fn(&C) -> bool,
+        running: fn(&C, &EventBus) -> bool,
         subscribe: impl FnOnce(&mut Subscriber<'_, C>),
     ) {
         let access: Arc<dyn Access<C>> = Arc::new(ChildAccess {
@@ -245,7 +245,7 @@ impl<'a, T: Send + 'static> Subscriber<'a, T> {
     pub fn child_or_default<C: Default + Send + 'static>(
         &mut self,
         project: fn(&mut T) -> Option<&mut C>,
-        running: fn(&C) -> bool,
+        running: fn(&C, &EventBus) -> bool,
         subscribe: impl FnOnce(&mut Subscriber<'_, C>),
     ) {
         let access: Arc<dyn Access<C>> = Arc::new(ChildAccess {
@@ -430,7 +430,7 @@ impl<T: Send + 'static> Handle<T> {
     pub fn child<C: Send + 'static>(
         &self,
         project: fn(&mut T) -> Option<&mut C>,
-        running: fn(&C) -> bool,
+        running: fn(&C, &EventBus) -> bool,
     ) -> Handle<C> {
         Handle {
             bus: self.bus.clone(),

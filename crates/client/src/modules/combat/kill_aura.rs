@@ -298,7 +298,7 @@ impl KillAura {
             && self.range_indicator.respect_inventory_setting;
         if self.range_indicator.enabled
             && !is_hidden
-            && let Some(player) = world.player()
+            && let Some(player) = world.player_now()
         {
             let ranges = Ranges::of(&mut self.range, &player);
             let target = target();

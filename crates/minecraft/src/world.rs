@@ -193,6 +193,7 @@ impl Game<'_> {
 
             on_ground: entity.on_ground(env)?,
             in_water: entity.is_in_water(env)?,
+            swimming: entity.is_swimming(env)?,
             in_vehicle: entity.is_passenger(env)?,
             collides_horizontally: entity.horizontal_collision(env)?,
             sprinting: entity.is_sprinting(env)?,

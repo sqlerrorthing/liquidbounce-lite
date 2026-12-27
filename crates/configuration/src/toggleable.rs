@@ -1,6 +1,6 @@
 use std::ops::{Deref, DerefMut};
 
-use events::{EventListener, Subscriber};
+use events::{EventBus, EventListener, Subscriber};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -100,7 +100,7 @@ impl<'de, T: Value + Default> Deserialize<'de> for Toggleable<T> {
 }
 
 impl<T: Value> EventListener for Toggleable<T> {
-    fn running(&self) -> bool {
+    fn running(&self, _: &EventBus) -> bool {
         self.enabled
     }
 

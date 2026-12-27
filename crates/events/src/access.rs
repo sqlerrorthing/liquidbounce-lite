@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 
-use crate::{EventListener, ListenerId, reentry};
+use crate::{EventBus, EventListener, ListenerId, reentry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach {
@@ -17,7 +17,7 @@ pub(crate) enum Reach {
 }
 
 pub(crate) trait Access<T>: Send + Sync + 'static {
-    fn with(&self, f: &mut dyn FnMut(&mut T)) -> Reach;
+    fn with(&self, bus: &EventBus, f: &mut dyn FnMut(&mut T)) -> Reach;
 }
 
 pub(crate) struct RootAccess<L> {
@@ -26,7 +26,7 @@ pub(crate) struct RootAccess<L> {
 }
 
 impl<L: EventListener> Access<L> for RootAccess<L> {
-    fn with(&self, f: &mut dyn FnMut(&mut L)) -> Reach {
+    fn with(&self, bus: &EventBus, f: &mut dyn FnMut(&mut L)) -> Reach {
         let Some(cell) = self.cell.upgrade() else {
             return Reach::Dead;
         };
@@ -36,7 +36,7 @@ impl<L: EventListener> Access<L> for RootAccess<L> {
         // Checking `running` only needs shared access, so readers are not blocked by
         // events for listeners that are off (most modules are disabled).
         let listener = cell.upgradable_read();
-        if !listener.running() {
+        if !listener.running(bus) {
             return Reach::Skipped;
         }
         let mut listener = RwLockUpgradableReadGuard::upgrade(listener);
@@ -50,15 +50,15 @@ pub(crate) type Project<P, C> = fn(&mut P) -> Option<&mut C>;
 pub(crate) struct ChildAccess<P, C> {
     pub(crate) parent: Arc<dyn Access<P>>,
     pub(crate) project: Project<P, C>,
-    pub(crate) running: fn(&C) -> bool,
+    pub(crate) running: fn(&C, &EventBus) -> bool,
 }
 
 impl<P: 'static, C: 'static> Access<C> for ChildAccess<P, C> {
-    fn with(&self, f: &mut dyn FnMut(&mut C)) -> Reach {
+    fn with(&self, bus: &EventBus, f: &mut dyn FnMut(&mut C)) -> Reach {
         let mut called = false;
-        let reach = self.parent.with(&mut |parent| {
+        let reach = self.parent.with(bus, &mut |parent| {
             if let Some(child) = (self.project)(parent)
-                && (self.running)(child)
+                && (self.running)(child, bus)
             {
                 f(child);
                 called = true;

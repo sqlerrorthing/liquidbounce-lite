@@ -129,7 +129,8 @@ pub mod choices {
 /// Container attributes (`#[config(...)]` on the type):
 /// * `listen(EventA, EventB)`: subscribe the struct's `Handler<EventA>`... impls
 /// * `subscribe = path`: call `path(&mut Subscriber<Self>)` to add closure hooks
-/// * `running = path`: `fn(&Self) -> bool`, an extra condition for the struct's hooks
+/// * `running = path`: `fn(&Self, &EventBus) -> bool`, an extra condition for the struct's
+///   hooks (see [`EventListener::running`](events::EventListener::running))
 /// * `on_changed = path`: `fn(&mut Self, &'static Field)`, called after any field
 ///   changed (see [`Group::changed`])
 /// * `no_default`: don't generate `Default` (implement it yourself)

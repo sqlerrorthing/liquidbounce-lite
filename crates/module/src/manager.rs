@@ -28,8 +28,8 @@ struct ModuleCell<M> {
 }
 
 impl<M: Module> EventListener for ModuleCell<M> {
-    fn running(&self) -> bool {
-        (self.enabled || M::INFO.not_activatable) && self.module.should_run()
+    fn running(&self, bus: &EventBus) -> bool {
+        (self.enabled || M::INFO.not_activatable) && self.module.should_run(bus)
     }
 
     /// The module is the only child; its own `running` (and its fields') gate the rest.
@@ -196,7 +196,9 @@ impl<M: Module> DynModule for ModuleInner<M> {
 
     fn is_running(&self) -> bool {
         // Locked by its own handler on this thread: it is running right now.
-        self.reg.read().is_none_or(|cell| cell.running())
+        self.reg
+            .read()
+            .is_none_or(|cell| cell.running(self.reg.bus()))
     }
 
     fn set_enabled(&self, enabled: bool) {
