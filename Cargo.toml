@@ -21,8 +21,8 @@ glam = "0.34"
 inventory = "0.3"
 log = "0.4"
 parking_lot = "0.12"
-patchit = "0.4"
-patchit-bindgen = "0.4"
+patchit = "0.5"
+patchit-bindgen = "0.5"
 postbag = "1.1"
 proc-macro2 = "1"
 quote = "1"
@@ -33,6 +33,7 @@ syn = { version = "2", features = ["full", "visit"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 
 client.path = "crates/client"
+codegen.path = "crates/codegen"
 configuration.path = "crates/configuration"
 events.path = "crates/events"
 gui.path = "crates/gui"

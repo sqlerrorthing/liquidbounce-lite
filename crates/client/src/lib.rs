@@ -40,7 +40,7 @@ use inventory::InventoryManager;
 use module::ModuleManager;
 
 pub use aabb::Aabb;
-pub use glam::{DVec3, Mat4, Vec2, Vec3};
+pub use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
 pub use math::Rotation;
 pub use movement::{
     DirectionalInput, MovementKeys, PlayerState, PlayerStatus, PlayerView, UsedItem,

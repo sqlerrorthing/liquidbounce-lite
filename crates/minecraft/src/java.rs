@@ -44,7 +44,34 @@ patchit::java_class! {
 
 patchit::java_class! {
     pub JavaMap => java.util.Map,
-    methods { fn contains_key(key: JObject) -> bool },
+    methods {
+        fn contains_key(key: JObject) -> bool,
+        fn entry_set { sig = () -> "java.util.Set", name = "entrySet" },
+        fn put(key: JObject, value: JObject) -> JObject,
+    },
+}
+
+patchit::java_class! {
+    pub JavaMapEntry => "java.util.Map$Entry",
+    methods {
+        fn get_key { sig = () -> JObject, name = "getKey" },
+        fn get_value { sig = () -> JObject, name = "getValue" },
+    },
+}
+
+patchit::java_class! {
+    pub JavaLinkedHashMap => java.util.LinkedHashMap,
+    constructors { fn new() },
+}
+
+patchit::java_class! {
+    pub JavaLinkedHashSet => java.util.LinkedHashSet,
+    constructors { fn new { sig = (elements: "java.util.Collection") } },
+}
+
+patchit::java_class! {
+    pub JavaEnumSet => java.util.EnumSet,
+    methods { static fn none_of { sig = (class: JClass) -> JavaEnumSet, name = "noneOf" } },
 }
 
 patchit::java_class! {
@@ -56,8 +83,18 @@ patchit::java_class! {
 }
 
 patchit::java_class! {
+    pub JavaOptionalInt => java.util.OptionalInt,
+    methods {
+        static fn of(value: jint) -> JavaOptionalInt,
+        static fn empty() -> JavaOptionalInt,
+        fn is_present() -> bool,
+        fn get_as_int() -> jint,
+    },
+}
+
+patchit::java_class! {
     pub JavaEnum => java.lang.Enum,
-    methods { fn name() -> JString },
+    methods { fn ordinal() -> jint },
 }
 
 patchit::java_class! {
@@ -66,15 +103,182 @@ patchit::java_class! {
 }
 
 patchit::java_class! {
+    pub JavaCollection => java.util.Collection,
+    methods {
+        fn add(element: JObject) -> bool,
+        fn to_array { sig = () -> JObject[], name = "toArray" },
+    },
+}
+
+patchit::java_class! {
     pub JavaArrayList => java.util.ArrayList,
     constructors { fn new() },
     methods { fn add { sig = (element: JObject) -> bool, name = "add" } },
 }
 
-// Of the library that the game uses for collections of numbers.
+patchit::java_class! {
+    pub JavaBitSet => java.util.BitSet,
+    methods {
+        static fn value_of { sig = (words: jlong[]) -> JavaBitSet, name = "valueOf" },
+        fn to_long_array { sig = () -> jlong[], name = "toLongArray" },
+    },
+}
+
+patchit::java_class! {
+    pub JavaUuid => java.util.UUID,
+    constructors { fn new(high: jlong, low: jlong) },
+    methods {
+        fn get_most_significant_bits() -> jlong,
+        fn get_least_significant_bits() -> jlong,
+    },
+}
+
+patchit::java_class! {
+    pub JavaInstant => java.time.Instant,
+    methods {
+        static fn of_epoch_second(seconds: jlong, nanoseconds: jlong) -> JavaInstant,
+        fn get_epoch_second() -> jlong,
+        fn get_nano() -> jint,
+    },
+}
+
+patchit::java_class! {
+    pub JavaKey => java.security.Key,
+    methods { fn get_encoded { sig = () -> jbyte[], name = "getEncoded" } },
+}
+
+patchit::java_class! {
+    pub JavaUri => java.net.URI,
+    methods {
+        static fn create(uri: JString) -> JavaUri,
+        fn to_string() -> JString,
+    },
+}
+
+patchit::java_class! {
+    pub JavaByteArrayInputStream => java.io.ByteArrayInputStream,
+    constructors { fn new(bytes: jbyte[]) },
+}
+
+patchit::java_class! {
+    pub JavaByteArrayOutputStream => java.io.ByteArrayOutputStream,
+    constructors { fn new() },
+    methods { fn to_byte_array { sig = () -> jbyte[], name = "toByteArray" } },
+}
+
+patchit::java_class! {
+    pub JavaDataInputStream => java.io.DataInputStream,
+    constructors { fn new { sig = (input: "java.io.InputStream") } },
+}
+
+patchit::java_class! {
+    pub JavaDataOutputStream => java.io.DataOutputStream,
+    constructors { fn new { sig = (output: "java.io.OutputStream") } },
+}
+
+// Of the libraries that come with the game.
 patchit::java_class! {
     pub JavaIntList => it.unimi.dsi.fastutil.ints.IntList,
     methods { fn to_int_array { sig = () -> jint[], name = "toIntArray" } },
+}
+
+patchit::java_class! {
+    pub JavaIntArrayList => it.unimi.dsi.fastutil.ints.IntArrayList,
+    constructors { fn new(elements: jint[]) },
+}
+
+patchit::java_class! {
+    pub JavaIntMap => it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap,
+    constructors { fn new { sig = (map: "java.util.Map") } },
+}
+
+patchit::java_class! {
+    pub JavaCounts => it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap,
+    constructors { fn new { sig = (map: "java.util.Map") } },
+}
+
+patchit::java_class! {
+    pub JavaEither => com.mojang.datafixers.util.Either,
+    methods {
+        static fn left_of { sig = (value: JObject) -> JavaEither, name = "left" },
+        static fn right_of { sig = (value: JObject) -> JavaEither, name = "right" },
+        fn left() -> JavaOptional,
+        fn right() -> JavaOptional,
+    },
+    type_map = { JavaOptional => java.util.Optional },
+}
+
+patchit::java_class! {
+    pub JavaPair => com.mojang.datafixers.util.Pair,
+    constructors { fn new(first: JObject, second: JObject) },
+    methods {
+        fn get_first() -> JObject,
+        fn get_second() -> JObject,
+    },
+}
+
+patchit::java_class! {
+    pub JavaMultimap => com.google.common.collect.Multimap,
+    methods {
+        fn put(key: JObject, value: JObject) -> bool,
+        fn values { sig = () -> "java.util.Collection" },
+    },
+}
+
+patchit::java_class! {
+    pub JavaLinkedHashMultimap => com.google.common.collect.LinkedHashMultimap,
+    methods { static fn create() -> JavaLinkedHashMultimap },
+}
+
+patchit::java_class! {
+    pub JavaProfile => com.mojang.authlib.GameProfile,
+    constructors {
+        fn new { sig = (id: JavaUuid, name: JString, properties: JavaPropertyMap) },
+    },
+    methods {
+        fn id() -> JavaUuid,
+        fn name() -> JString,
+        fn properties() -> JavaPropertyMap,
+    },
+    type_map = {
+        JavaUuid => java.util.UUID,
+        JavaPropertyMap => com.mojang.authlib.properties.PropertyMap,
+    },
+}
+
+patchit::java_class! {
+    pub JavaPropertyMap => com.mojang.authlib.properties.PropertyMap,
+    constructors { fn new { sig = (properties: "com.google.common.collect.Multimap") } },
+}
+
+patchit::java_class! {
+    pub JavaProperty => com.mojang.authlib.properties.Property,
+    constructors { fn new(name: JString, value: JString, signature: JString) },
+    methods {
+        fn name() -> JString,
+        fn value() -> JString,
+        fn signature() -> JString,
+    },
+}
+
+patchit::java_class! {
+    pub Vector3f => org.joml.Vector3f,
+    constructors { fn new(x: jfloat, y: jfloat, z: jfloat) },
+}
+
+patchit::java_class! {
+    pub Quaternionf => org.joml.Quaternionf,
+    constructors { fn new(x: jfloat, y: jfloat, z: jfloat, w: jfloat) },
+}
+
+patchit::java_class! {
+    pub Quaternionfc => org.joml.Quaternionfc,
+    methods {
+        fn x() -> jfloat,
+        fn y() -> jfloat,
+        fn z() -> jfloat,
+        fn w() -> jfloat,
+    },
 }
 
 patchit::java_class! {

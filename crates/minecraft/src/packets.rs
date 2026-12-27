@@ -2,7 +2,10 @@
 //! hold them back, and send their own.
 
 mod class;
-mod value;
+mod codec;
+// The bindings return some classes as they are, and some as plain objects.
+#[allow(clippy::useless_conversion)]
+mod generated;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -48,7 +51,7 @@ pub fn sending<'local>(
         return Ok(true);
     }
     let read = class::read(env, packet)?;
-    let Some(read) = post(env, TransferOrigin::Outgoing, packet, read)? else {
+    let Some(read) = post(env, connection, TransferOrigin::Outgoing, packet, read)? else {
         return Ok(false);
     };
     if !inventory::sending(env, packet)? {
@@ -83,18 +86,26 @@ pub fn receiving<'local>(
         return Ok(true);
     }
     match env.as_cast::<ClientboundBundlePacket>(&*packet) {
-        Ok(_) => receiving_bundle(env, packet).map(|()| true),
-        Err(_) => receiving_one(env, packet),
+        Ok(_) => receiving_bundle(env, connection, packet).map(|()| true),
+        Err(_) => receiving_one(env, connection, packet),
     }
 }
 
-fn receiving_one<'local>(env: &mut Env<'local>, packet: &mut Packet<'local>) -> Result<bool> {
+fn receiving_one<'local>(
+    env: &mut Env<'local>,
+    connection: &Connection,
+    packet: &mut Packet<'local>,
+) -> Result<bool> {
     let read = class::read(env, packet)?;
-    Ok(post(env, TransferOrigin::Incoming, packet, read)?.is_some())
+    Ok(post(env, connection, TransferOrigin::Incoming, packet, read)?.is_some())
 }
 
 /// Several packets that the game handles at once. Modules get them one by one.
-fn receiving_bundle<'local>(env: &mut Env<'local>, bundle: &mut Packet<'local>) -> Result<()> {
+fn receiving_bundle<'local>(
+    env: &mut Env<'local>,
+    connection: &Connection,
+    bundle: &mut Packet<'local>,
+) -> Result<()> {
     let packets = env.as_cast::<BundlePacket>(&*bundle)?.sub_packets(env)?;
     let packets = env.cast_local::<JavaIterable>(packets)?.iterator(env)?;
     let packets = env.cast_local::<JIterator>(packets)?;
@@ -107,7 +118,7 @@ fn receiving_bundle<'local>(env: &mut Env<'local>, bundle: &mut Packet<'local>) 
         };
         let original = env.cast_local::<Packet>(packet)?;
         let mut packet = env.new_local_ref(&original)?;
-        if !receiving_one(env, &mut packet)? {
+        if !receiving_one(env, connection, &mut packet)? {
             return Ok(Some(true));
         }
         kept.add(env, &packet)?;
@@ -125,6 +136,7 @@ fn receiving_bundle<'local>(env: &mut Env<'local>, bundle: &mut Packet<'local>) 
 /// cancelled it.
 fn post<'local>(
     env: &mut Env<'local>,
+    connection: &Connection,
     origin: TransferOrigin,
     packet: &mut Packet<'local>,
     read: client::packet::Packet,
@@ -142,7 +154,7 @@ fn post<'local>(
         return Ok(None);
     }
     if event.packet != read {
-        match class::write(env, &event.packet) {
+        match class::write(env, connection, &event.packet) {
             Ok(changed) => *packet = changed,
             Err(error) => {
                 eprintln!("[liquidbounce] cannot change a packet: {error}");
@@ -167,6 +179,7 @@ fn may_wait(packet: &client::packet::Packet) -> bool {
             | "ServerboundPingRequestPacket"
             | "ServerboundChatPacket"
             | "ServerboundChatCommandPacket"
+            | "ServerboundChatCommandSignedPacket"
     )
 }
 
@@ -205,7 +218,7 @@ fn send(
                     return Ok(());
                 }
                 let connection = listener.get_connection(env)?;
-                let packet = class::write(env, packet)?;
+                let packet = class::write(env, &connection, packet)?;
                 send(env, &connection, &packet)
             })
         })

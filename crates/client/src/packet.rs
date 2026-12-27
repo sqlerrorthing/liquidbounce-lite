@@ -36,24 +36,25 @@
 //! }
 //! ```
 //!
-//! They have the names the game gives them. Those without a class here are an
+//! There is one for every packet of the game. They are generated from its classes, and have the
+//! same names and fields. A packet that is not the game's own, but from a mod, is an
 //! [`OtherPacket`], which can still be cancelled, kept, and sent later.
 
-mod clientbound;
-mod serverbound;
-mod value;
+pub mod data;
+mod movement;
 
-use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use events::Ctx;
+use uuid::Uuid;
 
-pub use clientbound::*;
-pub use serverbound::*;
-pub use value::*;
+pub use movement::*;
 
-use crate::{Client, Rotation};
+use crate::item::Hand;
+use crate::{Client, DVec3, Rotation};
+use data::*;
 
 /// Who sends a packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,41 +65,12 @@ pub enum TransferOrigin {
     Outgoing,
 }
 
-/// The game's own packet, or the parts of it that have no classes here. Only the game makes
-/// them.
-#[derive(Clone)]
-pub struct RawPacket(Arc<dyn Any + Send + Sync>);
-
-impl RawPacket {
-    /// Called by the game.
-    pub fn new(packet: impl Any + Send + Sync) -> Self {
-        Self(Arc::new(packet))
-    }
-
-    /// Called by the game, with the type it has given to [`new`](Self::new).
-    pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
-        self.0.downcast_ref()
-    }
-}
-
-impl PartialEq for RawPacket {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl fmt::Debug for RawPacket {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("RawPacket")
-    }
-}
-
 /// A packet that has no class here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OtherPacket {
-    /// The name of its class in the game, like `ClientboundLoginPacket`.
+    /// The name of its class.
     pub name: String,
-    pub raw: RawPacket,
+    pub raw: RawObject,
 }
 
 /// One of the classes of packets.
@@ -153,63 +125,7 @@ macro_rules! packets {
     };
 }
 
-packets! {
-    ClientboundAnimatePacket,
-    ClientboundBlockChangedAckPacket,
-    ClientboundBlockDestructionPacket,
-    ClientboundContainerClosePacket,
-    ClientboundContainerSetDataPacket,
-    ClientboundDamageEventPacket,
-    ClientboundEntityEventPacket,
-    ClientboundExplodePacket,
-    ClientboundHurtAnimationPacket,
-    ClientboundKeepAlivePacket,
-    ClientboundLevelEventPacket,
-    ClientboundMoveVehiclePacket,
-    ClientboundPingPacket,
-    ClientboundPlayerAbilitiesPacket,
-    ClientboundPlayerPositionPacket,
-    ClientboundPlayerRotationPacket,
-    ClientboundRemoveEntitiesPacket,
-    ClientboundSetEntityMotionPacket,
-    ClientboundSetExperiencePacket,
-    ClientboundSetHealthPacket,
-    ClientboundSetHeldSlotPacket,
-    ClientboundSetTimePacket,
-    ClientboundTakeItemEntityPacket,
-    ClientboundTeleportEntityPacket,
-    ClientboundTickingStatePacket,
-    ServerboundAcceptTeleportationPacket,
-    ServerboundAttackPacket,
-    ServerboundChatCommandPacket,
-    ServerboundChatPacket,
-    ServerboundClientCommandPacket,
-    ServerboundClientTickEndPacket,
-    ServerboundCommandSuggestionPacket,
-    ServerboundContainerButtonClickPacket,
-    ServerboundContainerClosePacket,
-    ServerboundContainerSlotStateChangedPacket,
-    ServerboundInteractPacket,
-    ServerboundKeepAlivePacket,
-    ServerboundMovePlayerPacket,
-    ServerboundMoveVehiclePacket,
-    ServerboundPaddleBoatPacket,
-    ServerboundPickItemFromBlockPacket,
-    ServerboundPickItemFromEntityPacket,
-    ServerboundPlayerAbilitiesPacket,
-    ServerboundPlayerActionPacket,
-    ServerboundPlayerCommandPacket,
-    ServerboundPlayerInputPacket,
-    ServerboundPlayerLoadedPacket,
-    ServerboundPongPacket,
-    ServerboundPunchPacket,
-    ServerboundRenameItemPacket,
-    ServerboundSelectBundleItemPacket,
-    ServerboundSelectTradePacket,
-    ServerboundSetCarriedItemPacket,
-    ServerboundUseItemOnPacket,
-    ServerboundUseItemPacket,
-}
+include!(concat!(env!("OUT_DIR"), "/packets.rs"));
 
 impl Packet {
     pub fn is<P: PacketClass>(&self) -> bool {
@@ -229,10 +145,12 @@ impl Packet {
     fn sent_rotation(&self) -> Option<Rotation> {
         match self {
             Self::ServerboundMovePlayerPacket(packet) => packet.rotation,
-            Self::ServerboundUseItemPacket(packet) => Some(Rotation::new(packet.yaw, packet.pitch)),
+            Self::ServerboundUseItemPacket(packet) => {
+                Some(Rotation::new(packet.y_rot, packet.x_rot))
+            }
             // When the server turns the player, the game answers with it.
             Self::ServerboundAcceptTeleportationPacket(packet) => {
-                Some(Rotation::new(packet.yaw, packet.pitch))
+                Some(Rotation::new(packet.y_rot, packet.x_rot))
             }
             _ => None,
         }
