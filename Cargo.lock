@@ -420,6 +420,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "borsh"
+version = "1.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a1f4a482976d8fcdf7c3077aace5d52caadd1a736cd79dbceeb339a934c6706"
+dependencies = [
+ "bytes",
+ "cfg_aliases",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -493,6 +503,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cesu8"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -519,13 +535,30 @@ dependencies = [
 name = "client"
 version = "0.1.0"
 dependencies = [
+ "codegen",
  "configuration",
  "events",
+ "fastnbt",
  "fastrand",
  "glam",
  "module",
  "parking_lot",
  "serde_json",
+ "smol_str",
+ "uuid",
+]
+
+[[package]]
+name = "codegen"
+version = "0.1.0"
+dependencies = [
+ "patchit-bindgen",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "sha1_smol",
+ "syn 2.0.119",
+ "zip",
 ]
 
 [[package]]
@@ -788,7 +821,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1007,6 +1040,18 @@ dependencies = [
  "rayon-core",
  "smallvec",
  "zune-inflate",
+]
+
+[[package]]
+name = "fastnbt"
+version = "2.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9dcc36fee27b17c9c183294d6e739cf218b01ce0fc545c31d8be3913d961731"
+dependencies = [
+ "byteorder",
+ "cesu8",
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]
@@ -2678,7 +2723,9 @@ name = "minecraft"
 version = "0.1.0"
 dependencies = [
  "client",
+ "codegen",
  "configuration",
+ "fastnbt",
  "gui",
  "image",
  "macros",
@@ -2686,8 +2733,9 @@ dependencies = [
  "patchit",
  "patchit-bindgen",
  "serde_json",
- "sha1_smol",
+ "smol_str",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -3160,9 +3208,9 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "patchit"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44179c55f6472c2cfa8935aee399f1315d02048988fc631aa8973a6b685db253"
+checksum = "830026b9809eed1205c49d63e3e1d840233617db60380ac352152e231f3f945a"
 dependencies = [
  "inventory",
  "jni",
@@ -3175,9 +3223,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-bindgen"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a05601e09a65281565ed47304443e3e47b11ad7ddaee7b1cdfc4a445a642229e"
+checksum = "c913cad55e7e96674fef9484287c9cc19e8eb40393021971407bb24cc162a673"
 dependencies = [
  "patchit-classfile",
  "patchit-mappings",
@@ -3187,9 +3235,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-classfile"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c70c530a5b4b4fc068697c8435c764501dbfbb7e215ef6374ccc6675cb597a38"
+checksum = "c808c81b14f6398e414c0777f66b1657c68d94856921411a127fafd5aded58b2"
 dependencies = [
  "bitflags 2.13.2",
  "thiserror",
@@ -3197,9 +3245,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-inject"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84258462dba824d8ae68ba3ee4743cc551cd2a8042d427e1ec223621e02b6ad4"
+checksum = "77f0dafaa6bc66f2803d94090e4101d6f91b2aa48c0eeeb5f604b16538e2c386"
 dependencies = [
  "patchit-classfile",
  "thiserror",
@@ -3207,9 +3255,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-macros"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "751c6ee5f0244bd046b924c1f361c907771141ed1143c9dfeae17725b9f3e7b1"
+checksum = "6827bb07ac749af788be8f1a4394a100fc7307d4213369a36457420ce2d6a546"
 dependencies = [
  "patchit-mappings",
  "proc-macro2",
@@ -3219,9 +3267,9 @@ dependencies = [
 
 [[package]]
 name = "patchit-mappings"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99552cf2a801cb497f79422ebf76a398decba1edeb72a1f3d0d6196fac49c8a4"
+checksum = "f6c2ec0f12a82d1689373d0e11efdd84cac24d2b1c03f790dbaa402a0bff5de7"
 dependencies = [
  "thiserror",
 ]
@@ -3410,6 +3458,16 @@ name = "precomputed-hash"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
+
+[[package]]
+name = "prettyplease"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "proc-macro-crate"
@@ -4224,6 +4282,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_bytes"
+version = "0.11.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_core"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4501,6 +4569,7 @@ version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eeb7109d23f319619d4cc0de5464613c8b7b1a09db2774a58101459cf6be2f10"
 dependencies = [
+ "borsh",
  "serde_core",
 ]
 

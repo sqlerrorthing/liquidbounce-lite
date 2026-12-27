@@ -47,6 +47,7 @@ mod world;
 
 use client::Client;
 use module::ModuleManager;
+use packets::GameNetwork;
 use patchit::agent::AgentBuilder;
 use patchit::{Error, Result};
 use world::GameWorld;
@@ -61,6 +62,7 @@ pub fn setup(agent: &mut AgentBuilder) -> Result<()> {
     patches::dump_classes(agent);
     agent.add_all()?;
     Client::get().set_world(GameWorld);
+    Client::get().set_network(GameNetwork);
     let modules = Client::get().modules();
     if let Some(path) = agent.option("config") {
         load_config(modules, path).map_err(|e| Error::msg(format!("config {path}: {e}")))?;

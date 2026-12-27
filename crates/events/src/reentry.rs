@@ -1,13 +1,12 @@
 //! Per-thread bookkeeping of the listeners that are currently locked.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
 
 use crate::ListenerId;
 
 thread_local! {
     static ACTIVE: RefCell<Vec<ListenerId>> = const { RefCell::new(Vec::new()) };
-    static DEFERRED: RefCell<VecDeque<Box<dyn FnOnce()>>> = const { RefCell::new(VecDeque::new()) };
+    static DEFERRED: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Proof that this thread entered a listener; leaving runs the deferred queue once no
@@ -34,8 +33,14 @@ impl Drop for Entered {
             active.is_empty()
         });
         if idle && !std::thread::panicking() {
-            while let Some(task) = DEFERRED.with_borrow_mut(VecDeque::pop_front) {
-                task();
+            // What a task defers itself, in handlers of its events, comes before the next
+            // task, as if each had run right where it was deferred.
+            loop {
+                let tasks = DEFERRED.take();
+                if tasks.is_empty() {
+                    break;
+                }
+                tasks.into_iter().for_each(|task| task());
             }
         }
     }
@@ -50,6 +55,6 @@ pub fn defer(task: impl FnOnce() + 'static) {
     if ACTIVE.with_borrow(Vec::is_empty) {
         task();
     } else {
-        DEFERRED.with_borrow_mut(|queue| queue.push_back(Box::new(task)));
+        DEFERRED.with_borrow_mut(|queue| queue.push(Box::new(task)));
     }
 }
