@@ -1,8 +1,12 @@
 //! What the HUD shows; LiquidBounce's `HudComponentManager` and its theme's components.
 //!
-//! The [`Hud`](crate::modules::render::Hud) module has the [`Elements`] with their settings
-//! and [`Placement`]s. The game describes itself in [`HudData`], and together they are a
-//! [`HudState`]: all that is needed to draw the HUD, without the game.
+//! A component is a struct with settings that can draw itself. The `gui` crate has them, and
+//! `#[component]` tells this crate about each with a [`ComponentInfo`]. The
+//! [`Hud`](crate::modules::render::Hud) module has their [`Elements`]: the settings and
+//! [`Placement`]s, without knowing the components.
+//!
+//! The game describes itself in [`HudData`], and together they are a [`HudState`]: all that
+//! is needed to draw the HUD, without the game.
 
 mod data;
 mod elements;
@@ -13,14 +17,11 @@ mod tab_gui;
 
 use module::{Bind, Category, ModuleManager};
 
-pub use data::{Caption, Effect, HudData, HudPlayer, HudTarget, Key, OverlayMessage, Scoreboard};
-pub use elements::{
-    ArmorItems, ArrayList, CaptionDirection, ClosedCaptions, CraftingInventory, Direction, Effects,
-    Element, ElementKind, Elements, EnderChestInventory, Hotbar, Image, Inventory,
-    InventoryStatistics, KeyBinds, Keystrokes, Notifications as NotificationsElement, Order,
-    Scoreboard as ScoreboardElement, ScoreboardPart, Shadow, Shown, Side, TabGui, TargetHud, Text,
-    Watermark,
+pub use data::{
+    Caption, CaptionDirection, Effect, HudData, HudPlayer, HudTarget, Key, OverlayMessage,
+    Scoreboard,
 };
+pub use elements::{ComponentInfo, Element, Elements, Settings, Shown};
 pub use notifications::{Notification, Notifications, Severity};
 pub use placement::{Grab, HorizontalAnchor, Moved, OFFSET_LIMIT, Placement, Rect, VerticalAnchor};
 pub use rich_text::{RichText, Span};

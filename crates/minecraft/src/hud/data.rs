@@ -8,6 +8,7 @@ use client::hud::{
     Caption, CaptionDirection, Effect, Elements, HudData, HudPlayer, HudTarget, Key,
     OverlayMessage, RichText, Scoreboard, Span,
 };
+use gui::components;
 use patchit::prelude::*;
 use patchit::{Env, Result};
 
@@ -57,24 +58,24 @@ pub(super) fn read(
         ..HudData::default()
     };
     if let Some(target) = target
-        && elements.target_hud.enabled
+        && elements.shows::<components::TargetHud>()
         && target.is_alive(env)?
     {
         data.target = Some(read_target(env, target)?);
     }
-    if elements.effects.enabled {
+    if elements.shows::<components::Effects>() {
         data.effects = read_effects(env, player.as_ref())?;
     }
-    if elements.scoreboard.enabled {
+    if elements.shows::<components::Scoreboard>() {
         data.scoreboard = read_scoreboard(env, minecraft, &player)?;
     }
-    if elements.keystrokes.enabled {
+    if elements.shows::<components::Keystrokes>() {
         data.keys = read_keys(env, minecraft)?;
     }
-    if elements.inventory_statistics.enabled {
+    if elements.shows::<components::InventoryStatistics>() {
         data.items = count_items(env, &player)?;
     }
-    if elements.hotbar.enabled {
+    if elements.shows::<components::Hotbar>() {
         let hud = minecraft.gui(env)?.hud(env)?;
         if hud.tool_highlight_timer(env)? > 0 {
             let stack = hud.last_tool_highlight(env)?;
@@ -91,7 +92,7 @@ pub(super) fn read(
             }
         }
     }
-    if elements.closed_captions.enabled {
+    if elements.shows::<components::ClosedCaptions>() {
         data.captions = CAPTIONS.with_borrow(Clone::clone);
     }
     Ok(data)

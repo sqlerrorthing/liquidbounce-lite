@@ -1,6 +1,7 @@
 use client::Client;
-use client::hud::Elements;
+use client::hud::Settings;
 use client::modules::render::{DoRender, FreeCam};
+use gui::components;
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -13,12 +14,8 @@ use crate::net::minecraft::world::item::component::AttackRange;
 use crate::net::minecraft::world::phys::Vec3;
 use crate::{camera, click_gui, hud, reach, shapes};
 
-fn cancel_if_replaced(
-    env: &mut Env,
-    ci: &mut CallbackInfo,
-    by: impl FnOnce(&Elements) -> bool,
-) -> Result<()> {
-    if hud::replaces(by) {
+fn cancel_if_replaced<T: Settings>(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+    if hud::replaces::<T>() {
         ci.cancel(env)?;
     }
     Ok(())
@@ -59,12 +56,12 @@ impl HudMixin {
 
     #[inject(method = "extractScoreboardSidebar", at = head, cancellable)]
     fn replace_scoreboard(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
-        cancel_if_replaced(env, ci, |elements| elements.scoreboard.enabled)
+        cancel_if_replaced::<components::Scoreboard>(env, ci)
     }
 
     #[inject(method = "extractEffects", at = head, cancellable)]
     fn replace_effects(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
-        cancel_if_replaced(env, ci, |elements| elements.effects.enabled)
+        cancel_if_replaced::<components::Effects>(env, ci)
     }
 
     #[inject(
@@ -73,7 +70,7 @@ impl HudMixin {
         cancellable
     )]
     fn replace_hotbar(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
-        cancel_if_replaced(env, ci, |elements| elements.hotbar.enabled)
+        cancel_if_replaced::<components::Hotbar>(env, ci)
     }
 
     /// The bar above the hotbar.
@@ -82,7 +79,7 @@ impl HudMixin {
         env: &mut Env<'env>,
         original: Hud_ContextualInfo<'env>,
     ) -> Result<Hud_ContextualInfo<'env>> {
-        if !hud::replaces(|elements| elements.hotbar.enabled) {
+        if !hud::replaces::<components::Hotbar>() {
             return Ok(original);
         }
         let experience = Hud_ContextualInfo::experience(env)?;
@@ -98,7 +95,7 @@ impl HudMixin {
         at = invoke("Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;hasExperience()Z")
     )]
     fn replace_level(original: bool) -> bool {
-        original && !hud::replaces(|elements| elements.hotbar.enabled)
+        original && !hud::replaces::<components::Hotbar>()
     }
 
     /// There is nothing to aim at with a free camera that does not interact.

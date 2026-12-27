@@ -57,7 +57,7 @@ impl Hud {
 
     #[on]
     fn navigate(&mut self, event: &InputEvent, cx: &mut Ctx<'_, Self>) {
-        if self.elements.tab_gui.enabled
+        if self.elements.shows_key(TabGuiState::COMPONENT)
             && let Some(modules) = cx.modules()
         {
             self.tab_gui.input(event.input, &modules);

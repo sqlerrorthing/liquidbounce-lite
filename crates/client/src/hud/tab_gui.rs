@@ -1,6 +1,6 @@
 use module::{Category, DynModule, Input, InputAction, InputDevice, ModuleManager, keys};
 
-/// Where the user is in the [`TabGui`](super::TabGui).
+/// Where the user is in the component `TabGui`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TabGuiState {
     pub category: usize,
@@ -15,6 +15,9 @@ fn is_listed(module: &dyn DynModule) -> bool {
 }
 
 impl TabGuiState {
+    /// The key of the component that shows it.
+    pub(crate) const COMPONENT: &str = "tab_gui";
+
     /// Whether a module of `category` can show.
     pub fn lists(category: Category) -> bool {
         category != Category::Client

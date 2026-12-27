@@ -7,12 +7,14 @@ rust-version.workspace = true
 
 [dependencies]
 configuration.workspace = true
+erased-serde.workspace = true
 events.workspace = true
 fastnbt = "2"
 fastrand = "2"
 glam.workspace = true
 module.workspace = true
 parking_lot.workspace = true
+serde.workspace = true
 smol_str = "0.3"
 uuid = "1"
 

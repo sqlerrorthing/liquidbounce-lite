@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::{CaptionDirection, RichText};
+use super::RichText;
 use crate::{DVec3, Rotation};
 
 /// The local player, and with it all that a text can have in braces.
@@ -74,6 +74,13 @@ pub struct Key {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OverlayMessage {
     pub text: RichText,
+}
+
+/// Where a sound comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptionDirection {
+    Left,
+    Right,
 }
 
 /// The subtitle of a sound.

@@ -53,6 +53,7 @@ use platform::{GamePlatform, Layer, Message, Pictures, Shared, Surface};
 use view::{ClickGui, Command};
 
 pub use gpui::CursorStyle;
+pub use hud::components;
 pub use pop::{BACKDROP, Pop, Pose};
 pub use scene::{FRAGMENT_SHADER, Instance, Kind, PathCurve, Rect, Upload, VERTEX_SHADER};
 

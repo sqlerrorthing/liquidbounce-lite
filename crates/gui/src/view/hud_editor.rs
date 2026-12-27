@@ -7,7 +7,7 @@
 use std::sync::atomic::Ordering;
 
 use client::hud::{
-    ElementKind, Elements, Grab, HorizontalAnchor, Moved, Placement, Rect, VerticalAnchor,
+    ComponentInfo, Elements, Grab, HorizontalAnchor, Moved, Placement, Rect, VerticalAnchor,
 };
 use client::modules::render::Hud;
 use configuration::Node;
@@ -254,8 +254,8 @@ impl ClickGui {
         };
         self.change_elements(
             move |elements| {
-                if let Some(placement) = elements.placement_mut(&path) {
-                    placement.shift(by);
+                if let Some(element) = elements.element_mut(&path) {
+                    element.placement.shift(by);
                 }
             },
             cx,
@@ -345,8 +345,8 @@ impl ClickGui {
             let path = held.path.clone();
             self.change_elements(
                 move |elements| {
-                    if let Some(placement) = elements.placement_mut(&path) {
-                        *placement = moved.placement;
+                    if let Some(element) = elements.element_mut(&path) {
+                        element.placement = moved.placement;
                     }
                 },
                 cx,
@@ -370,7 +370,7 @@ impl ClickGui {
                         point(place.origin.x * ratio, place.origin.y * ratio),
                         place.size.map(|side| side * ratio),
                     );
-                    Some((element.path, element.kind, place))
+                    Some((element.path, element.element.info, place))
                 })
                 .collect()
         });
@@ -378,11 +378,11 @@ impl ClickGui {
         let selected = self.hud_editor.selected.as_ref();
         let selected = shown.iter().find(|(path, ..)| Some(path) == selected);
         let settings = selected.filter(|_| !self.hud_editor.is_moving());
-        let settings =
-            settings.map(|(path, kind, place)| self.element_box(path, *kind, *place, window, cx));
+        let settings = settings
+            .map(|(path, component, place)| self.element_box(path, component, *place, window, cx));
         let frames: Vec<_> = shown
             .iter()
-            .map(|(path, kind, place)| self.frame(path, *kind, *place, window, cx))
+            .map(|(path, component, place)| self.frame(path, component, *place, window, cx))
             .collect();
         let held = self.hud_editor.held.as_ref();
         let moved = held.and_then(|held| held.moved.map(|moved| (held, moved)));
@@ -471,7 +471,7 @@ impl ClickGui {
     fn frame(
         &self,
         path: &str,
-        kind: ElementKind,
+        component: &ComponentInfo,
         place: Bounds<Pixels>,
         window: &Window,
         cx: &Context<Self>,
@@ -488,7 +488,7 @@ impl ClickGui {
         let moved = held.filter(|held| held.path == path);
         let moved = moved.and_then(|held| held.moved);
         // One that is held says where it is.
-        let label = moved.map_or_else(|| title(kind.name()), |moved| describe(moved.placement));
+        let label = moved.map_or_else(|| title(component.name), |moved| describe(moved.placement));
         let shows = hovered.max(selected);
         // Above it, or below where there is no room.
         let is_low = place.origin.y < px(26.0);
@@ -553,7 +553,7 @@ impl ClickGui {
     fn element_box(
         &self,
         path: &str,
-        kind: ElementKind,
+        component: &ComponentInfo,
         place: Bounds<Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -610,7 +610,7 @@ impl ClickGui {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title(kind.name())),
+                    .child(title(component.name)),
             )
             .child(
                 action(
@@ -733,22 +733,21 @@ impl ClickGui {
             .trim()
             .to_lowercase();
         let has = |text: &str| text.to_lowercase().contains(&search);
-        let found = ElementKind::ALL
-            .iter()
-            .copied()
-            .filter(|kind| has(kind.name()) || has(&title(kind.name())) || has(kind.description()));
+        let found = ComponentInfo::all().into_iter().filter(|component| {
+            has(component.name) || has(&title(component.name)) || has(component.description)
+        });
         let elements = self.hud.read(cx).state().map(|state| &state.elements);
         let found: Vec<_> = found
-            .map(|kind| {
+            .map(|component| {
                 (
-                    kind,
-                    elements.is_some_and(|elements| elements.can_add(kind)),
+                    component,
+                    elements.is_some_and(|elements| elements.can_add(component)),
                 )
             })
             .collect();
         let cards = found
             .iter()
-            .map(|(kind, can_add)| self.catalog_card(*kind, *can_add, window, cx));
+            .map(|(component, can_add)| self.catalog_card(component, *can_add, window, cx));
         let cards: Vec<_> = cards.collect();
         let is_empty = cards.is_empty();
         let screen = window.viewport_size();
@@ -812,13 +811,13 @@ impl ClickGui {
 
     fn catalog_card(
         &self,
-        kind: ElementKind,
+        component: &'static ComponentInfo,
         can_add: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let palette = self.palette;
-        let id = format!("add-{}", kind.name());
+        let id = format!("add-{}", component.name);
         let hovered = self.motion.hover(&id, window);
         let hovered = if can_add { hovered } else { 0.0 };
         let card = v_flex()
@@ -837,7 +836,7 @@ impl ClickGui {
                     .justify_between()
                     .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(title(kind.name()))
+                    .child(title(component.name))
                     .child(if can_add {
                         self.button_icon("icons/plus.svg", hovered)
                     } else {
@@ -850,12 +849,12 @@ impl ClickGui {
                     .line_height(px(14.0))
                     .text_color(palette.muted)
                     .line_clamp(2)
-                    .child(kind.description()),
+                    .child(component.description),
             )
             .when(can_add, |card| {
                 card.cursor_pointer()
                     .on_click(cx.listener(move |gui, _, window, cx| {
-                        gui.change_elements(move |elements| elements.add(kind), cx);
+                        gui.change_elements(move |elements| elements.add(component), cx);
                         gui.hud_editor.is_adding = false;
                         gui.focus.focus(window, cx);
                         cx.notify();

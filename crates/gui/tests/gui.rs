@@ -3,7 +3,9 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use client::hud::{HorizontalAnchor, HudData, HudPlayer, HudState, Placement, VerticalAnchor};
+use client::hud::{
+    Element, HorizontalAnchor, HudData, HudPlayer, HudState, Placement, VerticalAnchor,
+};
 use client::modules::render::Hud;
 use configuration::{Axis, Color, Config, Curve, MultiChoice, Toggleable};
 use gui::{CursorStyle, Gui, Instance, Kind, Look};
@@ -499,6 +501,11 @@ fn settings_are_changed() {
     assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
 }
 
+fn watermark(hud: &ModuleHandle<Hud>) -> Element {
+    let mut hud = hud.write().unwrap();
+    hud.elements.element_mut("watermark").unwrap().clone()
+}
+
 #[test]
 fn the_hud_is_arranged() {
     let mut game = Game::new();
@@ -511,7 +518,7 @@ fn the_hud_is_arranged() {
         game.gui.set_hud(HudState::read(&game.modules, data));
         game.gui.hud_frame(WIDTH, HEIGHT);
     };
-    let placement = || hud.read().unwrap().elements.watermark.placement;
+    let placement = || watermark(&hud).placement;
     send(&game);
     game.settle();
 
@@ -545,7 +552,7 @@ fn the_hud_is_arranged() {
     };
     assert_eq!(placement(), expected);
     game.key(keys::DELETE);
-    assert!(!hud.read().unwrap().elements.watermark.enabled);
+    assert!(!watermark(&hud).enabled);
 
     // One Escape closes the list of elements, the next one leaves the menu.
     game.left((1010.0, 42.0));

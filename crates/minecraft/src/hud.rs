@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use client::Client;
-use client::hud::{Elements, HudData, HudState, Picture};
+use client::hud::{HudData, HudState, Picture, Settings};
 use client::modules::render::Hud as HudModule;
 use gui::{Gui, PlacedPicture};
 use patchit::Result;
@@ -41,11 +41,11 @@ const EFFECT_SIZE: i32 = 18;
 /// How long someone who was attacked is the target.
 const TARGET_TICKS: u32 = 20;
 
-/// Whether the HUD shows something in place of the game's.
-pub(crate) fn replaces(what: impl FnOnce(&Elements) -> bool) -> bool {
+/// Whether the HUD shows the component `T`, in place of what the game has.
+pub(crate) fn replaces<T: Settings>() -> bool {
     Client::get()
         .modules()
-        .is_running_and(|hud: &HudModule| what(&hud.elements))
+        .is_running_and(|hud: &HudModule| hud.elements.shows::<T>())
 }
 
 /// The player attacks an enemy.

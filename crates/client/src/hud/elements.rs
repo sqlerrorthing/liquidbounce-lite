@@ -1,403 +1,605 @@
-use std::path::PathBuf;
+use std::any::TypeId;
+use std::fmt::{self, Debug};
 
-use configuration::{Color, Config, MultiChoice, Toggleable};
+use configuration::{
+    Field, FieldMut, FieldRef, Group, InPlace, Kind, NodeValue, Setting, Value, group,
+};
+use events::{EventListener, Subscriber};
+use module::__private::inventory;
+use serde::de::{SeqAccess, Visitor};
+use serde::ser::SerializeSeq;
+use serde::{Deserializer, Serialize, Serializer};
 
-use super::Severity;
-use super::placement::{HorizontalAnchor as X, Placement, VerticalAnchor as Y};
+use super::Placement;
 
-/// Declares the elements of the HUD: those there is one of, and those the user can add any
-/// number of.
-macro_rules! elements {
-    (
-        one { $(#[doc = $doc:literal] $field:ident: $kind:ident = $enabled:literal,)+ }
-        many { $(#[doc = $many_doc:literal] $many:ident: $many_kind:ident,)+ }
-    ) => {
-        /// The elements of the HUD with their settings.
-        #[derive(Config, Debug, Clone, PartialEq)]
-        pub struct Elements {
-            $(
-                #[doc = $doc]
-                #[config(default = Toggleable::new($enabled, $kind::default()))]
-                pub $field: Toggleable<$kind>,
-            )+
-            $(#[doc = $many_doc] pub $many: Vec<$many_kind>,)+
-        }
+/// The settings of a component. Every `#[derive(Config, Debug, Clone, PartialEq)]` struct
+/// can be that.
+pub trait Settings: Value + Group + Debug {
+    fn boxed(&self) -> Box<dyn Settings>;
 
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub enum ElementKind {
-            $($kind,)+
-            $($many_kind,)+
-        }
-
-        /// An element that shows.
-        #[derive(Debug, Clone, Copy, PartialEq)]
-        pub enum Element<'a> {
-            $($kind(&'a $kind),)+
-            $($many_kind(&'a $many_kind),)+
-        }
-
-        impl ElementKind {
-            pub const ALL: &'static [Self] = &[$(Self::$kind,)+ $(Self::$many_kind,)+];
-
-            pub const fn name(self) -> &'static str {
-                match self {
-                    $(Self::$kind => stringify!($kind),)+
-                    $(Self::$many_kind => stringify!($many_kind),)+
-                }
-            }
-
-            pub fn description(self) -> &'static str {
-                match self {
-                    $(Self::$kind => $doc.trim(),)+
-                    $(Self::$many_kind => $many_doc.trim(),)+
-                }
-            }
-        }
-
-        impl Elements {
-            /// Those that show, from the lowest to the topmost.
-            pub fn shown(&self) -> Vec<Shown<'_>> {
-                let mut shown = Vec::new();
-                $(
-                    if self.$field.enabled {
-                        shown.push(Shown {
-                            path: stringify!($field).to_owned(),
-                            kind: ElementKind::$kind,
-                            placement: self.$field.placement,
-                            element: Element::$kind(&self.$field.inner),
-                        });
-                    }
-                )+
-                $(
-                    for (index, element) in self.$many.iter().enumerate() {
-                        shown.push(Shown {
-                            path: format!("{}.{index}", stringify!($many)),
-                            kind: ElementKind::$many_kind,
-                            placement: element.placement,
-                            element: Element::$many_kind(element),
-                        });
-                    }
-                )+
-                shown.sort_by_key(|shown| shown.placement.layer);
-                shown
-            }
-
-            /// Whether another one of this kind can be shown.
-            pub fn can_add(&self, kind: ElementKind) -> bool {
-                match kind {
-                    $(ElementKind::$kind => !self.$field.enabled,)+
-                    $(ElementKind::$many_kind => true,)+
-                }
-            }
-
-            /// Shows another element, over the others.
-            pub fn add(&mut self, kind: ElementKind) {
-                let layer = self.next_layer();
-                match kind {
-                    $(ElementKind::$kind => {
-                        self.$field.enabled = true;
-                        self.$field.placement.layer = layer;
-                    })+
-                    $(ElementKind::$many_kind => {
-                        let mut element = $many_kind::default();
-                        element.placement.layer = layer;
-                        self.$many.push(element);
-                    })+
-                }
-            }
-
-            /// Takes away the element at a [path](Shown::path).
-            pub fn remove(&mut self, path: &str) {
-                $(if path == stringify!($field) {
-                    self.$field.enabled = false;
-                    return;
-                })+
-                let Some((list, index)) = split(path) else {
-                    return;
-                };
-                $(if list == stringify!($many) && index < self.$many.len() {
-                    self.$many.remove(index);
-                })+
-            }
-
-            /// Gives the element at a [path](Shown::path) its first settings and place back.
-            pub fn reset(&mut self, path: &str) {
-                $(if path == stringify!($field) {
-                    let layer = self.$field.placement.layer;
-                    self.$field.inner = $kind::default();
-                    self.$field.placement.layer = layer;
-                    return;
-                })+
-                let Some((list, index)) = split(path) else {
-                    return;
-                };
-                $(if list == stringify!($many)
-                    && let Some(element) = self.$many.get_mut(index)
-                {
-                    let layer = element.placement.layer;
-                    *element = $many_kind::default();
-                    element.placement.layer = layer;
-                })+
-            }
-
-            /// Where the element at a [path](Shown::path) is.
-            pub fn placement_mut(&mut self, path: &str) -> Option<&mut Placement> {
-                $(if path == stringify!($field) {
-                    return Some(&mut self.$field.placement);
-                })+
-                let (list, index) = split(path)?;
-                $(if list == stringify!($many) {
-                    return Some(&mut self.$many.get_mut(index)?.placement);
-                })+
-                None
-            }
-        }
-
-        fn default_placement(kind: ElementKind) -> Placement {
-            match kind {
-                $(ElementKind::$kind => $kind::default().placement,)+
-                $(ElementKind::$many_kind => $many_kind::default().placement,)+
-            }
-        }
-    };
+    fn equals(&self, other: &dyn Settings) -> bool;
 }
 
-fn split(path: &str) -> Option<(&str, usize)> {
-    let (list, index) = path.split_once('.')?;
-    Some((list, index.parse().ok()?))
-}
-
-elements! {
-    one {
-        /// The name of the client.
-        watermark: Watermark = true,
-        /// The modules by category, to be toggled with the arrow keys and Enter.
-        tab_gui: TabGui = false,
-        /// The enabled modules.
-        array_list: ArrayList = true,
-        /// The modules that were toggled, and other news.
-        notifications: Notifications = true,
-        /// A hotbar with health, food, armor and experience in place of the game's.
-        hotbar: Hotbar = false,
-        /// The server's scoreboard.
-        scoreboard: Scoreboard = true,
-        /// The armor you wear.
-        armor_items: ArmorItems = false,
-        /// How many you have of some items.
-        inventory_statistics: InventoryStatistics = false,
-        /// What is in your inventory.
-        inventory: Inventory = false,
-        /// What is in your crafting grid.
-        crafting_inventory: CraftingInventory = false,
-        /// What was in your ender chest when you opened it last.
-        ender_chest_inventory: EnderChestInventory = false,
-        /// Who you fight.
-        target_hud: TargetHud = true,
-        /// The effects you have.
-        effects: Effects = true,
-        /// The movement keys you press.
-        keystrokes: Keystrokes = false,
-        /// The modules with a key.
-        key_binds: KeyBinds = true,
-        /// The game's subtitles for sounds. They have to be on in its accessibility settings.
-        closed_captions: ClosedCaptions = false,
+impl<T: Value + Group + Debug + Clone + PartialEq> Settings for T {
+    fn boxed(&self) -> Box<dyn Settings> {
+        Box::new(self.clone())
     }
-    many {
-        /// A text of your own. Values go in braces, like {fps}, {ping} or {position.x}.
-        texts: Text,
-        /// A picture from a file.
-        images: Image,
+
+    fn equals(&self, other: &dyn Settings) -> bool {
+        other.get::<T>() == Some(self)
     }
 }
 
-/// An element that shows, and where.
-#[derive(Debug, Clone, PartialEq)]
+impl dyn Settings {
+    /// As the struct of a component, if it is this one.
+    pub fn get<T: Settings>(&self) -> Option<&T> {
+        (self as &dyn Value).downcast_ref()
+    }
+}
+
+/// What there is to know about a component. `#[component]` registers one.
+#[derive(Debug)]
+pub struct ComponentInfo {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Where its elements are until they are moved.
+    pub placement: Placement,
+    /// Whether the user can add any number of it.
+    pub is_many: bool,
+    enabled: bool,
+    field: Field,
+    settings: fn() -> Box<dyn Settings>,
+    type_id: TypeId,
+}
+
+inventory::collect!(ComponentInfo);
+
+impl ComponentInfo {
+    /// The configs have it under its `key`.
+    pub const fn new<T: Settings + Default>(
+        name: &'static str,
+        key: &'static str,
+        description: &'static str,
+        placement: Placement,
+    ) -> Self {
+        Self {
+            name,
+            description,
+            placement,
+            is_many: false,
+            enabled: false,
+            field: Field::new(key, key, &()).with_description(description),
+            settings: || Box::new(T::default()),
+            type_id: TypeId::of::<T>(),
+        }
+    }
+
+    /// It shows from the beginning.
+    #[must_use]
+    pub const fn enabled(mut self) -> Self {
+        self.enabled = true;
+        self
+    }
+
+    /// The user can add any number of it.
+    #[must_use]
+    pub const fn many(mut self) -> Self {
+        self.is_many = true;
+        self
+    }
+
+    /// All components, by name.
+    pub fn all() -> Vec<&'static Self> {
+        let mut all: Vec<_> = inventory::iter::<Self>.into_iter().collect();
+        all.sort_unstable_by_key(|info| info.name);
+        all
+    }
+
+    fn element(&'static self) -> Element {
+        Element {
+            info: self,
+            enabled: self.enabled || self.is_many,
+            placement: self.placement,
+            settings: (self.settings)(),
+        }
+    }
+}
+
+/// A component on the screen. In a config, its place is next to its settings.
+#[derive(Debug)]
+pub struct Element {
+    pub info: &'static ComponentInfo,
+    /// Those the user can add any number of are always enabled.
+    pub enabled: bool,
+    pub placement: Placement,
+    pub settings: Box<dyn Settings>,
+}
+
+static ENABLED: Field = Field::new("enabled", "enabled", &());
+static PLACEMENT: Field = Field::new("placement", "placement", &());
+
+impl Element {
+    /// Whether a field is one of the component's own.
+    fn is_setting(field: &'static Field) -> bool {
+        !std::ptr::eq(field, &ENABLED) && !std::ptr::eq(field, &PLACEMENT)
+    }
+}
+
+impl Clone for Element {
+    fn clone(&self) -> Self {
+        Self {
+            info: self.info,
+            enabled: self.enabled,
+            placement: self.placement,
+            settings: self.settings.boxed(),
+        }
+    }
+}
+
+impl PartialEq for Element {
+    fn eq(&self, other: &Self) -> bool {
+        self.enabled == other.enabled
+            && self.placement == other.placement
+            && self.settings.equals(&*other.settings)
+    }
+}
+
+impl Group for Element {
+    fn fields(&self) -> Vec<FieldRef<'_>> {
+        let mut fields = Vec::new();
+        if !self.info.is_many {
+            fields.push(FieldRef::new(&ENABLED, &self.enabled));
+        }
+        fields.push(FieldRef::new(&PLACEMENT, &self.placement));
+        fields.extend(self.settings.fields());
+        fields
+    }
+
+    fn fields_mut(&mut self) -> Vec<FieldMut<'_>> {
+        let mut fields = Vec::new();
+        if !self.info.is_many {
+            fields.push(FieldMut::new(&ENABLED, &mut self.enabled));
+        }
+        fields.push(FieldMut::new(&PLACEMENT, &mut self.placement));
+        fields.extend(self.settings.fields_mut());
+        fields
+    }
+
+    fn changed(&mut self, field: &'static Field) {
+        if Self::is_setting(field) {
+            self.settings.changed(field);
+        }
+    }
+
+    fn is_visible(&self, field: &'static Field) -> bool {
+        !Self::is_setting(field) || self.settings.is_visible(field)
+    }
+}
+
+/// The elements of one component: exactly one, unless the user can add any number.
+#[derive(Debug, Clone)]
+struct Slot {
+    info: &'static ComponentInfo,
+    elements: Vec<Element>,
+}
+
+impl Slot {
+    fn new(info: &'static ComponentInfo) -> Self {
+        let elements = if info.is_many {
+            Vec::new()
+        } else {
+            vec![info.element()]
+        };
+        Self { info, elements }
+    }
+
+    fn value(&self) -> &dyn Value {
+        if self.info.is_many {
+            self
+        } else {
+            &self.elements[0]
+        }
+    }
+
+    fn value_mut(&mut self) -> &mut dyn Value {
+        if self.info.is_many {
+            self
+        } else {
+            &mut self.elements[0]
+        }
+    }
+
+    fn path(&self, index: usize) -> String {
+        if self.info.is_many {
+            format!("{}.{index}", self.info.field.key)
+        } else {
+            self.info.field.key.to_owned()
+        }
+    }
+}
+
+/// The elements of the HUD: every registered component, with its place and settings.
+#[derive(Debug, Clone)]
+pub struct Elements(Vec<Slot>);
+
+/// An element that shows.
+#[derive(Debug, Clone)]
 pub struct Shown<'a> {
     /// The path of its settings within the [`Elements`].
     pub path: String,
-    pub kind: ElementKind,
-    pub placement: Placement,
-    pub element: Element<'a>,
+    pub element: &'a Element,
 }
 
-impl ElementKind {
-    /// Where it is until it is moved.
-    pub fn placement(self) -> Placement {
-        default_placement(self)
+impl Default for Elements {
+    fn default() -> Self {
+        Self::of(ComponentInfo::all())
+    }
+}
+
+impl PartialEq for Elements {
+    fn eq(&self, other: &Self) -> bool {
+        let ours = self.0.iter().map(|slot| &slot.elements);
+        ours.eq(other.0.iter().map(|slot| &slot.elements))
     }
 }
 
 impl Elements {
+    fn of(components: Vec<&'static ComponentInfo>) -> Self {
+        Self(components.into_iter().map(Slot::new).collect())
+    }
+
+    /// Those that show, from the lowest to the topmost.
+    pub fn shown(&self) -> Vec<Shown<'_>> {
+        let mut shown: Vec<_> = self
+            .0
+            .iter()
+            .flat_map(|slot| {
+                let elements = slot.elements.iter().enumerate();
+                elements
+                    .filter(|(_, element)| element.enabled)
+                    .map(|(index, element)| Shown {
+                        path: slot.path(index),
+                        element,
+                    })
+            })
+            .collect();
+        shown.sort_by_key(|shown| shown.element.placement.layer);
+        shown
+    }
+
+    /// Whether the component `T` shows.
+    pub fn shows<T: Settings>(&self) -> bool {
+        self.shows_any(|info| info.type_id == TypeId::of::<T>())
+    }
+
+    /// Whether the component with this key shows.
+    pub fn shows_key(&self, key: &str) -> bool {
+        self.shows_any(|info| info.field.key == key)
+    }
+
+    fn shows_any(&self, is_it: impl Fn(&ComponentInfo) -> bool) -> bool {
+        let slot = self.0.iter().find(|slot| is_it(slot.info));
+        slot.is_some_and(|slot| slot.elements.iter().any(|element| element.enabled))
+    }
+
+    /// Whether another element of this component can be shown.
+    pub fn can_add(&self, component: &ComponentInfo) -> bool {
+        component.is_many || !self.shows_key(component.field.key)
+    }
+
+    /// Shows another element, over the others.
+    pub fn add(&mut self, component: &'static ComponentInfo) {
+        let layer = self.next_layer();
+        let slot = self
+            .0
+            .iter_mut()
+            .find(|slot| std::ptr::eq(slot.info, component));
+        let Some(slot) = slot else {
+            return;
+        };
+        if component.is_many {
+            slot.elements.push(component.element());
+        }
+        if let Some(element) = slot.elements.last_mut() {
+            element.enabled = true;
+            element.placement.layer = layer;
+        }
+    }
+
+    /// Takes away the element at a [path](Shown::path).
+    pub fn remove(&mut self, path: &str) {
+        let Some((slot, index)) = self.position(path) else {
+            return;
+        };
+        if slot.info.is_many {
+            slot.elements.remove(index);
+        } else {
+            slot.elements[index].enabled = false;
+        }
+    }
+
+    /// Gives the element at a [path](Shown::path) its first settings and place back.
+    pub fn reset(&mut self, path: &str) {
+        if let Some(element) = self.element_mut(path) {
+            *element = Element {
+                enabled: element.enabled,
+                placement: Placement {
+                    layer: element.placement.layer,
+                    ..element.info.placement
+                },
+                ..element.info.element()
+            };
+        }
+    }
+
+    /// The element at a [path](Shown::path), whether it shows or not.
+    pub fn element_mut(&mut self, path: &str) -> Option<&mut Element> {
+        let (slot, index) = self.position(path)?;
+        slot.elements.get_mut(index)
+    }
+
+    fn position(&mut self, path: &str) -> Option<(&mut Slot, usize)> {
+        let (key, index) = match path.split_once('.') {
+            Some((key, index)) => (key, index.parse().ok()?),
+            None => (path, 0),
+        };
+        let slot = self.0.iter_mut().find(|slot| slot.info.field.key == key)?;
+        (index < slot.elements.len()).then_some((slot, index))
+    }
+
     /// The layer over all others.
     pub fn next_layer(&self) -> u32 {
-        let top = self.shown().iter().map(|shown| shown.placement.layer).max();
+        let layers = self.shown().into_iter();
+        let top = layers.map(|shown| shown.element.placement.layer).max();
         top.map_or(0, |top| top.saturating_add(1))
     }
 }
 
-/// An element that has nothing to set but its place.
-macro_rules! plain {
-    ($($(#[$attribute:meta])* $name:ident: $placement:expr;)+) => {$(
-        $(#[$attribute])*
-        #[derive(Config, Debug, Clone, PartialEq)]
-        pub struct $name {
-            #[config(default = $placement)]
-            pub placement: Placement,
+impl Group for Elements {
+    fn fields(&self) -> Vec<FieldRef<'_>> {
+        let slots = self.0.iter();
+        slots
+            .map(|slot| FieldRef::new(&slot.info.field, slot.value()))
+            .collect()
+    }
+
+    fn fields_mut(&mut self) -> Vec<FieldMut<'_>> {
+        let slots = self.0.iter_mut();
+        slots
+            .map(|slot| FieldMut::new(&slot.info.field, slot.value_mut()))
+            .collect()
+    }
+}
+
+/// Elements are drawn, but listen to nothing.
+macro_rules! plain_listeners {
+    ($($ty:ty),+) => {$(
+        impl EventListener for $ty {
+            fn subscribe(_: &mut Subscriber<'_, Self>) {}
+        }
+
+        impl Setting for $ty {
+            type Options = ();
+            const OPTIONS: () = ();
         }
     )+};
 }
 
-plain! {
-    Watermark: Placement::new(X::Left, 15, Y::Top, 15);
-    TabGui: Placement::new(X::Left, 15, Y::Top, 90);
-    Hotbar: Placement::new(X::CenterTranslated, 0, Y::Bottom, 15);
-    Inventory: Placement::new(X::Right, 35, Y::Bottom, 35);
-    CraftingInventory: Placement::new(X::Right, 35, Y::Bottom, 305);
-    EnderChestInventory: Placement::new(X::Right, 35, Y::Bottom, 170);
-    TargetHud: Placement::new(X::Center, 20, Y::CenterTranslated, 0);
-    Effects: Placement::new(X::Right, 15, Y::Bottom, 15);
-    Keystrokes: Placement::new(X::Left, 15, Y::Bottom, 15);
-    KeyBinds: Placement::new(X::Left, 15, Y::Top, 90);
-    ClosedCaptions: Placement::new(X::Right, 2, Y::Bottom, 40);
+plain_listeners!(Element, Slot, Elements);
+
+impl Serialize for Elements {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        group::serialize(self, serializer)
+    }
 }
 
-#[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
+impl Serialize for Element {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        group::serialize(self, serializer)
+    }
 }
 
-#[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Order {
-    /// The longest at the bottom.
-    Ascending,
-    /// The longest at the top.
-    Descending,
+impl Serialize for Slot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut list = serializer.serialize_seq(Some(self.elements.len()))?;
+        for element in &self.elements {
+            list.serialize_element(element)?;
+        }
+        list.end()
+    }
 }
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct ArrayList {
-    #[config(default = Placement::new(X::Right, 0, Y::Top, 0))]
-    pub placement: Placement,
-    /// The mode of a module next to its name.
-    #[config(default = true)]
-    pub show_tags: bool,
-    #[config(default = Side::Right)]
-    pub item_alignment: Side,
-    #[config(default = Order::Descending)]
-    pub order: Order,
+impl Value for Elements {
+    fn kind(&self) -> Kind {
+        Kind::Group
+    }
+
+    fn deserialize_in_place<'de>(
+        &mut self,
+        _: &Field,
+        deserializer: &mut dyn erased_serde::Deserializer<'de>,
+    ) -> Result<(), erased_serde::Error> {
+        group::deserialize_in_place(self, &[], deserializer)
+    }
+
+    fn export(&self, _: &Field) -> NodeValue {
+        NodeValue::Group {
+            fields: group::export(self),
+        }
+    }
+
+    fn as_group(&self) -> Option<&dyn Group> {
+        Some(self)
+    }
+
+    fn as_group_mut(&mut self) -> Option<&mut dyn Group> {
+        Some(self)
+    }
 }
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct Notifications {
-    #[config(default = Placement::new(X::Right, 15, Y::Bottom, 5))]
-    pub placement: Placement,
-    #[config(
-        default = Severity::Info
-            | Severity::Success
-            | Severity::Error
-            | Severity::Enabled
-            | Severity::Disabled,
-        not_empty
-    )]
-    pub severities: MultiChoice<Severity>,
+impl Value for Element {
+    fn kind(&self) -> Kind {
+        if self.info.is_many {
+            Kind::Group
+        } else {
+            Kind::Toggle
+        }
+    }
+
+    fn deserialize_in_place<'de>(
+        &mut self,
+        _: &Field,
+        deserializer: &mut dyn erased_serde::Deserializer<'de>,
+    ) -> Result<(), erased_serde::Error> {
+        group::deserialize_in_place(self, &[], deserializer)
+    }
+
+    fn export(&self, _: &Field) -> NodeValue {
+        let mut fields = group::export(self);
+        if self.info.is_many {
+            return NodeValue::Group { fields };
+        }
+        fields.retain(|node| node.name != ENABLED.name);
+        NodeValue::Toggle {
+            enabled: self.enabled,
+            fields,
+        }
+    }
+
+    fn as_group(&self) -> Option<&dyn Group> {
+        Some(self)
+    }
+
+    fn as_group_mut(&mut self) -> Option<&mut dyn Group> {
+        Some(self)
+    }
 }
 
-#[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScoreboardPart {
-    Header,
-    Name,
-    Score,
+/// A list of elements.
+impl Value for Slot {
+    fn kind(&self) -> Kind {
+        Kind::List
+    }
+
+    fn deserialize_in_place<'de>(
+        &mut self,
+        _: &Field,
+        deserializer: &mut dyn erased_serde::Deserializer<'de>,
+    ) -> Result<(), erased_serde::Error> {
+        self.elements = deserializer.deserialize_seq(ElementsVisitor(self.info))?;
+        Ok(())
+    }
+
+    fn export(&self, field: &Field) -> NodeValue {
+        let elements = self.elements.iter();
+        NodeValue::List {
+            items: elements.map(|element| element.export(field)).collect(),
+        }
+    }
+
+    fn item(&self, index: usize) -> Option<&dyn Value> {
+        self.elements.get(index).map(|it| it as &dyn Value)
+    }
+
+    fn item_mut(&mut self, index: usize) -> Option<&mut dyn Value> {
+        self.elements.get_mut(index).map(|it| it as &mut dyn Value)
+    }
 }
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct Scoreboard {
-    #[config(default = Placement::new(X::Left, 15, Y::CenterTranslated, 0))]
-    pub placement: Placement,
-    #[config(default = ScoreboardPart::Header | ScoreboardPart::Name | ScoreboardPart::Score, not_empty)]
-    pub show: MultiChoice<ScoreboardPart>,
+struct ElementsVisitor(&'static ComponentInfo);
+
+impl<'de> Visitor<'de> for ElementsVisitor {
+    type Value = Vec<Element>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a list of {}", self.0.name)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Vec<Element>, A::Error> {
+        let mut elements = Vec::new();
+        loop {
+            let mut element = self.0.element();
+            let read = list.next_element_seed(InPlace {
+                value: &mut element,
+                field: &Field::ROOT,
+            })?;
+            if read.is_none() {
+                return Ok(elements);
+            }
+            elements.push(element);
+        }
+    }
 }
 
-#[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Vertical,
-    Horizontal,
-}
+#[cfg(test)]
+mod tests {
+    use configuration::Config;
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct ArmorItems {
-    #[config(default = Placement::new(X::CenterTranslated, 240, Y::Bottom, 15))]
-    pub placement: Placement,
-    #[config(default = Direction::Vertical)]
-    pub layout: Direction,
-}
+    use super::super::{HorizontalAnchor, VerticalAnchor};
+    use super::*;
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct InventoryStatistics {
-    #[config(default = Placement::new(X::CenterTranslated, 220, Y::Bottom, 15))]
-    pub placement: Placement,
-    /// Identifiers, like `diamond`.
-    #[config(default = ["emerald", "diamond", "gold_ingot", "iron_ingot", "copper_ingot"]
-        .map(str::to_owned).to_vec())]
-    pub items: Vec<String>,
-    /// Also the items you do not have.
-    #[config(default = true)]
-    pub show_empty: bool,
-    #[config(range = 1..=9, default = 1)]
-    pub row_length: u32,
-}
+    #[derive(Config, Debug, Clone, PartialEq)]
+    struct Clock {
+        seconds: bool,
+    }
 
-/// Where a sound comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CaptionDirection {
-    Left,
-    Right,
-}
+    #[derive(Config, Debug, Clone, PartialEq)]
+    struct Note {
+        #[config(default = "Note".to_owned())]
+        text: String,
+    }
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct Shadow {
-    #[config(range = -10..=10, default = 1, suffix = "px")]
-    pub offset_x: i32,
-    #[config(range = -10..=10, default = 1, suffix = "px")]
-    pub offset_y: i32,
-    #[config(default = Color::rgb(0, 0, 0))]
-    pub color: Color,
-}
+    const PLACEMENT: Placement =
+        Placement::new(HorizontalAnchor::Left, 15, VerticalAnchor::Top, 15);
+    static CLOCK: ComponentInfo =
+        ComponentInfo::new::<Clock>("Clock", "clock", "", PLACEMENT).enabled();
+    static NOTE: ComponentInfo = ComponentInfo::new::<Note>("Note", "note", "", PLACEMENT).many();
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct Text {
-    #[config(default = Placement::new(X::CenterTranslated, 0, Y::CenterTranslated, 0))]
-    pub placement: Placement,
-    /// Values go in braces: {fps}, {ping}, {speed}, {name}, {health}, {food}, {armor},
-    /// {level}, {yaw}, {pitch}, {dimension}, {position.x}, {block_position.x}, ...
-    #[config(default = "Text".to_owned())]
-    pub text: String,
-    #[config(default = Color::rgb(255, 255, 255))]
-    pub color: Color,
-    #[config(range = 1..=100, default = 14, suffix = "px")]
-    pub size: u32,
-    pub bold: bool,
-    pub underline: bool,
-    pub strikethrough: bool,
-    pub shadow: Toggleable<Shadow>,
-}
+    fn elements() -> Elements {
+        Elements::of(vec![&CLOCK, &NOTE])
+    }
 
-#[derive(Config, Debug, Clone, PartialEq)]
-pub struct Image {
-    #[config(default = Placement::new(X::CenterTranslated, 0, Y::CenterTranslated, 0))]
-    pub placement: Placement,
-    /// The path of a PNG, JPEG, WebP, GIF or SVG.
-    pub file: String,
-    #[config(range = 0.05..=10.0, step = 0.05, default = 1.0, suffix = "x")]
-    pub scale: f32,
-    #[config(range = 0..=100, default = 100, suffix = "%")]
-    pub opacity: u32,
-}
+    fn paths(elements: &Elements) -> Vec<String> {
+        elements.shown().into_iter().map(|it| it.path).collect()
+    }
 
-impl Image {
-    /// `None` until one is chosen.
-    pub fn path(&self) -> Option<PathBuf> {
-        let path = self.file.trim().trim_matches('"');
-        (!path.is_empty()).then(|| path.into())
+    #[test]
+    fn they_are_added_and_removed() {
+        let mut elements = elements();
+        assert_eq!(paths(&elements), ["clock"]);
+        assert!(elements.shows::<Clock>() && !elements.shows::<Note>());
+        elements.add(&NOTE);
+        elements.add(&NOTE);
+        elements.set("note.1.text", "Second".to_owned()).unwrap();
+        elements.remove("clock");
+        assert!(elements.can_add(&CLOCK) && elements.can_add(&NOTE));
+        elements.add(&CLOCK);
+        // The last one is over the others.
+        assert_eq!(paths(&elements), ["note.0", "note.1", "clock"]);
+
+        elements.remove("note.0");
+        assert_eq!(elements.get::<String>("note.0.text").unwrap(), "Second");
+        elements.reset("note.0");
+        assert_eq!(elements.get::<String>("note.0.text").unwrap(), "Note");
+        assert_eq!(elements.element_mut("note.0").unwrap().placement.layer, 2);
+        elements.remove("note.7");
+        assert_eq!(paths(&elements), ["note.0", "clock"]);
+    }
+
+    #[test]
+    fn they_are_saved() {
+        let mut saved = elements();
+        saved.add(&NOTE);
+        saved.set("note.0.text", "Saved".to_owned()).unwrap();
+        saved.set("clock.seconds", true).unwrap();
+        saved.element_mut("clock").unwrap().placement.shift((5, 5));
+        saved.remove("clock");
+
+        let mut json = elements();
+        json.update(serde_json::to_value(&saved).unwrap()).unwrap();
+        assert_eq!(json, saved);
+        let mut binary = elements();
+        binary.load_bytes(&saved.to_bytes().unwrap()).unwrap();
+        assert_eq!(binary, saved);
     }
 }

@@ -1,4 +1,5 @@
 use client::hud::CaptionDirection;
+use gui::components;
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -12,7 +13,7 @@ use crate::net::minecraft::network::chat::Component;
 pub struct SubtitleOverlayMixin;
 
 fn is_replaced() -> bool {
-    hud::replaces(|elements| elements.closed_captions.enabled)
+    hud::replaces::<components::ClosedCaptions>()
 }
 
 #[mixin_impl]
