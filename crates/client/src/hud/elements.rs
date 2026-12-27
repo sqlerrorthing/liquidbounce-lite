@@ -1,5 +1,6 @@
 use std::any::TypeId;
 use std::fmt::{self, Debug};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use configuration::{
     Field, FieldMut, FieldRef, Group, InPlace, Kind, NodeValue, Setting, Value, group,
@@ -96,7 +97,9 @@ impl ComponentInfo {
     }
 
     fn element(&'static self) -> Element {
+        static IDS: AtomicU64 = AtomicU64::new(0);
         Element {
+            id: IDS.fetch_add(1, Ordering::Relaxed),
             info: self,
             enabled: self.enabled || self.is_many,
             placement: self.placement,
@@ -108,6 +111,8 @@ impl ComponentInfo {
 /// A component on the screen. In a config, its place is next to its settings.
 #[derive(Debug)]
 pub struct Element {
+    /// Stays the same in clones and when the element changes, while its path may not.
+    pub id: u64,
     pub info: &'static ComponentInfo,
     /// Those the user can add any number of are always enabled.
     pub enabled: bool,
@@ -128,6 +133,7 @@ impl Element {
 impl Clone for Element {
     fn clone(&self) -> Self {
         Self {
+            id: self.id,
             info: self.info,
             enabled: self.enabled,
             placement: self.placement,
@@ -322,6 +328,7 @@ impl Elements {
     pub fn reset(&mut self, path: &str) {
         if let Some(element) = self.element_mut(path) {
             *element = Element {
+                id: element.id,
                 enabled: element.enabled,
                 placement: Placement {
                     layer: element.placement.layer,

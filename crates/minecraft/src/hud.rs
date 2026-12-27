@@ -10,7 +10,7 @@ use bindings::{IntoJava, JavaObject};
 use client::Client;
 use client::hud::{HudState, Picture, Settings};
 use client::modules::render::Hud as HudModule;
-use client::world::{self, LocalPlayer};
+use client::world::{self, Level};
 use gui::{Gui, PlacedPicture};
 use patchit::Result;
 use patchit::jni::objects::JObject;
@@ -213,11 +213,12 @@ impl HudLayer {
                 Some(stack) => env.new_local_ref(stack)?,
                 None => return Ok(()),
             },
-            Picture::TargetArmor(slot) => match target().and_then(|it| it.armor_item(*slot)) {
+            Picture::EntityArmor(id, slot) => match entity(*id).and_then(|it| it.armor_item(*slot))
+            {
                 Some(item) => env.new_local_ref(item.java())?,
                 None => return Ok(()),
             },
-            Picture::TargetFace => return face(env, graphics),
+            Picture::Face(id) => return face(env, graphics, *id),
             Picture::Item { id, count } => {
                 let Some(stack) = self.item(env, id)? else {
                     return Ok(());
@@ -253,7 +254,7 @@ impl HudLayer {
         if !stack.is_empty(env)? {
             graphics.item_item_stack_int_int(env, &stack, 0, 0)?;
             // The target's armor has a bar of its own.
-            if !matches!(picture, Picture::TargetArmor(_)) {
+            if !matches!(picture, Picture::EntityArmor(..)) {
                 graphics.item_decorations_font_item_stack_int_int(env, font, &stack, 0, 0)?;
             }
         }
@@ -290,16 +291,16 @@ impl HudLayer {
     }
 }
 
-fn target() -> Option<world::Entity> {
-    LocalPlayer::get()?.target()
+fn entity(id: i32) -> Option<world::Entity> {
+    Level::get()?.entity(id)
 }
 
-fn face(env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
-    let Some(target) = target() else {
+fn face(env: &mut Env, graphics: &GuiGraphicsExtractor, id: i32) -> Result<()> {
+    let Some(entity) = entity(id) else {
         return Ok(());
     };
-    let target = target.java();
-    if let Some(player) = java!(env, target.try_to::<AbstractClientPlayer>()) {
+    let entity = entity.java();
+    if let Some(player) = java!(env, entity.try_to::<AbstractClientPlayer>()) {
         let skin = player.get_skin(env)?;
         #[allow(clippy::cast_possible_truncation)]
         let size = ITEM_SIZE as i32;

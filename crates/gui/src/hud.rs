@@ -40,6 +40,9 @@
 //! * `render` runs on the thread of the GUI, for every frame while something moves. It cannot
 //!   ask the game, and only runs again once the data or the settings are others.
 //!
+//! An element pops in when it comes, with its `preview` too, and out when there is nothing to
+//! show any more, with what it read last. A `read` after a `preview` changes it in place.
+//!
 //! What the client itself has, like the modules, is in the [`HudContext`].
 //!
 //! The parts of `#[component]`:
@@ -58,7 +61,10 @@ mod component;
 pub mod components;
 mod tint;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Instant;
 
 use client::hud::{
     Element, HorizontalAnchor, HudModule, HudState, Notification, Picture, Placement, RichText,
@@ -75,9 +81,12 @@ use gpui_component::{Icon, h_flex};
 
 use crate::motion::Motion;
 use crate::platform::{FONT, Pictures};
+use crate::pop::{Pop, Pose};
+use crate::scene::{Posed, mark};
 use crate::theme::Palette;
 use crate::{Look, PlacedPicture};
 
+use component::Data;
 pub(crate) use component::{Component, HudContent, Renderer};
 pub(crate) use macros::component;
 pub(crate) use tint::Tint;
@@ -194,6 +203,58 @@ pub(crate) struct HudView {
     motion: Motion,
     /// Those that show, and whether they are still in the list.
     notifications: Vec<(Notification, bool)>,
+    widgets: Widgets,
+    /// The last one, also when the HUD is off.
+    state: HudState,
+}
+
+/// The elements on the screen, from the lowest to the topmost, each with how it shows now.
+#[derive(Default)]
+struct Widgets(Vec<(Widget, Pose)>);
+
+/// An element as it showed last.
+#[derive(Clone)]
+struct Widget {
+    path: String,
+    element: Element,
+    /// `None` for a [placeholder](HudContext::placeholder).
+    data: Option<Data>,
+    pop: Pop,
+}
+
+impl Widgets {
+    /// What is new pops in, and what has nothing to show any more pops out the way it was.
+    fn sync(&mut self, content: Option<&HudContent>, is_editing: bool) {
+        let now = Instant::now();
+        let mut last = std::mem::take(&mut self.0);
+        let shown = content.map_or_else(Vec::new, |content| content.state.elements.shown());
+        let current = shown.into_iter().filter_map(|Shown { path, element }| {
+            let data = content?.data(&path).cloned();
+            if data.is_none() && !is_editing {
+                return None;
+            }
+            let was = last.iter().position(|(it, _)| it.element.id == element.id);
+            let mut pop = was.map_or_else(Pop::default, |index| last.remove(index).0.pop);
+            pop.set_open(true, now);
+            Some(Widget {
+                path,
+                element: element.clone(),
+                data,
+                pop,
+            })
+        });
+        let mut widgets: Vec<_> = current.collect();
+        widgets.extend(last.into_iter().map(|(mut widget, _)| {
+            widget.pop.set_open(false, now);
+            widget
+        }));
+        widgets.sort_by_key(|widget| widget.element.placement.layer);
+        let posed = widgets.into_iter();
+        self.0 = posed
+            .filter_map(|widget| Some((widget.pop.pose(now)?, widget)))
+            .map(|(pose, widget)| (widget, pose))
+            .collect();
+    }
 }
 
 /// What a component needs to draw itself.
@@ -218,11 +279,14 @@ impl HudView {
             pictures,
             motion: Motion::default(),
             notifications: Vec::new(),
+            widgets: Widgets::default(),
+            state: HudState::default(),
         }
     }
 
     /// Keeps the notifications that are over until they are out of sight.
-    fn sync_notifications(&mut self, state: &HudState) {
+    fn sync_notifications(&mut self) {
+        let state = &self.state;
         let mut gone = std::mem::take(&mut self.notifications);
         gone.retain(|(old, _)| {
             state.notifications.iter().all(|new| new.id != old.id)
@@ -259,17 +323,20 @@ impl Render for HudView {
                 cx.notify();
             }
         });
-        let Some(content) = content else {
+        self.widgets.sync(content.as_ref(), is_editing);
+        if let Some(content) = content {
+            self.state = content.state;
+        }
+        if self.widgets.0.is_empty() {
             self.motion.clear();
             self.notifications.clear();
             return div().into_any_element();
-        };
+        }
         self.motion.next_frame();
-        let state = &content.state;
-        self.sync_notifications(state);
+        self.sync_notifications();
         let mut context = HudContext {
-            modules: &state.modules,
-            tab_gui: &state.tab_gui,
+            modules: &self.state.modules,
+            tab_gui: &self.state.tab_gui,
             notifications: &self.notifications,
             palette,
             pictures: &self.pictures,
@@ -278,14 +345,18 @@ impl Render for HudView {
             app: cx,
             is_editing,
         };
-        let shown = state.elements.shown().into_iter();
-        let elements: Vec<_> = shown
-            .filter_map(|shown| {
-                let Element { info, settings, .. } = shown.element;
-                let element = content.render(&shown.path, &**settings, &mut context);
-                let element =
-                    element.or_else(|| is_editing.then(|| context.placeholder(info.name)))?;
-                Some(placed(element, &shown, places.clone()))
+        let widgets = self.widgets.0.iter();
+        let elements: Vec<_> = widgets
+            .filter_map(|(widget, pose)| {
+                let Element { info, settings, .. } = &widget.element;
+                let content = match &widget.data {
+                    Some(data) => component::render(&**settings, data, &mut context)?,
+                    None => context.placeholder(info.name),
+                };
+                if *pose != Pose::SHOWN || !widget.pop.is_open() {
+                    context.window.request_animation_frame();
+                }
+                Some(placed(content, widget, *pose, &self.pictures, &places))
             })
             .collect();
         div()
@@ -303,22 +374,36 @@ impl Render for HudView {
 
 /// Puts an element where it belongs, whatever its size is, and remembers where that is.
 #[allow(clippy::cast_precision_loss)]
-fn placed(content: AnyElement, shown: &Shown<'_>, places: Entity<Places>) -> AnyElement {
+fn placed(
+    content: AnyElement,
+    widget: &Widget,
+    pose: Pose,
+    pictures: &Pictures,
+    places: &Entity<Places>,
+) -> AnyElement {
     let Placement {
         horizontal,
         horizontal_offset,
         vertical,
         vertical_offset,
         ..
-    } = shown.element.placement;
+    } = widget.element.placement;
     let (x, y) = (px(horizontal_offset as f32), px(vertical_offset as f32));
-    let path = shown.path.clone();
+    // What goes away cannot be edited any more.
+    let places = widget.pop.is_open().then(|| places.clone());
+    let path = widget.path.clone();
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let measured = place.clone();
     let room = div()
         .absolute()
         .size_full()
         .flex()
         .on_children_prepainted(move |bounds, _, cx| {
             let Some(bounds) = bounds.first() else {
+                return;
+            };
+            measured.set(*bounds);
+            let Some(places) = &places else {
                 return;
             };
             places.update(cx, |places, cx| {
@@ -342,15 +427,45 @@ fn placed(content: AnyElement, shown: &Shown<'_>, places: Entity<Places>) -> Any
     };
     let from_right = horizontal == HorizontalAnchor::Right;
     let from_bottom = vertical == VerticalAnchor::Bottom;
-    room.child(
+    let room = room.child(
         div()
             .flex_none()
             .relative()
             .left(if from_right { -x } else { x })
             .top(if from_bottom { -y } else { y })
             .child(content),
-    )
-    .into_any_element()
+    );
+    if pose == Pose::SHOWN {
+        return room.into_any_element();
+    }
+    posed(room, pose, place, pictures).into_any_element()
+}
+
+/// Paints over all of the parent.
+fn layer(paint: impl FnOnce(Bounds<Pixels>, &mut Window) + 'static) -> impl IntoElement {
+    let layer = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| paint(bounds, window),
+    );
+    layer.absolute().left_0().top_0().size_full()
+}
+
+/// Shows `content` with a pose around the middle of `place`, which is known once it is laid
+/// out.
+fn posed(content: Div, pose: Pose, place: Rc<Cell<Bounds<Pixels>>>, pictures: &Pictures) -> Div {
+    let (started, ended) = (pictures.clone(), pictures.clone());
+    let start = layer(move |bounds, window| {
+        let scale = window.scale_factor();
+        let center = place.get().center().map(|at| at.as_f32() * scale);
+        let index = started.start_pose(Posed { pose, center });
+        window.paint_quad(mark(bounds, Some(index)));
+    });
+    let end = layer(move |bounds, window| {
+        ended.end_pose();
+        window.paint_quad(mark(bounds, None));
+    });
+    let room = div().absolute().left_0().top_0().size_full();
+    room.child(start).child(content).child(end)
 }
 
 impl HudContext<'_> {

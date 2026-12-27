@@ -143,7 +143,9 @@ impl WindowState {
     /// Leaves the scene to the game, which draws it.
     fn draw(&self, scene: &Scene) {
         let surface = self.surface.get();
-        let (instances, curves) = instances(scene, surface.width, surface.height);
+        let (instances, curves) = self
+            .pictures
+            .with_poses(|poses| instances(scene, surface.width, surface.height, poses));
         let drawn = Drawn {
             surface,
             instances,

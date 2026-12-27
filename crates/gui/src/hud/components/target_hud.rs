@@ -20,6 +20,7 @@ impl Component for TargetHud {
         let target = LocalPlayer::get()?.target()?;
         let durability = |slot| Some(target.armor_item(slot)?.durability());
         Some(Target {
+            id: target.id(),
             name: target.display_name(),
             is_player: target.is_player(),
             health: target.health(),
@@ -32,6 +33,7 @@ impl Component for TargetHud {
 
     fn preview(&self) -> Option<Target> {
         Some(Target {
+            id: 0,
             name: "Target".into(),
             is_player: false,
             health: 14.0,
@@ -69,7 +71,7 @@ impl Component for TargetHud {
             .bg(palette.control)
             .map(|face| {
                 if target.is_player {
-                    face.child(cx.picture(Picture::TargetFace, FACE))
+                    face.child(cx.picture(Picture::Face(target.id), FACE))
                 } else {
                     let first = target.name.chars().next().unwrap_or('?');
                     face.text_size(px(24.0))
@@ -90,7 +92,7 @@ impl Component for TargetHud {
                         v_flex()
                             .gap_1()
                             .items_center()
-                            .child(cx.picture(Picture::TargetArmor(slot), 26.0))
+                            .child(cx.picture(Picture::EntityArmor(target.id, slot), 26.0))
                             .child(
                                 div()
                                     .w(px(24.0))
@@ -158,6 +160,7 @@ impl Component for TargetHud {
 /// An entity the player fights.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Target {
+    id: i32,
     name: String,
     is_player: bool,
     health: f32,

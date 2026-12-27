@@ -120,12 +120,16 @@ impl HudContent {
     }
 
     /// `None` if the element at this path has nothing to show.
-    pub(super) fn render(
-        &self,
-        path: &str,
-        settings: &dyn Settings,
-        cx: &mut HudContext<'_>,
-    ) -> Option<AnyElement> {
-        (Renderer::find(settings)?.render)(settings, self.data.get(path)?, cx)
+    pub(super) fn data(&self, path: &str) -> Option<&Data> {
+        self.data.get(path)
     }
+}
+
+/// Shows a component with what it read.
+pub(super) fn render(
+    settings: &dyn Settings,
+    data: &Data,
+    cx: &mut HudContext<'_>,
+) -> Option<AnyElement> {
+    (Renderer::find(settings)?.render)(settings, data, cx)
 }

@@ -1,7 +1,7 @@
-//! How the whole GUI shows and hides: it pops in and out.
+//! How the whole GUI and the elements of the HUD show and hide: they pop in and out.
 //!
-//! The game draws this, not GPUI. It has the last picture, so the GUI can still pop out
-//! when it is closed and the player is in control again.
+//! For the whole GUI the game draws this, not GPUI. It has the last picture, so the GUI can
+//! still pop out when it is closed and the player is in control again.
 
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ impl Pose {
         scale: SMALL,
         opacity: 0.0,
     };
-    const SHOWN: Self = Self {
+    pub(crate) const SHOWN: Self = Self {
         scale: 1.0,
         opacity: 1.0,
     };

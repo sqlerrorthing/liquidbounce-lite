@@ -28,6 +28,7 @@ use gpui::{
 };
 use parking_lot::Mutex;
 
+use crate::scene::Posed;
 use crate::{Frame, PlacedPicture};
 use dispatcher::Dispatcher;
 use text::TextSystem;
@@ -95,21 +96,51 @@ impl Shared {
     }
 }
 
-/// The pictures the game draws into the HUD, as its view has painted them last.
+/// What the view of the HUD has painted last beside its scene.
 #[derive(Clone, Default)]
-pub(crate) struct Pictures(Rc<RefCell<Vec<PlacedPicture>>>);
+pub(crate) struct Pictures(Rc<RefCell<Painted>>);
+
+#[derive(Default)]
+struct Painted {
+    /// What the game draws.
+    pictures: Vec<PlacedPicture>,
+    /// Those of the [marks](crate::scene::mark) in the scene.
+    poses: Vec<Posed>,
+    /// Whether the last one is for what is painted now.
+    is_posed: bool,
+}
 
 impl Pictures {
     pub(crate) fn clear(&self) {
-        self.0.borrow_mut().clear();
+        self.0.take();
     }
 
-    pub(crate) fn push(&self, picture: PlacedPicture) {
-        self.0.borrow_mut().push(picture);
+    pub(crate) fn push(&self, mut picture: PlacedPicture) {
+        let mut painted = self.0.borrow_mut();
+        if let Some(posed) = painted.poses.last().filter(|_| painted.is_posed) {
+            posed.picture(&mut picture);
+        }
+        painted.pictures.push(picture);
+    }
+
+    /// What is painted from now on has this pose. Returns its number.
+    pub(crate) fn start_pose(&self, posed: Posed) -> usize {
+        let mut painted = self.0.borrow_mut();
+        painted.is_posed = true;
+        painted.poses.push(posed);
+        painted.poses.len() - 1
+    }
+
+    pub(crate) fn end_pose(&self) {
+        self.0.borrow_mut().is_posed = false;
     }
 
     fn get(&self) -> Vec<PlacedPicture> {
-        self.0.borrow().clone()
+        self.0.borrow().pictures.clone()
+    }
+
+    fn with_poses<T>(&self, f: impl FnOnce(&[Posed]) -> T) -> T {
+        f(&self.0.borrow().poses)
     }
 }
 

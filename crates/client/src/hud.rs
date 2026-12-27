@@ -38,10 +38,10 @@ pub enum Picture {
     Crafting(u8),
     /// The ender chest as it was when the player looked into it last.
     EnderChest(u8),
-    /// The target's armor.
-    TargetArmor(ArmorSlot),
-    /// The face of the target, if it is a player.
-    TargetFace,
+    /// The armor of the entity with an id.
+    EntityArmor(i32, ArmorSlot),
+    /// The face of the player with an id.
+    Face(i32),
     /// So many of an item.
     Item {
         id: String,

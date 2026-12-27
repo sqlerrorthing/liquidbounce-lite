@@ -139,6 +139,8 @@ pub struct Gui {
     /// What the GUI thread knows.
     hud: RefCell<Option<HudContent>>,
     hud_surface: Cell<Surface>,
+    /// Stays when the HUD is turned off, as it still pops out.
+    hud_scale: Cell<f32>,
 }
 
 impl Gui {
@@ -200,6 +202,7 @@ impl Gui {
             click: RefCell::default(),
             hud: RefCell::default(),
             hud_surface: Cell::new(surface),
+            hud_scale: Cell::new(1.0),
         })
     }
 
@@ -297,11 +300,10 @@ impl Gui {
     /// To be called for each frame of the game with the size of its window, before
     /// [`Self::frame`]. Has the HUD draw if needed.
     pub fn hud_frame(&self, width: u32, height: u32) {
-        let scale = self
-            .hud
-            .borrow()
-            .as_ref()
-            .map_or(1.0, |hud| hud.state.scale);
+        if let Some(hud) = &*self.hud.borrow() {
+            self.hud_scale.set(hud.state.scale);
+        }
+        let scale = self.hud_scale.get();
         let surface = hud_surface((width, height), scale);
         if self.hud_surface.replace(surface) != surface {
             self.send(Message::Resize(Layer::Hud, surface));
