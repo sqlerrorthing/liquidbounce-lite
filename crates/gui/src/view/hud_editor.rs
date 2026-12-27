@@ -21,6 +21,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, Sizable, h_flex, v_flex};
 
+use super::client::Tab;
 use super::hint::hint;
 use super::{ClickGui, button};
 use crate::model::{ModuleState, title};
@@ -34,7 +35,6 @@ const TOP: f32 = 76.0;
 const MARGIN: f32 = 12.0;
 
 pub(super) struct HudEditor {
-    pub(super) is_open: bool,
     /// The path of the element whose settings show.
     selected: Option<String>,
     held: Option<Held>,
@@ -64,7 +64,6 @@ impl HudEditor {
             }
         });
         Self {
-            is_open: false,
             selected: None,
             held: None,
             is_adding: false,
@@ -84,30 +83,11 @@ fn settings_path(element: &str) -> String {
 }
 
 impl ClickGui {
-    fn hud_module(&self) -> Option<&ModuleState> {
+    pub(super) fn hud_module(&self) -> Option<&ModuleState> {
         self.states.iter().find(|state| {
             let module = self.modules.get::<Hud>();
             module.is_some_and(|hud| hud.as_dyn().name() == state.module.name())
         })
-    }
-
-    /// Opens the editor. `None` if there is no HUD.
-    pub(super) fn hud_button(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        self.hud_module()?;
-        let hovered = self.motion.hover("edit-hud", window);
-        let button = button("edit-hud", self.palette, hovered, cx)
-            .absolute()
-            .top_0()
-            .left(relative(1.0))
-            .ml_2()
-            .child(self.button_icon("icons/layout-dashboard.svg", hovered))
-            .child("HUD")
-            .on_click(cx.listener(|gui, _, window, cx| gui.open_hud_editor(window, cx)));
-        Some(hint(button, "Arrange the HUD", self.palette))
     }
 
     fn button_icon(&self, icon: &'static str, hovered: f32) -> impl IntoElement + use<> {
@@ -119,7 +99,7 @@ impl ClickGui {
         ))
     }
 
-    fn open_hud_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_hud_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hud) = self.hud_module() else {
             return;
         };
@@ -127,7 +107,6 @@ impl ClickGui {
         let module = hud.module.clone();
         self.actions.push(move || module.enable());
         self.close_dropdown(cx);
-        self.hud_editor.is_open = true;
         self.shared.editing.store(true, Ordering::Relaxed);
         self.hud.update(cx, |hud, cx| hud.set_editing(true, cx));
         self.focus.focus(window, cx);
@@ -136,7 +115,6 @@ impl ClickGui {
 
     pub(super) fn close_hud_editor(&mut self, cx: &mut Context<Self>) {
         let editor = &mut self.hud_editor;
-        editor.is_open = false;
         editor.is_adding = false;
         editor.selected = None;
         editor.held = None;
@@ -147,7 +125,7 @@ impl ClickGui {
 
     /// The HUD shows something else.
     pub(super) fn hud_changed(&self, cx: &mut Context<Self>) {
-        if self.hud_editor.is_open {
+        if self.tab == Tab::Hud {
             cx.notify();
         }
     }
@@ -218,7 +196,7 @@ impl ClickGui {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.hud_editor.is_open {
+        if self.tab != Tab::Hud {
             return false;
         }
         let key = event.keystroke.key.as_str();
@@ -401,7 +379,6 @@ impl ClickGui {
             .children(lines)
             .children(frames)
             .children(settings)
-            .child(self.toolbar(window, cx))
             .children(self.catalog(window, cx))
             .when(is_empty, |editor| {
                 editor.child(
@@ -671,48 +648,52 @@ impl ClickGui {
             .into_any_element()
     }
 
-    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// How far an element is on its way with the mouse, which is in the way of the bar.
+    pub(super) fn hud_editor_moving(&self, window: &Window) -> f32 {
+        self.motion
+            .switch("moving", self.hud_editor.is_moving(), window)
+    }
+
+    /// Opens the list of elements. It is next to the tabs, while the HUD is edited.
+    pub(super) fn add_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if self.tab != Tab::Hud {
+            return None;
+        }
         let palette = self.palette;
-        let back = self.motion.hover("back", window);
-        let add = self.motion.hover("add-element", window);
+        let shown = self.motion.switch(&Tab::Hud.motion(), true, window);
+        let hovered = self.motion.hover("add-element", window);
         let adding = self
             .motion
             .switch("adding", self.hud_editor.is_adding, window);
-        let moving = self
-            .motion
-            .switch("moving", self.hud_editor.is_moving(), window);
-        h_flex()
+        let lit = hovered.max(adding);
+        let button = button("add-element", palette, lit, cx)
             .absolute()
-            .top(px(20.0))
-            .w_full()
-            .justify_center()
-            .gap_2()
-            // Out of the way of what is dragged.
-            .opacity(1.0 - 0.7 * moving)
-            .child(
-                button("back", palette, back, cx)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(self.button_icon("icons/arrow-left.svg", back))
-                    .child("Modules")
-                    .on_click(cx.listener(|gui, _, _, cx| gui.close_hud_editor(cx))),
-            )
-            .child(
-                button("add-element", palette, add.max(adding), cx)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(self.button_icon("icons/plus.svg", add.max(adding)))
-                    .child("Add element")
-                    .on_click(cx.listener(|gui, _, window, cx| {
-                        let editor = &mut gui.hud_editor;
-                        editor.is_adding = !editor.is_adding;
-                        if editor.is_adding {
-                            let search = editor.search.clone();
-                            gui.select_element(None, window, cx);
-                            search.update(cx, |search, cx| search.set_value("", window, cx));
-                            search.focus_handle(cx).focus(window, cx);
-                        }
-                        cx.notify();
-                    })),
-            )
+            .top_0()
+            .left(relative(1.0))
+            .ml_2()
+            .opacity(shown)
+            .whitespace_nowrap()
+            .child(self.button_icon("icons/plus.svg", lit))
+            .child("Add element")
+            .on_click(cx.listener(|gui, _, window, cx| gui.toggle_catalog(window, cx)));
+        Some(button)
+    }
+
+    pub(super) fn toggle_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hud_editor.is_adding = !self.hud_editor.is_adding;
+        self.select_element(None, window, cx);
+        if self.hud_editor.is_adding {
+            let search = self.hud_editor.search.clone();
+            search.update(cx, |search, cx| search.set_value("", window, cx));
+            search.focus_handle(cx).focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
     }
 
     /// The elements that can be added.

@@ -185,7 +185,9 @@ impl ClickGui {
                 self.dropdown = None;
                 self.typing = None;
                 self.capture(None);
-                self.close_hud_editor(cx);
+                if self.tab == Tab::Hud {
+                    self.show_tab(Tab::Modules, window, cx);
+                }
                 window.blur(cx);
             }
             Command::Look(look) => {
@@ -246,7 +248,7 @@ impl ClickGui {
         let name = state.module.name();
         match Tab::of(state.module.info().category) {
             Tab::Modules => self.unfolded.contains(name) || self.motion.shows(&module::fold(name)),
-            tab @ Tab::Client => self.tab == tab || self.motion.shows(&tab.motion()),
+            tab @ (Tab::Client | Tab::Hud) => self.tab == tab || self.motion.shows(&tab.motion()),
         }
     }
 
@@ -354,13 +356,14 @@ impl ClickGui {
 
     /// The search and the tabs. While something is searched for, the field covers the tabs.
     fn bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        const WIDTH: f32 = 240.0;
+        const TAB: f32 = 98.0;
         const PADDING: f32 = 5.0;
         const GAP: f32 = 4.0;
         /// Of the icon, with what is around it.
         const BUTTON: f32 = BAR_HEIGHT - 2.0 * (PADDING + 1.0);
-        const FIELD: f32 = WIDTH - 2.0 * (PADDING + 1.0) - BUTTON - GAP;
         let palette = self.palette;
+        #[allow(clippy::cast_precision_loss)]
+        let field_width = TAB * self.available_tabs().count() as f32 - GAP;
         let is_open = self.is_searching(window, cx);
         let used = self.motion.switch("search", is_open, window);
         let width = self.motion.fold("search-width", is_open, window);
@@ -370,7 +373,7 @@ impl ClickGui {
                 .id("search-field")
                 .occlude()
                 .absolute()
-                .right(px(PADDING + FIELD * (1.0 - width).max(0.0)))
+                .right(px(PADDING + field_width * (1.0 - width).max(0.0)))
                 .left(px(PADDING + BUTTON + GAP))
                 .h_full()
                 .flex()
@@ -381,7 +384,7 @@ impl ClickGui {
                 .child(
                     div()
                         .flex_none()
-                        .w(px(FIELD))
+                        .w(px(field_width))
                         .child(Input::new(&self.search).small().appearance(false)),
                 )
         });
@@ -389,7 +392,7 @@ impl ClickGui {
             .id("bar")
             .occlude()
             .relative()
-            .w(px(WIDTH))
+            .w(px(field_width + GAP + BUTTON + 2.0 * (PADDING + 1.0)))
             .h(px(BAR_HEIGHT))
             .p(px(PADDING))
             .gap(px(GAP))
@@ -448,7 +451,9 @@ impl ClickGui {
             .on_click(cx.listener(|gui, _, window, cx| gui.toggle_search(window, cx)))
             .child(icon("icons/search.svg", 1.0 - used, used))
             .child(icon("icons/close.svg", used, used - 1.0));
-        let does = if is_open {
+        let does = if self.tab == Tab::Hud {
+            "Search elements (Ctrl+F)"
+        } else if is_open {
             "Leave the search (Esc)"
         } else {
             "Search (Ctrl+F)"
@@ -470,7 +475,9 @@ impl ClickGui {
     }
 
     fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.end_search(window, cx) {
+        if self.tab == Tab::Hud {
+            self.toggle_catalog(window, cx);
+        } else if !self.end_search(window, cx) {
             self.start_search(window, cx);
         }
     }
@@ -628,7 +635,7 @@ impl Render for ClickGui {
             .capture_key_down(cx.listener(|gui, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
                 let is_find = keystroke.key == "f" && keystroke.modifiers.secondary(cx);
-                if is_find && !gui.hud_editor.is_open {
+                if is_find {
                     gui.toggle_search(window, cx);
                     cx.stop_propagation();
                 }
@@ -638,30 +645,27 @@ impl Render for ClickGui {
                 if is_escape && gui.close_dropdown(cx) || gui.hud_editor_key(event, window, cx) {
                     return;
                 }
-                // The search does not show in the editor.
-                if is_escape && (gui.hud_editor.is_open || !gui.end_search(window, cx)) {
+                if is_escape && !gui.end_search(window, cx) {
                     gui.close();
                 }
             }))
             .child(Self::track_drag(cx))
-            .map(|gui| {
-                if self.hud_editor.is_open {
-                    return gui.child(self.hud_editor(window, cx));
-                }
-                gui.children(self.tab(window, cx)).child(
-                    h_flex()
-                        .absolute()
-                        .top(px(20.0))
-                        .w_full()
-                        .justify_center()
-                        .child(
-                            div()
-                                .relative()
-                                .child(self.bar(window, cx))
-                                .children(self.hud_button(window, cx)),
-                        ),
-                )
-            })
+            .children(self.tab(window, cx))
+            .child(
+                h_flex()
+                    .absolute()
+                    .top(px(20.0))
+                    .w_full()
+                    .justify_center()
+                    // Out of the way of what is dragged.
+                    .opacity(1.0 - 0.7 * self.hud_editor_moving(window))
+                    .child(
+                        div()
+                            .relative()
+                            .child(self.bar(window, cx))
+                            .children(self.add_button(window, cx)),
+                    ),
+            )
             .into_any_element()
     }
 }

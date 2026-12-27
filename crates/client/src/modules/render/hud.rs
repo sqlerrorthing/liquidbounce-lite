@@ -4,8 +4,8 @@ use module::{Module, ModuleCtx, ModuleToggled, handlers, module};
 use crate::event::{GameTickEvent, InputEvent};
 use crate::hud::{Elements, Notifications, Severity, TabGuiState};
 
-/// Shows information over the game. Its elements are arranged in the editor, which opens
-/// with the button next to the search.
+/// Shows information over the game. Its elements are arranged in the tab HUD of the
+/// menu.
 #[module(category = Render, name = "HUD", enabled, hidden)]
 #[derive(Debug)]
 pub struct Hud {

@@ -193,6 +193,9 @@ const SEARCH: (f64, f64) = (862.0, 42.0);
 const SEARCH_FIELD: (f64, f64) = (980.0, 42.0);
 const MODULES_TAB: (f64, f64) = (929.0, 42.0);
 const CLIENT_TAB: (f64, f64) = (1027.0, 42.0);
+/// With a HUD there is a third tab, and more room for them.
+const HUD_TAB: (f64, f64) = (1077.0, 42.0);
+const ADD_ELEMENT: (f64, f64) = (1200.0, 42.0);
 const COMBAT: (f64, f64) = (700.0, 105.0);
 const KILL_AURA: (f64, f64) = (680.0, 148.0);
 const FLY: (f64, f64) = (920.0, 148.0);
@@ -522,7 +525,12 @@ fn the_hud_is_arranged() {
     send(&game);
     game.settle();
 
-    game.left((1120.0, 42.0));
+    game.left(HUD_TAB);
+    assert!(game.gui.is_editing());
+    // Here the tabs are further to the left.
+    game.left((978.0, 42.0));
+    assert!(!game.gui.is_editing());
+    game.left(HUD_TAB);
     assert!(game.gui.is_editing());
     send(&game);
     game.settle();
@@ -555,7 +563,7 @@ fn the_hud_is_arranged() {
     assert!(!watermark(&hud).enabled);
 
     // One Escape closes the list of elements, the next one leaves the menu.
-    game.left((1010.0, 42.0));
+    game.left(ADD_ELEMENT);
     assert!(game.gui.wants_text());
     game.key(keys::ESCAPE);
     assert!(game.own.as_dyn().is_enabled());
