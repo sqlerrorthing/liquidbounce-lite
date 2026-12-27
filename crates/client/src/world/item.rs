@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use bindings::java::{any, java};
 use bindings::net::minecraft::core::component::{DataComponentHolder, DataComponents};
+use bindings::net::minecraft::core::registries::BuiltInRegistries;
 use bindings::net::minecraft::core::{Holder, TypedInstance};
 use bindings::net::minecraft::resources::ResourceKey;
 use bindings::net::minecraft::tags::ItemTags;
@@ -34,6 +35,28 @@ pub struct HeldItem;
 impl HeldItem {
     pub fn is_empty(&self) -> bool {
         self.is_empty()
+    }
+
+    /// Like `minecraft:diamond`.
+    pub fn id(&self) -> String {
+        BuiltInRegistries::item()
+            .get_key(self.get_item())
+            .to_string()
+    }
+
+    pub fn count(&self) -> u32 {
+        self.get_count()
+    }
+
+    /// How much is left of its durability, from 0 to 1. 1 for what does not break.
+    pub fn durability(&self, env: &mut Env) -> Result<f32> {
+        let stack = self.java();
+        let (damage, most) = (stack.get_damage_value(env)?, stack.get_max_damage(env)?);
+        Ok(if most > 0 {
+            1.0 - damage as f32 / most as f32
+        } else {
+            1.0
+        })
     }
 
     pub fn weapon_kind(&self, env: &mut Env) -> Result<WeaponKind> {

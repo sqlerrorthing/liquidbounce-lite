@@ -1,27 +1,46 @@
 //! The HUD: its components, each at its place.
 //!
-//! A component is a struct with settings, like a module, and a [`render`](Component::render)
-//! that shows it. `#[component]` is all it takes to have it in the HUD and its editor, where
-//! it can be added, dragged and set up:
+//! A component is a struct with settings, like a module. It [reads](Component::read) what it
+//! needs of the game and [shows](Component::render) that. `#[component]` is all it takes to
+//! have it in the HUD and its editor, where it can be added, dragged and set up:
 //!
 //! ```ignore
-//! /// How often the screen is drawn.
+//! /// How well you are.
 //! #[component(at(Left = 15, Top = 60), enabled)]
-//! pub struct Fps {
+//! pub struct Health {
 //!     #[config(range = 8..=48, default = 16, suffix = "px")]
 //!     size: u32,
 //!     #[config(flatten)]
 //!     tint: Tint,
 //! }
 //!
-//! impl Component for Fps {
-//!     fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-//!         let player = cx.state.data.player.as_ref()?;
+//! impl Component for Health {
+//!     type Data = f32;
+//!
+//!     fn read(&self) -> Option<f32> {
+//!         let health = LocalPlayer::get()?.health();
+//!         (health < 20.0).then_some(health)
+//!     }
+//!
+//!     fn preview(&self) -> Option<f32> {
+//!         Some(14.0)
+//!     }
+//!
+//!     fn render(&self, health: &f32, cx: &mut HudContext<'_>) -> impl IntoElement {
 //!         let text = div().text_size(px(self.size as f32));
-//!         Some(text.text_color(self.tint.color(cx.palette)).child(player.fill("{fps} FPS")))
+//!         text.text_color(self.tint.color(cx.palette)).child(short(*health))
 //!     }
 //! }
 //! ```
+//!
+//! * `read` runs on the game's thread, once a tick, while the element is in the HUD and the
+//!   player in a world. It asks the game with [`client::world`], and `None` hides the element.
+//! * `preview` stands in for it in the editor, so that there is something to arrange. It is
+//!   not needed: the editor shows a box with the name then.
+//! * `render` runs on the thread of the GUI, for every frame while something moves. It cannot
+//!   ask the game, and only runs again once the data or the settings are others.
+//!
+//! What the client itself has, like the modules, is in the [`HudContext`].
 //!
 //! The parts of `#[component]`:
 //! * `at(Left = 15, Top = 15)`: the anchors and the distance to them until it is moved
@@ -32,36 +51,34 @@
 //! The description comes from the `///` comment, and `Config`, `Debug`, `Clone` and
 //! `PartialEq` are derived.
 //!
-//! The game sends a [`HudState`] whenever something changed. Items and faces are drawn by the
-//! game: the view leaves room for them and tells where, with [`Pictures`].
+//! Items and faces are drawn by the game: `cx.picture(..)` leaves room for them, and the view
+//! tells where with [`Pictures`].
 
+mod component;
 pub mod components;
-mod sample;
 mod tint;
 
-use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::LazyLock;
+use std::collections::BTreeMap;
 
 use client::hud::{
-    HorizontalAnchor, HudState, Notification, Picture, Placement, RichText, Settings, Shown,
-    VerticalAnchor,
+    Element, HorizontalAnchor, HudModule, HudState, Notification, Picture, Placement, RichText,
+    Shown, TabGuiState, VerticalAnchor,
 };
 use configuration::Color;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Div, Entity, FontWeight, HighlightStyle, Hsla,
-    IntoElement, ParentElement, Pixels, Render, StrikethroughStyle, Styled, StyledText, TextRun,
-    UnderlineStyle, Window, canvas, div, font, hsla, px, relative, rgba,
+    IntoElement, ParentElement, Pixels, Render, SharedString, StrikethroughStyle, Styled,
+    StyledText, TextRun, UnderlineStyle, Window, canvas, div, font, hsla, px, relative, rgba,
 };
 use gpui_component::{Icon, h_flex};
-use module::__private::inventory;
 
 use crate::motion::Motion;
 use crate::platform::{FONT, Pictures};
 use crate::theme::Palette;
 use crate::{Look, PlacedPicture};
 
+pub(crate) use component::{Component, HudContent, Renderer};
 pub(crate) use macros::component;
 pub(crate) use tint::Tint;
 
@@ -78,7 +95,7 @@ const TEXT_SIZE: f32 = 14.0;
 /// What the HUD shows, for its view and the editor.
 pub(crate) struct HudModel {
     /// As the game has it. `None` while the HUD is off.
-    state: Option<HudState>,
+    content: Option<HudContent>,
     pub(crate) palette: Palette,
     /// Whether elements show that are empty.
     is_editing: bool,
@@ -100,7 +117,7 @@ pub(crate) struct Places {
 impl HudModel {
     pub(crate) fn new(look: Look, cx: &mut Context<Self>) -> Self {
         Self {
-            state: None,
+            content: None,
             palette: Palette::new(look.accent),
             is_editing: false,
             moved: None,
@@ -110,11 +127,11 @@ impl HudModel {
     }
 
     pub(crate) fn state(&self) -> Option<&HudState> {
-        self.state.as_ref()
+        self.content.as_ref().map(|content| &content.state)
     }
 
-    pub(crate) fn set_state(&mut self, state: Option<Box<HudState>>, cx: &mut Context<Self>) {
-        self.state = state.map(|state| *state);
+    pub(crate) fn set_content(&mut self, content: Option<HudContent>, cx: &mut Context<Self>) {
+        self.content = content;
         if !self.is_held {
             self.settle();
         }
@@ -145,8 +162,8 @@ impl HudModel {
     /// Forgets where the element was dropped, if the game knows.
     fn settle(&mut self) {
         self.moved.take_if(|(path, placement)| {
-            let place = self.state.as_mut();
-            let place = place.and_then(|state| state.elements.element_mut(path));
+            let place = self.content.as_mut();
+            let place = place.and_then(|content| content.state.elements.element_mut(path));
             place.is_none_or(|element| element.placement == *placement)
         });
     }
@@ -160,18 +177,14 @@ impl HudModel {
     }
 
     /// What to show now.
-    fn shown_state(&self) -> Option<HudState> {
-        let mut state = self.state.clone()?;
+    fn shown_content(&self) -> Option<HudContent> {
+        let mut content = self.content.clone()?;
         if let Some((path, placement)) = &self.moved
-            && let Some(element) = state.elements.element_mut(path)
+            && let Some(element) = content.state.elements.element_mut(path)
         {
             element.placement = *placement;
         }
-        if self.is_editing {
-            sample::fill(&mut state);
-        }
-        // There is nothing to say about nobody.
-        state.data.player.is_some().then_some(state)
+        Some(content)
     }
 }
 
@@ -185,7 +198,8 @@ pub(crate) struct HudView {
 
 /// What a component needs to draw itself.
 pub(crate) struct HudContext<'a> {
-    pub(crate) state: &'a HudState,
+    pub(crate) modules: &'a [HudModule],
+    pub(crate) tab_gui: &'a TabGuiState,
     notifications: &'a [(Notification, bool)],
     pub(crate) palette: Palette,
     pictures: &'a Pictures,
@@ -195,39 +209,6 @@ pub(crate) struct HudContext<'a> {
     /// The editor is open. What is empty should show something to grab.
     pub(crate) is_editing: bool,
 }
-
-/// A part of the HUD; see [the module](self).
-pub(crate) trait Component: Settings {
-    /// `None` if there is nothing to show.
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement>;
-}
-
-type Draw = fn(&dyn Settings, &mut HudContext<'_>) -> Option<AnyElement>;
-
-/// How a component is drawn. `#[component]` registers it.
-pub(crate) struct Renderer {
-    component: TypeId,
-    draw: Draw,
-}
-
-inventory::collect!(Renderer);
-
-impl Renderer {
-    pub(crate) const fn of<T: Component>() -> Self {
-        Self {
-            component: TypeId::of::<T>(),
-            draw: |settings, cx| {
-                let content = settings.get::<T>()?.render(cx)?;
-                Some(content.into_any_element())
-            },
-        }
-    }
-}
-
-static RENDERERS: LazyLock<HashMap<TypeId, Draw>> = LazyLock::new(|| {
-    let renderers = inventory::iter::<Renderer>.into_iter();
-    renderers.map(|it| (it.component, it.draw)).collect()
-});
 
 impl HudView {
     pub(crate) fn new(model: Entity<HudModel>, pictures: Pictures, cx: &mut Context<Self>) -> Self {
@@ -262,10 +243,10 @@ impl Render for HudView {
         self.pictures.clear();
         let model = self.model.read(cx);
         let (palette, is_editing, places) = (model.palette, model.is_editing, model.places.clone());
-        let state = model.shown_state();
+        let content = model.shown_content();
         places.update(cx, |places, cx| {
             let scale = window.scale_factor();
-            let shown = state.as_ref().map(|state| state.elements.shown());
+            let shown = content.as_ref().map(|it| it.state.elements.shown());
             let is_shown = |path: &String| {
                 let mut shown = shown.iter().flatten();
                 shown.any(|element| element.path == *path)
@@ -278,15 +259,17 @@ impl Render for HudView {
                 cx.notify();
             }
         });
-        let Some(state) = state else {
+        let Some(content) = content else {
             self.motion.clear();
             self.notifications.clear();
             return div().into_any_element();
         };
         self.motion.next_frame();
-        self.sync_notifications(&state);
+        let state = &content.state;
+        self.sync_notifications(state);
         let mut context = HudContext {
-            state: &state,
+            modules: &state.modules,
+            tab_gui: &state.tab_gui,
             notifications: &self.notifications,
             palette,
             pictures: &self.pictures,
@@ -298,13 +281,11 @@ impl Render for HudView {
         let shown = state.elements.shown().into_iter();
         let elements: Vec<_> = shown
             .filter_map(|shown| {
-                let settings = &*shown.element.settings;
-                let draw = RENDERERS.get(&(settings as &dyn Any).type_id())?;
-                Some(placed(
-                    draw(settings, &mut context)?,
-                    &shown,
-                    places.clone(),
-                ))
+                let Element { info, settings, .. } = shown.element;
+                let element = content.render(&shown.path, &**settings, &mut context);
+                let element =
+                    element.or_else(|| is_editing.then(|| context.placeholder(info.name)))?;
+                Some(placed(element, &shown, places.clone()))
             })
             .collect();
         div()
@@ -373,6 +354,17 @@ fn placed(content: AnyElement, shown: &Shown<'_>, places: Entity<Places>) -> Any
 }
 
 impl HudContext<'_> {
+    /// What the editor shows of an element that shows nothing, so that it can be grabbed.
+    fn placeholder(&self, text: impl Into<SharedString>) -> AnyElement {
+        card()
+            .px_3()
+            .py_2()
+            .whitespace_nowrap()
+            .text_color(self.palette.muted)
+            .child(text.into())
+            .into_any_element()
+    }
+
     /// Room for something the game draws, with this width and height.
     fn picture(&self, picture: Picture, size: f32) -> Div {
         let pictures = self.pictures.clone();

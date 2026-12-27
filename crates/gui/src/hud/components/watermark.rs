@@ -12,20 +12,19 @@ pub struct Watermark {
 }
 
 impl Component for Watermark {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        let text = match self.text.trim() {
-            // So that it can still be grabbed.
-            "" if cx.is_editing => "Watermark",
-            "" => return None,
-            text => text,
-        };
-        let content = div()
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        (!self.text.trim().is_empty()).then_some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
+        div()
             .whitespace_nowrap()
             .text_size(px(30.0))
             .line_height(px(36.0))
             .font_weight(FontWeight::BOLD)
             .text_color(self.tint.color(cx.palette))
-            .child(text.to_owned());
-        Some(content)
+            .child(self.text.trim().to_owned())
     }
 }

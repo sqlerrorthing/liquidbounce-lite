@@ -1,4 +1,4 @@
-use client::hud::CaptionDirection;
+use client::hud::{Caption, CaptionDirection, captions};
 use gpui::prelude::FluentBuilder;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use gpui_component::{Icon, h_flex, v_flex};
@@ -10,12 +10,22 @@ use crate::hud::{Component, HudContext, card, component, rich};
 pub struct ClosedCaptions {}
 
 impl Component for ClosedCaptions {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    type Data = Vec<Caption>;
+
+    fn read(&self) -> Option<Vec<Caption>> {
+        Some(captions::current()).filter(|captions| !captions.is_empty())
+    }
+
+    fn preview(&self) -> Option<Vec<Caption>> {
+        Some(vec![Caption {
+            text: "Footsteps".into(),
+            direction: Some(CaptionDirection::Right),
+            brightness: 255,
+        }])
+    }
+
+    fn render(&self, captions: &Vec<Caption>, cx: &mut HudContext<'_>) -> impl IntoElement {
         let palette = cx.palette;
-        let captions = &cx.state.data.captions;
-        if captions.is_empty() {
-            return None;
-        }
         let rows = captions.iter().map(|caption| {
             let arrow = |direction: CaptionDirection| {
                 let icon = match direction {
@@ -40,10 +50,9 @@ impl Component for ClosedCaptions {
                 .child(rich(&caption.text))
                 .child(arrow(CaptionDirection::Right))
         });
-        let content = card()
+        card()
             .px_2()
             .py_1p5()
-            .child(v_flex().gap(px(2.0)).children(rows));
-        Some(content)
+            .child(v_flex().gap(px(2.0)).children(rows))
     }
 }

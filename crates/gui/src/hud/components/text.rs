@@ -1,3 +1,5 @@
+use client::DVec3;
+use client::world::{Game, Level, LocalPlayer};
 use configuration::{Color, Config, Toggleable};
 use gpui::prelude::FluentBuilder;
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px, relative};
@@ -22,16 +24,16 @@ pub struct Text {
 }
 
 impl Component for Text {
+    /// The text with its values.
+    type Data = String;
+
+    fn read(&self) -> Option<String> {
+        let text = fill(&self.text, value);
+        (!text.trim().is_empty()).then_some(text)
+    }
+
     #[allow(clippy::cast_precision_loss)]
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        let player = cx.state.data.player.as_ref();
-        let text = player.map_or_else(|| self.text.clone(), |it| it.fill(&self.text));
-        // So that it can still be grabbed.
-        let text = if text.trim().is_empty() && cx.is_editing {
-            "Text".to_owned()
-        } else {
-            text
-        };
+    fn render(&self, text: &String, _: &mut HudContext<'_>) -> impl IntoElement {
         let line = || {
             let mut line = div()
                 .whitespace_nowrap()
@@ -51,11 +53,10 @@ impl Component for Text {
                 .top(px(self.shadow.offset_y as f32))
                 .text_color(color(self.shadow.color))
         });
-        let content = div()
+        div()
             .relative()
             .children(shadow)
-            .child(line().relative().text_color(color(self.color)));
-        Some(content)
+            .child(line().relative().text_color(color(self.color)))
     }
 }
 
@@ -67,4 +68,95 @@ pub struct Shadow {
     pub offset_y: i32,
     #[config(default = Color::rgb(0, 0, 0))]
     pub color: Color,
+}
+
+/// The value called `name`, like `health` or `position.x`, as it is in the game now.
+fn value(name: &str) -> Option<String> {
+    let player = LocalPlayer::get()?;
+    let vector = |vector: DVec3, axis: &str| {
+        Some(number(match axis {
+            "x" => vector.x,
+            "y" => vector.y,
+            "z" => vector.z,
+            _ => return None,
+        }))
+    };
+    if let Some((name, axis)) = name.split_once('.') {
+        return match name {
+            "position" => vector(player.position(), axis),
+            "block_position" => vector(player.position().floor(), axis),
+            "velocity" => vector(player.velocity(), axis),
+            _ => None,
+        };
+    }
+    let float = |value: f32| number(value.into());
+    Some(match name {
+        "name" | "username" => player.name(),
+        "dimension" => Level::get()?.dimension(),
+        "game_mode" => player.game_mode(),
+        "yaw" => float(player.yaw()),
+        "pitch" => float(player.pitch()),
+        // Blocks per second, without falling.
+        "speed" => {
+            let velocity = player.velocity();
+            number(velocity.x.hypot(velocity.z) * 20.0)
+        }
+        "health" => float(player.health()),
+        "max_health" => float(player.max_health()),
+        "absorption" => float(player.absorption()),
+        "armor" => player.armor().to_string(),
+        "food" => player.food().to_string(),
+        "air" => player.air().to_string(),
+        "level" => player.experience_level().to_string(),
+        "ping" => player.ping().to_string(),
+        "fps" => Game::fps().to_string(),
+        _ => return None,
+    })
+}
+
+/// Puts values in place of their names in braces: `{fps} FPS`.
+fn fill(text: &str, value: impl Fn(&str) -> Option<String>) -> String {
+    let mut filled = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        filled.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find('}');
+        match end.and_then(|end| Some((end, value(&rest[1..end])?))) {
+            Some((end, value)) => {
+                filled.push_str(&value);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                filled.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    filled + rest
+}
+
+fn number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_are_put_into_a_text() {
+        let value = |name: &str| (name == "fps").then(|| "144".to_owned());
+        for (text, expected) in [
+            ("{fps} FPS", "144 FPS"),
+            ("{what} {fps", "{what} {fps"),
+            ("{{fps}}", "{144}"),
+        ] {
+            assert_eq!(fill(text, value), expected);
+        }
+    }
 }

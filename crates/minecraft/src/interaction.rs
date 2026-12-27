@@ -11,7 +11,6 @@ use patchit::jni::refs::Reference;
 use patchit::{Env, Result};
 
 use crate::actions::send;
-use crate::hud;
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::core::component::{DataComponentGetter, DataComponents};
@@ -251,9 +250,12 @@ pub fn may_attack(env: &mut Env, entity: &Entity) -> Result<bool> {
     if event.cancelled {
         return Ok(false);
     }
-    if is_enemy(&world::Entity::new(env, entity)?) {
+    let entity = world::Entity::new(env, entity)?;
+    if is_enemy(&entity) {
         Client::get().combat().attacked();
-        hud::attacked(env, entity)?;
+        if let Some(player) = world::LocalPlayer::get() {
+            player.set_target(&entity);
+        }
     }
     Ok(true)
 }

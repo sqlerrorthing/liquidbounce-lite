@@ -1,45 +1,46 @@
-//! Reads what the HUD shows from the game, and draws it: a picture from the [`gui`], and over
-//! it what only the game can draw, like items.
+//! Has the [`gui`] draw the HUD, and draws over it what only the game can, like items. What
+//! the components show of the game they read themselves.
 //!
 //! All of this runs on the game's thread.
-
-mod data;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use bindings::{IntoJava, JavaObject};
 use client::Client;
-use client::hud::{HudData, HudState, Picture, Settings};
+use client::hud::{HudState, Picture, Settings};
 use client::modules::render::Hud as HudModule;
+use client::world::{self, LocalPlayer};
 use gui::{Gui, PlacedPicture};
 use patchit::Result;
 use patchit::jni::objects::JObject;
 use patchit::prelude::*;
 
-use crate::click_gui::{self, Renderer, picture_size};
-use crate::java::Matrix3x2fStack;
+use crate::click_gui::{Renderer, picture_size};
+use crate::java::{JavaList, Matrix3x2fStack, java};
 use crate::net::minecraft::client::Minecraft;
 use crate::net::minecraft::client::gui::components::PlayerFaceExtractor;
+use crate::net::minecraft::client::gui::screens::inventory::{
+    AbstractContainerScreen, ContainerScreen,
+};
 use crate::net::minecraft::client::gui::{Font, GuiGraphicsExtractor};
 use crate::net::minecraft::client::player::AbstractClientPlayer;
 use crate::net::minecraft::client::renderer::RenderPipelines;
 use crate::net::minecraft::core::registries::BuiltInRegistries;
+use crate::net::minecraft::network::chat::contents::TranslatableContents;
 use crate::net::minecraft::resources::Identifier;
 use crate::net::minecraft::world::Container;
 use crate::net::minecraft::world::entity::player::Player;
-use crate::net::minecraft::world::entity::{Entity, EquipmentSlot, LivingEntity};
+use crate::net::minecraft::world::entity::{EquipmentSlot, LivingEntity};
+use crate::net::minecraft::world::inventory::{AbstractContainerMenu, Slot};
 use crate::net::minecraft::world::item::ItemStack;
 use crate::net::minecraft::world::level::ItemLike;
 use crate::player::local_player;
-
-pub(crate) use data::{caption_arrow, caption_text, clear_captions};
 
 /// The size of an item in the game's GUI.
 const ITEM_SIZE: f32 = 16.0;
 /// And of the icon of an effect.
 const EFFECT_SIZE: i32 = 18;
-/// How long someone who was attacked is the target.
-const TARGET_TICKS: u32 = 20;
 
 /// Whether the HUD shows the component `T`, in place of what the game has.
 pub(crate) fn replaces<T: Settings>() -> bool {
@@ -48,26 +49,16 @@ pub(crate) fn replaces<T: Settings>() -> bool {
         .is_running_and(|hud: &HudModule| hud.elements.shows::<T>())
 }
 
-/// The player attacks an enemy.
-pub(crate) fn attacked(env: &mut Env, entity: &Entity) -> Result<()> {
-    let entity = env.new_local_ref(entity)?;
-    let Ok(target) = env.cast_local::<LivingEntity>(entity) else {
-        return Ok(());
-    };
-    let target = env.new_global_ref(&target)?;
-    click_gui::with(|overlay| {
-        *overlay.hud.target.borrow_mut() = Some((target, TARGET_TICKS));
-        Ok(())
+/// `None` while there is no HUD, or nobody to have it.
+fn state(env: &mut Env) -> Result<Option<HudState>> {
+    Ok(match local_player(env)? {
+        Some(_) => HudState::read(Client::get().modules()),
+        None => None,
     })
 }
 
 /// The game's side of the HUD.
 pub(crate) struct HudLayer {
-    /// As it was in the last tick.
-    data: RefCell<HudData>,
-    is_new: Cell<bool>,
-    /// Who was attacked last, and for how many ticks more that counts.
-    target: RefCell<Option<(Global<LivingEntity<'static>>, u32)>>,
     /// What was in the ender chest when it was open.
     ender_chest: RefCell<Vec<Global<ItemStack<'static>>>>,
     /// Items that are shown with a count, by their identifier.
@@ -81,9 +72,6 @@ pub(crate) struct HudLayer {
 impl Default for HudLayer {
     fn default() -> Self {
         Self {
-            data: RefCell::default(),
-            is_new: Cell::default(),
-            target: RefCell::default(),
             ender_chest: RefCell::default(),
             items: RefCell::default(),
             renderer: RefCell::new(Ok(None)),
@@ -94,39 +82,19 @@ impl Default for HudLayer {
 }
 
 impl HudLayer {
-    /// Looks at the game, once for each tick.
-    pub(crate) fn tick(&self, env: &mut Env, minecraft: &Minecraft) -> Result<()> {
-        if let Some((_, ticks)) = &mut *self.target.borrow_mut() {
-            *ticks = ticks.saturating_sub(1);
-        }
-        self.target.borrow_mut().take_if(|(_, ticks)| *ticks == 0);
+    /// Has the components look at the game, once for each tick.
+    pub(crate) fn tick(&self, env: &mut Env, minecraft: &Minecraft, gui: &Gui) -> Result<()> {
         if local_player(env)?.is_none() {
             // Nothing of the last world is kept.
-            *self.target.borrow_mut() = None;
             self.ender_chest.borrow_mut().clear();
         }
         self.look_into_ender_chest(env, minecraft)?;
-
-        let elements = {
-            let hud = Client::get().modules().get::<HudModule>();
-            hud.filter(|hud| hud.is_running())
-                .and_then(|hud| Some(hud.read()?.elements.clone()))
-        };
-        let data = match elements {
-            Some(elements) => {
-                let target = self.target.borrow();
-                let target = target.as_ref().map(|(target, _)| &**target);
-                env.with_local_frame(64, |env| data::read(env, minecraft, &elements, target))?
-            }
-            None => HudData::default(),
-        };
-        *self.data.borrow_mut() = data;
-        self.is_new.set(true);
+        gui.tick_hud(state(env)?);
         Ok(())
     }
 
-    /// Tells the GUI what to show, and has it draw. Called for every frame; `is_edited`
-    /// while the user may change something at any time.
+    /// Has the GUI draw the HUD. Called for every frame; `is_edited` while the user may
+    /// change something at any time.
     pub(crate) fn frame(
         &self,
         env: &mut Env,
@@ -134,9 +102,8 @@ impl HudLayer {
         gui: &Gui,
         is_edited: bool,
     ) -> Result<()> {
-        if self.is_new.replace(false) || is_edited {
-            let data = self.data.borrow().clone();
-            gui.set_hud(HudState::read(Client::get().modules(), data));
+        if is_edited {
+            gui.update_hud(state(env)?);
         }
         let window = minecraft.get_window(env)?;
         let (width, height) = picture_size(env, &window)?;
@@ -235,7 +202,7 @@ impl HudLayer {
                     .get_item(env, i32::from(*slot))?
             }
             Picture::Armor(slot) => {
-                let slot = armor_slot(env, *slot)?;
+                let slot = slot.into_java(env)?;
                 player.get_item_by_slot(env, &slot)?
             }
             Picture::OffHand => {
@@ -246,14 +213,11 @@ impl HudLayer {
                 Some(stack) => env.new_local_ref(stack)?,
                 None => return Ok(()),
             },
-            Picture::TargetArmor(slot) => match &*self.target.borrow() {
-                Some((target, _)) => {
-                    let slot = armor_slot(env, *slot)?;
-                    target.get_item_by_slot(env, &slot)?
-                }
+            Picture::TargetArmor(slot) => match target().and_then(|it| it.armor_item(*slot)) {
+                Some(item) => env.new_local_ref(item.java())?,
                 None => return Ok(()),
             },
-            Picture::TargetFace => return self.face(env, graphics),
+            Picture::TargetFace => return face(env, graphics),
             Picture::Item { id, count } => {
                 let Some(stack) = self.item(env, id)? else {
                     return Ok(());
@@ -296,23 +260,6 @@ impl HudLayer {
         Ok(())
     }
 
-    fn face(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
-        let target = self.target.borrow();
-        let Some((target, _)) = &*target else {
-            return Ok(());
-        };
-        let target = env.new_local_ref(target)?;
-        if let Ok(player) = env.cast_local::<AbstractClientPlayer>(target) {
-            let skin = player.get_skin(env)?;
-            #[allow(clippy::cast_possible_truncation)]
-            let size = ITEM_SIZE as i32;
-            PlayerFaceExtractor::extract_render_state_gui_graphics_extractor_player_skin_int_int_int(
-                env, graphics, &skin, 0, 0, size,
-            )?;
-        }
-        Ok(())
-    }
-
     /// One item with this identifier, `None` if the game does not know it.
     fn item(&self, env: &mut Env, id: &str) -> Result<Option<Global<ItemStack<'static>>>> {
         if let Some(stack) = self.items.borrow().get(id) {
@@ -336,18 +283,63 @@ impl HudLayer {
 
     /// The client only knows what is in there while it is open.
     fn look_into_ender_chest(&self, env: &mut Env, minecraft: &Minecraft) -> Result<()> {
-        if let Some(stacks) = data::open_ender_chest(env, minecraft)? {
+        if let Some(stacks) = open_ender_chest(env, minecraft)? {
             *self.ender_chest.borrow_mut() = stacks;
         }
         Ok(())
     }
 }
 
-fn armor_slot<'local>(env: &mut Env<'local>, slot: u8) -> Result<EquipmentSlot<'local>> {
-    Ok(match slot {
-        0 => EquipmentSlot::head(env)?,
-        1 => EquipmentSlot::chest(env)?,
-        2 => EquipmentSlot::legs(env)?,
-        _ => EquipmentSlot::feet(env)?,
-    })
+fn target() -> Option<world::Entity> {
+    LocalPlayer::get()?.target()
+}
+
+fn face(env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
+    let Some(target) = target() else {
+        return Ok(());
+    };
+    let target = target.java();
+    if let Some(player) = java!(env, target.try_to::<AbstractClientPlayer>()) {
+        let skin = player.get_skin(env)?;
+        #[allow(clippy::cast_possible_truncation)]
+        let size = ITEM_SIZE as i32;
+        PlayerFaceExtractor::extract_render_state_gui_graphics_extractor_player_skin_int_int_int(
+            env, graphics, &skin, 0, 0, size,
+        )?;
+    }
+    Ok(())
+}
+
+/// Copies of what is in the ender chest, if it is open.
+fn open_ender_chest(
+    env: &mut Env,
+    minecraft: &Minecraft,
+) -> Result<Option<Vec<Global<ItemStack<'static>>>>> {
+    const SIZE: i32 = 27;
+    let screen = minecraft.gui(env)?.screen(env)?;
+    if screen.is_null() {
+        return Ok(None);
+    }
+    let title = screen.get_title(env)?.get_contents(env)?;
+    let Ok(title) = env.cast_local::<TranslatableContents>(title) else {
+        return Ok(None);
+    };
+    if title.get_key(env)?.try_to_string(env)? != "container.enderchest" {
+        return Ok(None);
+    }
+    let Ok(screen) = env.cast_local::<ContainerScreen>(screen) else {
+        return Ok(None);
+    };
+    let menu = AsRef::<AbstractContainerScreen>::as_ref(&screen).get_menu(env)?;
+    let slots = env.cast_local::<AbstractContainerMenu>(menu)?.slots(env)?;
+    let slots = env.cast_local::<JavaList>(slots)?;
+    let mut stacks = Vec::new();
+    for index in 0..SIZE.min(slots.size(env)?) {
+        stacks.push(env.with_local_frame(16, |env| {
+            let slot = slots.get(env, index)?;
+            let stack = env.cast_local::<Slot>(slot)?.get_item(env)?.copy(env)?;
+            Ok::<_, patchit::Error>(env.new_global_ref(&stack)?)
+        })?);
+    }
+    Ok(Some(stacks))
 }

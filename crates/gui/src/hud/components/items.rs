@@ -1,6 +1,8 @@
 use std::ops::Range;
 
 use client::hud::Picture;
+use client::item::ArmorSlot;
+use client::world::LocalPlayer;
 use configuration::Config;
 use gpui::{IntoElement, ParentElement, Styled, px};
 use gpui_component::{h_flex, v_flex};
@@ -18,15 +20,20 @@ pub struct ArmorItems {
 }
 
 impl Component for ArmorItems {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        let items = (0..4).map(|slot| cx.picture(Picture::Armor(slot), ITEM));
-        let content = match self.layout {
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
+        let items = ArmorSlot::ALL.map(|slot| cx.picture(Picture::Armor(slot), ITEM));
+        match self.layout {
             Direction::Vertical => v_flex(),
             Direction::Horizontal => h_flex(),
         }
         .gap(px(2.0))
-        .children(items);
-        Some(content)
+        .children(items)
     }
 }
 
@@ -41,8 +48,14 @@ pub enum Direction {
 pub struct Inventory {}
 
 impl Component for Inventory {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        Some(grid(cx, 9, 9..36, Picture::Inventory))
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
+        grid(cx, 9, 9..36, Picture::Inventory)
     }
 }
 
@@ -51,8 +64,14 @@ impl Component for Inventory {
 pub struct CraftingInventory {}
 
 impl Component for CraftingInventory {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        Some(grid(cx, 2, 0..4, Picture::Crafting))
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
+        grid(cx, 2, 0..4, Picture::Crafting)
     }
 }
 
@@ -61,8 +80,14 @@ impl Component for CraftingInventory {
 pub struct EnderChestInventory {}
 
 impl Component for EnderChestInventory {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        Some(grid(cx, 9, 0..27, Picture::EnderChest))
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
+        grid(cx, 9, 0..27, Picture::EnderChest)
     }
 }
 
@@ -99,36 +124,46 @@ pub struct InventoryStatistics {
 }
 
 impl Component for InventoryStatistics {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        let items: Vec<_> = self
-            .items
-            .iter()
-            .map(|item| {
-                if item.contains(':') {
-                    item.clone()
-                } else {
-                    format!("minecraft:{item}")
-                }
-            })
-            .map(|id| {
-                let count = cx.state.data.items.get(&id).copied().unwrap_or(0);
-                Picture::Item { id, count }
-            })
-            .filter(|picture| {
-                let is_empty = matches!(picture, Picture::Item { count: 0, .. });
-                self.show_empty || cx.is_editing || !is_empty
-            })
+    /// Identifiers, and how many there are.
+    type Data = Vec<(String, u32)>;
+
+    fn read(&self) -> Option<Vec<(String, u32)>> {
+        let items = LocalPlayer::get()?.items();
+        let items: Vec<_> = items.iter().map(|it| (it.id(), it.count())).collect();
+        let counts = self.identifiers().map(|id| {
+            let same = items.iter().filter(|(other, _)| *other == id);
+            let count = same.map(|(_, count)| count).sum();
+            (id, count)
+        });
+        let counts: Vec<_> = counts
+            .filter(|(_, count)| self.show_empty || *count > 0)
             .collect();
-        if items.is_empty() {
-            return None;
-        }
+        (!counts.is_empty()).then_some(counts)
+    }
+
+    fn preview(&self) -> Option<Vec<(String, u32)>> {
+        let counts: Vec<_> = self.identifiers().map(|id| (id, 1)).collect();
+        (!counts.is_empty()).then_some(counts)
+    }
+
+    fn render(&self, items: &Vec<(String, u32)>, cx: &mut HudContext<'_>) -> impl IntoElement {
         let columns = self.row_length.max(1) as usize;
         let rows = items.chunks(columns).map(|row| {
-            h_flex()
-                .gap(px(2.0))
-                .children(row.iter().map(|item| cx.picture(item.clone(), ITEM)))
+            let row = row.iter().map(|(id, count)| {
+                let (id, count) = (id.clone(), *count);
+                cx.picture(Picture::Item { id, count }, ITEM)
+            });
+            h_flex().gap(px(2.0)).children(row)
         });
-        let content = v_flex().gap(px(2.0)).children(rows.collect::<Vec<_>>());
-        Some(content)
+        v_flex().gap(px(2.0)).children(rows)
+    }
+}
+
+impl InventoryStatistics {
+    fn identifiers(&self) -> impl Iterator<Item = String> {
+        self.items.iter().map(|item| match item.contains(':') {
+            true => item.clone(),
+            false => format!("minecraft:{item}"),
+        })
     }
 }

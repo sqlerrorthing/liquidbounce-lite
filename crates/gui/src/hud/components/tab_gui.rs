@@ -10,17 +10,23 @@ use crate::theme::{category_icon, mix};
 pub struct TabGui {}
 
 impl Component for TabGui {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
         let palette = cx.palette;
-        let state = &cx.state.tab_gui;
+        let state = cx.tab_gui;
         let modules = || {
-            let modules = cx.state.modules.iter();
+            let modules = cx.modules.iter();
             modules.filter(|module| TabGuiState::lists(module.category))
         };
         let mut categories: Vec<_> = modules().map(|module| module.category).collect();
         categories.sort_unstable();
         categories.dedup();
-        let current = *categories.get(state.category)?;
+        let current = categories.get(state.category);
 
         let row = |id: String, is_selected: bool, is_on: bool| {
             let selected = cx.motion.switch(&id, is_selected, cx.window);
@@ -49,7 +55,7 @@ impl Component for TabGui {
             .fold("tab-modules", state.module.is_some(), cx.window);
         let list = (open > 0.0).then(|| {
             let rows = modules()
-                .filter(|module| module.category == current)
+                .filter(|module| Some(&module.category) == current)
                 .enumerate()
                 .map(|(index, module)| {
                     row(
@@ -67,7 +73,7 @@ impl Component for TabGui {
                 .left(px(-10.0) * (1.0 - open))
                 .child(v_flex().gap(px(2.0)).children(rows.collect::<Vec<_>>()))
         });
-        let content = h_flex()
+        h_flex()
             .items_start()
             .gap_1p5()
             .text_size(px(13.0))
@@ -77,7 +83,6 @@ impl Component for TabGui {
                     .w(px(135.0))
                     .child(v_flex().gap(px(2.0)).children(tabs)),
             )
-            .children(list);
-        Some(content)
+            .children(list)
     }
 }

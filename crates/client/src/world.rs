@@ -26,15 +26,20 @@
 //! Without the game, as in tests, there is no player. What the player shall do is an
 //! [action](crate::action).
 
+mod effect;
 mod entity;
+mod game;
 mod item;
 mod player;
+mod sidebar;
 pub mod simulation;
+mod text;
 
 use bindings::net::minecraft;
 use bindings::net::minecraft::client::Minecraft;
 use bindings::net::minecraft::client::multiplayer::ClientLevel;
 use bindings::net::minecraft::world::InteractionHand;
+use bindings::net::minecraft::world::entity::EquipmentSlot;
 use bindings::net::minecraft::world::entity::player::Input;
 use bindings::net::minecraft::world::level::{
     BlockGetter, ClipContext, ClipContext_Block, ClipContext_Fluid,
@@ -44,14 +49,21 @@ use bindings::net::minecraft::world::phys::{
 };
 use bindings::{Env, IntoJava, Result, java_enum, java_object, java_struct};
 
-use crate::item::Hand;
+use crate::item::{ArmorSlot, Hand};
 use crate::{Aabb, DVec3, DirectionalInput, Rotation};
 
+pub use effect::Effect;
 pub use entity::Entity;
+pub use game::{Game, Key};
 pub use item::{HeldItem, WeaponKind, enchantment_level};
 pub use player::{AttackRange, Crosshair, LocalPlayer, NO_COOLDOWN_SPEED, player_view};
+pub use sidebar::Sidebar;
 
 java_enum! { Hand => InteractionHand { Main = main_hand, Off = off_hand } }
+
+java_enum! {
+    ArmorSlot => EquipmentSlot { Head = head, Chest = chest, Legs = legs, Feet = feet }
+}
 
 java_struct! {
     Aabb => AABB::new_double_double_double_double_double_double {
@@ -98,6 +110,11 @@ impl Level {
     /// The entity with an id, if it still exists.
     pub fn entity(&self, id: i32) -> Option<Entity> {
         self.get_entity(id)
+    }
+
+    /// The identifier of the dimension, like `minecraft:overworld`.
+    pub fn dimension(&self) -> String {
+        self.dimension().identifier().to_string()
     }
 
     pub fn players(&self) -> Vec<Entity> {

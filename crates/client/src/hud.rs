@@ -5,10 +5,9 @@
 //! [`Hud`](crate::modules::render::Hud) module has their [`Elements`]: the settings and
 //! [`Placement`]s, without knowing the components.
 //!
-//! The game describes itself in [`HudData`], and together they are a [`HudState`]: all that
-//! is needed to draw the HUD, without the game.
+//! What components show of the game they read themselves, from [`crate::world`].
 
-mod data;
+pub mod captions;
 mod elements;
 mod notifications;
 mod placement;
@@ -17,16 +16,14 @@ mod tab_gui;
 
 use module::{Bind, Category, ModuleManager};
 
-pub use data::{
-    Caption, CaptionDirection, Effect, HudData, HudPlayer, HudTarget, Key, OverlayMessage,
-    Scoreboard,
-};
+pub use captions::{Caption, CaptionDirection};
 pub use elements::{ComponentInfo, Element, Elements, Settings, Shown};
 pub use notifications::{Notification, Notifications, Severity};
 pub use placement::{Grab, HorizontalAnchor, Moved, OFFSET_LIMIT, Placement, Rect, VerticalAnchor};
 pub use rich_text::{RichText, Span};
 pub use tab_gui::TabGuiState;
 
+use crate::item::ArmorSlot;
 use crate::modules::render::Hud;
 
 /// Something only the game can draw, as it has the models and textures.
@@ -34,15 +31,15 @@ use crate::modules::render::Hud;
 pub enum Picture {
     /// What is in a slot of the player's inventory, the hotbar first.
     Inventory(u8),
-    /// The player's armor, from the head to the feet.
-    Armor(u8),
+    /// The player's armor.
+    Armor(ArmorSlot),
     OffHand,
     /// The player's crafting grid.
     Crafting(u8),
     /// The ender chest as it was when the player looked into it last.
     EnderChest(u8),
-    /// The target's armor, from the head to the feet.
-    TargetArmor(u8),
+    /// The target's armor.
+    TargetArmor(ArmorSlot),
     /// The face of the target, if it is a player.
     TargetFace,
     /// So many of an item.
@@ -66,7 +63,7 @@ pub struct HudModule {
     pub bind: Bind,
 }
 
-/// All that decides how the HUD looks.
+/// The HUD, and what it shows of the client.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HudState {
     /// The size, 1 for a normal one.
@@ -75,12 +72,11 @@ pub struct HudState {
     pub modules: Vec<HudModule>,
     pub notifications: Vec<Notification>,
     pub tab_gui: TabGuiState,
-    pub data: HudData,
 }
 
 impl HudState {
     /// `None` while the HUD is off.
-    pub fn read(modules: &ModuleManager, data: HudData) -> Option<Self> {
+    pub fn read(modules: &ModuleManager) -> Option<Self> {
         let hud = modules.get::<Hud>()?;
         if !hud.is_running() {
             return None;
@@ -106,7 +102,6 @@ impl HudState {
                 })
                 .collect(),
             notifications: modules.bus().shared::<Notifications>().current(),
-            data,
         })
     }
 }

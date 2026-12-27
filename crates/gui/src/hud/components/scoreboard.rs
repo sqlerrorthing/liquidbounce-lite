@@ -1,3 +1,4 @@
+use client::world::{LocalPlayer, Sidebar};
 use configuration::{Config, MultiChoice};
 use gpui::prelude::FluentBuilder;
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, px};
@@ -13,9 +14,28 @@ pub struct Scoreboard {
 }
 
 impl Component for Scoreboard {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    type Data = Sidebar;
+
+    fn read(&self) -> Option<Sidebar> {
+        LocalPlayer::get()?.sidebar()
+    }
+
+    fn preview(&self) -> Option<Sidebar> {
+        Some(Sidebar {
+            title: "§6§lScoreboard".into(),
+            rows: vec![
+                ("Kills".into(), "§c12".into()),
+                ("Deaths".into(), "§c3".into()),
+            ],
+        })
+    }
+
+    fn render(
+        &self,
+        Sidebar { title, rows }: &Sidebar,
+        cx: &mut HudContext<'_>,
+    ) -> impl IntoElement {
         let palette = cx.palette;
-        let client::hud::Scoreboard { title, rows } = cx.state.data.scoreboard.as_ref()?;
         let shows = |part: ScoreboardPart| self.show.contains(part);
         let header = shows(ScoreboardPart::Header).then(|| {
             h_flex()
@@ -38,8 +58,7 @@ impl Component for Scoreboard {
             });
             v_flex().px_3().py_2().children(rows)
         });
-        let content = card().overflow_hidden().children(header).children(entries);
-        Some(content)
+        card().overflow_hidden().children(header).children(entries)
     }
 }
 

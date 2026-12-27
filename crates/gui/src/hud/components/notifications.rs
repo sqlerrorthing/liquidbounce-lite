@@ -21,10 +21,21 @@ pub struct Notifications {
 }
 
 impl Component for Notifications {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
         let palette = cx.palette;
-        let cards: Vec<_> = cx
-            .notifications
+        let sample = Notification::sample("Notification", "News show up here", Severity::Info);
+        let samples = [(sample, true)];
+        let shown = match cx.notifications {
+            [] if cx.is_editing => &samples,
+            shown => shown,
+        };
+        let cards: Vec<_> = shown
             .iter()
             .filter(|(notification, _)| self.severities.contains(notification.severity))
             .map(|(it, is_there)| {
@@ -83,8 +94,7 @@ impl Component for Notifications {
             })
             .collect();
         // The newest is at the bottom.
-        let cards = cards.into_iter().rev();
-        (cards.len() > 0).then(|| v_flex().w(px(300.0)).children(cards))
+        v_flex().w(px(300.0)).children(cards.into_iter().rev())
     }
 }
 

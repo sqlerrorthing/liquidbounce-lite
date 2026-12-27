@@ -47,7 +47,7 @@ use gpui::{
 use gpui_component::Root;
 use module::{Bind, DynModule, Input, InputAction, InputDevice, ModuleManager};
 
-use hud::{HudModel, HudView};
+use hud::{HudContent, HudModel, HudView};
 use model::Actions;
 use platform::{GamePlatform, Layer, Message, Pictures, Shared, Surface};
 use view::{ClickGui, Command};
@@ -110,7 +110,7 @@ pub struct PlacedPicture {
 enum Order {
     Menu(Command),
     /// `None` hides the HUD.
-    Hud(Option<Box<HudState>>),
+    Hud(Option<Box<HudContent>>),
 }
 
 struct Click {
@@ -137,7 +137,7 @@ pub struct Gui {
     modifiers: Cell<Modifiers>,
     click: RefCell<Option<Click>>,
     /// What the GUI thread knows.
-    hud: RefCell<Option<HudState>>,
+    hud: RefCell<Option<HudContent>>,
     hud_surface: Cell<Surface>,
 }
 
@@ -270,19 +270,38 @@ impl Gui {
         self.shared.output(layer).frame.lock().take()
     }
 
-    /// Changes what the HUD shows; `None` hides it.
-    pub fn set_hud(&self, state: Option<HudState>) {
+    /// To be called once a tick on the game's thread: the components of the HUD read what they
+    /// show. `None` hides the HUD.
+    pub fn tick_hud(&self, state: Option<HudState>) {
+        self.show_hud(state.map(|state| HudContent::read(state, self.is_editing())));
+    }
+
+    /// The same between two ticks, while the user may change something at any time. The game is
+    /// only read if the elements changed.
+    pub fn update_hud(&self, state: Option<HudState>) {
+        let content = state.map(|state| match &*self.hud.borrow() {
+            Some(last) => last.with_state(state, self.is_editing()),
+            None => HudContent::read(state, self.is_editing()),
+        });
+        self.show_hud(content);
+    }
+
+    fn show_hud(&self, content: Option<HudContent>) {
         let mut hud = self.hud.borrow_mut();
-        if *hud != state {
-            self.order(Order::Hud(state.clone().map(Box::new)));
-            *hud = state;
+        if *hud != content {
+            self.order(Order::Hud(content.clone().map(Box::new)));
+            *hud = content;
         }
     }
 
     /// To be called for each frame of the game with the size of its window, before
     /// [`Self::frame`]. Has the HUD draw if needed.
     pub fn hud_frame(&self, width: u32, height: u32) {
-        let scale = self.hud.borrow().as_ref().map_or(1.0, |hud| hud.scale);
+        let scale = self
+            .hud
+            .borrow()
+            .as_ref()
+            .map_or(1.0, |hud| hud.state.scale);
         let surface = hud_surface((width, height), scale);
         if self.hud_surface.replace(surface) != surface {
             self.send(Message::Resize(Layer::Hud, surface));
@@ -557,8 +576,8 @@ fn run(
                         Order::Menu(command) => window.update(cx, |_, window, cx| {
                             gui.update(cx, |gui, cx| gui.handle(command, window, cx));
                         })?,
-                        Order::Hud(state) => cx.update(|cx| {
-                            hud.update(cx, |hud, cx| hud.set_state(state, cx));
+                        Order::Hud(content) => cx.update(|cx| {
+                            hud.update(cx, |hud, cx| hud.set_content(content.map(|it| *it), cx));
                         }),
                     }
                 }

@@ -1,4 +1,4 @@
-use client::hud::Key;
+use client::world::{Game, Key};
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, px};
 use gpui_component::{h_flex, v_flex};
 
@@ -10,11 +10,24 @@ use crate::theme::mix;
 pub struct Keystrokes {}
 
 impl Component for Keystrokes {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    /// Forwards, left, backwards, right and jump.
+    type Data = [Key; 5];
+
+    fn read(&self) -> Option<[Key; 5]> {
+        Some([
+            Game::forward_key(),
+            Game::left_key(),
+            Game::back_key(),
+            Game::right_key(),
+            Game::jump_key(),
+        ])
+    }
+
+    fn render(&self, keys: &[Key; 5], cx: &mut HudContext<'_>) -> impl IntoElement {
         const KEY: f32 = 50.0;
         const GAP: f32 = 5.0;
         let palette = cx.palette;
-        let [forward, left, back, right, jump] = &cx.state.data.keys;
+        let [forward, left, back, right, jump] = keys;
         let key = |id: &str, key: &Key, width: f32| {
             let down = cx
                 .motion
@@ -33,7 +46,7 @@ impl Component for Keystrokes {
                 .child(key.label.clone())
         };
         let wide = KEY * 3.0 + GAP * 2.0;
-        let content = v_flex()
+        v_flex()
             .gap(px(GAP))
             .items_center()
             .child(key("forward", forward, KEY))
@@ -44,7 +57,6 @@ impl Component for Keystrokes {
                     .child(key("back", back, KEY))
                     .child(key("right", right, KEY)),
             )
-            .child(key("jump", jump, wide));
-        Some(content)
+            .child(key("jump", jump, wide))
     }
 }

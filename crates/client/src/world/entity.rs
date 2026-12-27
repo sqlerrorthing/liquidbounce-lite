@@ -16,11 +16,13 @@ use bindings::net::minecraft::world::entity::{
 };
 use bindings::net::minecraft::world::item::component::BlocksAttacks;
 use bindings::net::minecraft::world::scores::{DisplaySlot, Objective, ScoreHolder, Scoreboard};
-use bindings::{Env, FromJava, JavaObject, Result, java_object};
+use bindings::{Env, FromJava, IntoJava, JavaObject, Result, java_object};
 use patchit::jni::objects::JObject;
 use patchit::jni::refs::Reference;
 
-use super::simulation;
+use super::effect::effects;
+use super::{Effect, HeldItem, simulation};
+use crate::item::ArmorSlot;
 use crate::target::TargetCategory;
 use crate::{Aabb, DVec3, Rotation};
 
@@ -40,6 +42,12 @@ impl Entity {
     /// The name of a player, and the UUID of anything else.
     pub fn name(&self) -> String {
         self.get_scoreboard_name()
+    }
+
+    /// The name that others see: for what is no player that of its type, or the one it was
+    /// given.
+    pub fn display_name(&self) -> String {
+        self.get_name().get_string()
     }
 
     /// The identifier of its type, like `minecraft:cow`.
@@ -149,6 +157,42 @@ impl Entity {
     /// Health that hits take first, and that does not come back.
     pub fn absorption(&self) -> f32 {
         self.try_to::<LivingEntity>().get_absorption_amount()
+    }
+
+    /// How well its armor protects it, 20 for one made of diamond.
+    pub fn armor(&self) -> u32 {
+        self.try_to::<LivingEntity>().get_armor_value()
+    }
+
+    /// What it wears there, if anything.
+    pub fn armor_item(&self, env: &mut Env, slot: ArmorSlot) -> Result<Option<HeldItem>> {
+        let entity = self.java();
+        let Some(entity) = java!(env, entity.try_to::<LivingEntity>()) else {
+            return Ok(None);
+        };
+        let slot = slot.into_java(env)?;
+        let stack = entity.get_item_by_slot(env, &slot)?;
+        if stack.is_empty(env)? {
+            return Ok(None);
+        }
+        HeldItem::new(env, &stack).map(Some)
+    }
+
+    pub fn effects(&self, env: &mut Env) -> Result<Vec<Effect>> {
+        let entity = self.java();
+        match java!(env, entity.try_to::<LivingEntity>()) {
+            Some(entity) => effects(env, &entity),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// For how many ticks it can still hold its breath.
+    pub fn air(&self) -> u32 {
+        self.get_air_supply()
+    }
+
+    pub fn max_air(&self) -> u32 {
+        self.get_max_air_supply()
     }
 
     /// Counts down from 10 after a hit.

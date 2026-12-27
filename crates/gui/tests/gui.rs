@@ -3,9 +3,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use client::hud::{
-    Element, HorizontalAnchor, HudData, HudPlayer, HudState, Placement, VerticalAnchor,
-};
+use client::hud::{Element, HorizontalAnchor, HudState, Placement, VerticalAnchor};
 use client::modules::render::Hud;
 use configuration::{Axis, Color, Config, Curve, MultiChoice, Toggleable};
 use gui::{CursorStyle, Gui, Instance, Kind, Look};
@@ -514,11 +512,7 @@ fn the_hud_is_arranged() {
     let mut game = Game::new();
     let hud = game.modules.register(Hud::default());
     let send = |game: &Game| {
-        let data = HudData {
-            player: Some(HudPlayer::default()),
-            ..HudData::default()
-        };
-        game.gui.set_hud(HudState::read(&game.modules, data));
+        game.gui.tick_hud(HudState::read(&game.modules));
         game.gui.hud_frame(WIDTH, HEIGHT);
     };
     let placement = || watermark(&hud).placement;

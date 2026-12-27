@@ -18,19 +18,26 @@ pub struct ArrayList {
 }
 
 impl Component for ArrayList {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    type Data = ();
+
+    fn read(&self) -> Option<()> {
+        Some(())
+    }
+
+    fn render(&self, (): &(), cx: &mut HudContext<'_>) -> impl IntoElement {
         const SIZE: f32 = 14.0;
         const WEIGHT: FontWeight = FontWeight::MEDIUM;
         let palette = cx.palette;
         let is_left = self.item_alignment == Side::Left;
-        let mut modules: Vec<_> = cx
-            .state
-            .modules
-            .iter()
-            .filter(|module| !module.hidden)
-            .filter_map(|module| {
+        let listed = || cx.modules.iter().filter(|module| !module.hidden);
+        // Something to arrange.
+        let is_preview = cx.is_editing && !listed().any(|module| module.enabled);
+        let mut modules: Vec<_> = listed()
+            .enumerate()
+            .filter_map(|(index, module)| {
                 let id = format!("list-{}", module.name);
-                let shown = cx.motion.fold(&id, module.enabled, cx.window);
+                let is_shown = module.enabled || is_preview && index < 4;
+                let shown = cx.motion.fold(&id, is_shown, cx.window);
                 (shown > 0.0).then(|| {
                     let tag = module.tag.as_ref().filter(|_| self.show_tags);
                     let tag = tag.map(|tag| format!(" {tag}"));
@@ -40,9 +47,6 @@ impl Component for ArrayList {
                 })
             })
             .collect();
-        if modules.is_empty() {
-            return None;
-        }
         modules.sort_by(|(a, one, ..), (b, other, ..)| {
             let order = b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal);
             let order = match self.order {
@@ -82,8 +86,7 @@ impl Component for ArrayList {
                 .child(row);
             cx.motion.wrap(&id, shown, aligned)
         });
-        let list = v_flex().children(rows.collect::<Vec<_>>());
-        Some(list)
+        v_flex().children(rows.collect::<Vec<_>>())
     }
 }
 

@@ -1,4 +1,5 @@
-use client::hud::CaptionDirection;
+use bindings::FromJava;
+use client::hud::{CaptionDirection, RichText, captions};
 use gui::components;
 use patchit::Result;
 use patchit::prelude::*;
@@ -20,7 +21,7 @@ fn is_replaced() -> bool {
 impl SubtitleOverlayMixin {
     #[inject(method = "extractRenderState", at = head)]
     fn start() {
-        hud::clear_captions();
+        captions::clear();
     }
 
     #[wrap_operation(
@@ -63,7 +64,7 @@ impl SubtitleOverlayMixin {
             original.call(env, (graphics, font, text, x, y, color))?;
             return Ok(());
         }
-        hud::caption_arrow(if text.try_to_string(env)? == "<" {
+        captions::push_arrow(if text.try_to_string(env)? == "<" {
             CaptionDirection::Left
         } else {
             CaptionDirection::Right
@@ -87,7 +88,11 @@ impl SubtitleOverlayMixin {
         original: Operation<'env, ()>,
     ) -> Result<()> {
         if is_replaced() {
-            return hud::caption_text(env, &text, color);
+            let text = RichText::from_java(env, text)?;
+            // It is gray.
+            let [.., brightness] = color.to_be_bytes();
+            captions::push_text(text, brightness);
+            return Ok(());
         }
         original.call(env, (graphics, font, text, x, y, color))?;
         Ok(())

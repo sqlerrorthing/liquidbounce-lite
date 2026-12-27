@@ -1,4 +1,5 @@
 use client::hud::Picture;
+use client::world::{Effect, LocalPlayer};
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::{h_flex, v_flex};
 
@@ -9,12 +10,28 @@ use crate::hud::{Component, HudContext, card, component};
 pub struct Effects {}
 
 impl Component for Effects {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    type Data = Vec<Effect>;
+
+    fn read(&self) -> Option<Vec<Effect>> {
+        let effects = LocalPlayer::get()?.effects();
+        (!effects.is_empty()).then_some(effects)
+    }
+
+    fn preview(&self) -> Option<Vec<Effect>> {
+        let effect = |id: &str, name: &str, level, seconds| Effect {
+            id: format!("minecraft:{id}"),
+            name: name.into(),
+            level,
+            seconds: Some(seconds),
+        };
+        Some(vec![
+            effect("speed", "Speed", 2, 90),
+            effect("regeneration", "Regeneration", 1, 45),
+        ])
+    }
+
+    fn render(&self, effects: &Vec<Effect>, cx: &mut HudContext<'_>) -> impl IntoElement {
         let palette = cx.palette;
-        let effects = &cx.state.data.effects;
-        if effects.is_empty() {
-            return None;
-        }
         let rows = effects.iter().map(|effect| {
             let level = (effect.level > 1).then(|| {
                 div()
@@ -43,11 +60,10 @@ impl Component for Effects {
                         .child(time),
                 )
         });
-        let content = card()
+        card()
             .px_2p5()
             .py_1p5()
             .whitespace_nowrap()
-            .child(v_flex().gap(px(5.0)).children(rows));
-        Some(content)
+            .child(v_flex().gap(px(5.0)).children(rows))
     }
 }

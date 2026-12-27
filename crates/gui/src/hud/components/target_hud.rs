@@ -1,4 +1,6 @@
 use client::hud::Picture;
+use client::item::ArmorSlot;
+use client::world::LocalPlayer;
 use gpui::prelude::FluentBuilder;
 use gpui::{FontWeight, Hsla, IntoElement, ParentElement, Styled, div, px, relative, rgb};
 use gpui_component::{Icon, h_flex, v_flex};
@@ -12,11 +14,37 @@ use crate::theme::mix;
 pub struct TargetHud {}
 
 impl Component for TargetHud {
-    #[allow(clippy::cast_possible_truncation)]
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
+    type Data = Target;
+
+    fn read(&self) -> Option<Target> {
+        let target = LocalPlayer::get()?.target()?;
+        let durability = |slot| Some(target.armor_item(slot)?.durability());
+        Some(Target {
+            name: target.display_name(),
+            is_player: target.is_player(),
+            health: target.health(),
+            max_health: target.max_health(),
+            absorption: target.absorption(),
+            armor: target.armor(),
+            durability: ArmorSlot::ALL.map(durability),
+        })
+    }
+
+    fn preview(&self) -> Option<Target> {
+        Some(Target {
+            name: "Target".into(),
+            is_player: false,
+            health: 14.0,
+            max_health: 20.0,
+            absorption: 0.0,
+            armor: 12,
+            durability: [None; 4],
+        })
+    }
+
+    fn render(&self, target: &Target, cx: &mut HudContext<'_>) -> impl IntoElement {
         const FACE: f32 = 50.0;
         let palette = cx.palette;
-        let target = cx.state.data.target.as_ref()?;
         let full = target.health / target.max_health.max(1.0);
         let full = cx
             .motion
@@ -40,7 +68,7 @@ impl Component for TargetHud {
             .justify_center()
             .bg(palette.control)
             .map(|face| {
-                if target.is_player && !cx.is_editing {
+                if target.is_player {
                     face.child(cx.picture(Picture::TargetFace, FACE))
                 } else {
                     let first = target.name.chars().next().unwrap_or('?');
@@ -50,37 +78,38 @@ impl Component for TargetHud {
                         .child(first.to_uppercase().to_string())
                 }
             });
-        let armor = target
-            .durability
-            .iter()
-            .zip(0..)
-            .filter_map(|(durability, slot)| {
-                let left = (*durability)?.clamp(0.0, 1.0);
-                let good: Hsla = rgb(0x0034_C777).into();
-                Some(
-                    v_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(cx.picture(Picture::TargetArmor(slot), 26.0))
-                        .child(
-                            div()
-                                .w(px(24.0))
-                                .h(px(3.0))
-                                .rounded_full()
-                                .bg(palette.control_hover)
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(left))
-                                        .rounded_full()
-                                        .bg(mix(low, good, left)),
-                                ),
-                        ),
-                )
-            });
+        let armor =
+            target
+                .durability
+                .iter()
+                .zip(ArmorSlot::ALL)
+                .filter_map(|(durability, slot)| {
+                    let left = (*durability)?.clamp(0.0, 1.0);
+                    let good: Hsla = rgb(0x0034_C777).into();
+                    Some(
+                        v_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(cx.picture(Picture::TargetArmor(slot), 26.0))
+                            .child(
+                                div()
+                                    .w(px(24.0))
+                                    .h(px(3.0))
+                                    .rounded_full()
+                                    .bg(palette.control_hover)
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(left))
+                                            .rounded_full()
+                                            .bg(mix(low, good, left)),
+                                    ),
+                            ),
+                    )
+                });
         let armor: Vec<_> = armor.collect();
         let total = target.health + target.absorption;
-        let content = card()
+        card()
             .overflow_hidden()
             .min_w(px(220.0))
             .child(
@@ -122,7 +151,20 @@ impl Component for TargetHud {
                     .h(px(5.0))
                     .bg(palette.control)
                     .child(div().h_full().w(relative(full.min(1.0))).bg(health)),
-            );
-        Some(content)
+            )
     }
+}
+
+/// An entity the player fights.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Target {
+    name: String,
+    is_player: bool,
+    health: f32,
+    max_health: f32,
+    absorption: f32,
+    armor: u32,
+    /// How much is left of its armor from the head to the feet, from 0 to 1. `None` where it
+    /// wears none.
+    durability: [Option<f32>; 4],
 }

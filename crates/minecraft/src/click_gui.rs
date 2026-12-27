@@ -255,6 +255,10 @@ impl Overlay {
         Ok(())
     }
 
+    pub(crate) fn tick_hud(&self, env: &mut Env, minecraft: &Minecraft) -> Result<()> {
+        self.hud.tick(env, minecraft, &self.gui)
+    }
+
     pub(crate) fn draw_hud(&self, env: &mut Env, graphics: &GuiGraphicsExtractor) -> Result<()> {
         self.hud.draw(env, graphics, &self.gui)
     }

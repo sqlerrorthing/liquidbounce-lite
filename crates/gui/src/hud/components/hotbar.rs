@@ -1,4 +1,5 @@
-use client::hud::{HudPlayer, Picture};
+use client::hud::{Picture, RichText};
+use client::world::{Game, LocalPlayer};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Styled, div, px, relative, rgb,
@@ -20,26 +21,42 @@ const AIR: u32 = 0x0058_B9E8;
 pub struct Hotbar {}
 
 impl Component for Hotbar {
-    fn render(&self, cx: &mut HudContext<'_>) -> Option<impl IntoElement> {
-        let palette = cx.palette;
-        let player = cx.state.data.player.as_ref()?;
-        let data = &cx.state.data;
-        let has_status = matches!(player.game_mode.as_str(), "survival" | "adventure");
+    type Data = Status;
 
-        // What was held last keeps showing while it fades.
-        let caption = data.item_name.as_ref().map(|name| {
+    fn read(&self) -> Option<Status> {
+        let player = LocalPlayer::get()?;
+        Some(Status {
+            has_bars: matches!(player.game_mode().as_str(), "survival" | "adventure"),
+            health: player.health(),
+            max_health: player.max_health(),
+            absorption: player.absorption(),
+            armor: player.armor(),
+            food: player.food(),
+            air: player.air(),
+            max_air: player.max_air(),
+            experience_level: player.experience_level(),
+            experience_progress: player.experience_progress(),
+            selected_slot: player.selected_slot(),
+            off_hand: player.off_hand_item().is_some(),
+            item_name: Game::item_name(),
+            message: Game::overlay_message(),
+        })
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn render(&self, status: &Status, cx: &mut HudContext<'_>) -> impl IntoElement {
+        let palette = cx.palette;
+        let caption = status.item_name.as_ref().map(|name| {
             card()
                 .px_2()
                 .py_1()
                 .font_weight(FontWeight::MEDIUM)
                 .child(rich(name))
         });
-        let message = data
-            .message
-            .as_ref()
-            .map(|message| div().text_center().child(rich(&message.text)));
+        let message = status.message.as_ref();
+        let message = message.map(|message| div().text_center().child(rich(message)));
 
-        let slot = f32::from(player.selected_slot);
+        let slot = status.selected_slot as f32;
         let at = cx.motion.follow("selected-slot", slot, false, cx.window);
         let slots = (0..9).map(|slot| {
             div()
@@ -61,7 +78,7 @@ impl Component for Hotbar {
                 .border_color(palette.accent)
                 .bg(palette.accent.opacity(0.14)),
         );
-        let off_hand = player.off_hand.then(|| {
+        let off_hand = status.off_hand.then(|| {
             card()
                 .absolute()
                 .bottom_0()
@@ -72,17 +89,36 @@ impl Component for Hotbar {
                 .justify_center()
                 .child(cx.picture(Picture::OffHand, ITEM))
         });
-        let content = v_flex()
+        v_flex()
             .relative()
             .w(px(SLOT * 9.0 + 2.0))
             .gap(px(6.0))
             .children(message.map(centered))
             .children(caption.map(centered))
-            .when(has_status, |hotbar| hotbar.children(bars(cx, player)))
+            .when(status.has_bars, |hotbar| hotbar.children(bars(cx, status)))
             .child(slots)
-            .children(off_hand);
-        Some(content)
+            .children(off_hand)
     }
+}
+
+/// How the player is.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Status {
+    /// Whether the game shows health and the like, as it does unless in creative mode.
+    has_bars: bool,
+    health: f32,
+    max_health: f32,
+    absorption: f32,
+    armor: u32,
+    food: u32,
+    air: u32,
+    max_air: u32,
+    experience_level: u32,
+    experience_progress: f32,
+    selected_slot: usize,
+    off_hand: bool,
+    item_name: Option<RichText>,
+    message: Option<RichText>,
 }
 
 /// A bar with a number, above the hotbar.
@@ -97,7 +133,7 @@ struct Bar {
 /// Health and food, with armor, absorption and air above them while there is any, and
 /// the experience below.
 #[allow(clippy::cast_precision_loss)]
-fn bars(cx: &HudContext<'_>, player: &HudPlayer) -> Vec<AnyElement> {
+fn bars(cx: &HudContext<'_>, status: &Status) -> Vec<AnyElement> {
     let bar = |id, icon, color, value, most: f32| Bar {
         id,
         icon,
@@ -109,36 +145,36 @@ fn bars(cx: &HudContext<'_>, player: &HudPlayer) -> Vec<AnyElement> {
         "armor",
         "icons/shield.svg",
         ARMOR,
-        player.armor as f32,
+        status.armor as f32,
         20.0,
     );
     let absorption = bar(
         "absorption",
         "icons/heart.svg",
         ABSORPTION,
-        player.absorption,
-        player.max_health,
+        status.absorption,
+        status.max_health,
     );
     let air = bar(
         "air",
         "icons/wind.svg",
         AIR,
         // In seconds.
-        (player.air / 20) as f32,
-        (player.max_air / 20) as f32,
+        (status.air / 20) as f32,
+        (status.max_air / 20) as f32,
     );
     let health = bar(
         "health",
         "icons/heart.svg",
         HEALTH,
-        player.health,
-        player.max_health,
+        status.health,
+        status.max_health,
     );
     let food = bar(
         "food",
         "icons/drumstick.svg",
         FOOD,
-        player.food as f32,
+        status.food as f32,
         20.0,
     );
 
@@ -155,12 +191,12 @@ fn bars(cx: &HudContext<'_>, player: &HudPlayer) -> Vec<AnyElement> {
         rows.push(pair(Some(absorption), None));
     }
     let armor = (armor.value > 0.0).then_some(armor);
-    let air = (player.air < player.max_air).then_some(air);
+    let air = (status.air < status.max_air).then_some(air);
     if armor.is_some() || air.is_some() {
         rows.push(pair(armor, air));
     }
     rows.push(pair(Some(health), Some(food)));
-    rows.push(experience(cx, player));
+    rows.push(experience(cx, status));
     rows
 }
 
@@ -201,13 +237,13 @@ fn draw_bar(cx: &HudContext<'_>, bar: &Bar) -> impl IntoElement + use<> {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn experience(cx: &HudContext<'_>, player: &HudPlayer) -> AnyElement {
+fn experience(cx: &HudContext<'_>, status: &Status) -> AnyElement {
     let palette = cx.palette;
     // On the way to the next level it does not go back.
-    let total = player.experience_level as f32 + player.experience_progress;
+    let total = status.experience_level as f32 + status.experience_progress;
     let shown = cx.motion.follow("experience", total, false, cx.window);
     let progress = if (total - shown).abs() < 0.001 {
-        player.experience_progress
+        status.experience_progress
     } else {
         shown.fract()
     };
@@ -228,14 +264,14 @@ fn experience(cx: &HudContext<'_>, player: &HudPlayer) -> AnyElement {
                         .bg(palette.accent),
                 ),
         )
-        .when(player.experience_level > 0, |bar| {
+        .when(status.experience_level > 0, |bar| {
             bar.child(
                 div()
                     .text_size(px(12.0))
                     .line_height(px(12.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(palette.accent)
-                    .child(player.experience_level.to_string()),
+                    .child(status.experience_level.to_string()),
             )
         })
         .into_any_element()
