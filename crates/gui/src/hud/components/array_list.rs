@@ -1,20 +1,16 @@
-use configuration::Config;
 use gpui::prelude::FluentBuilder;
 use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::{h_flex, v_flex};
 
 use crate::hud::{BACKGROUND, Component, HudContext, component};
 
-/// The enabled modules.
+/// The enabled modules, along the nearest side of the screen. The longest is at the top, or
+/// at the bottom in the lower half.
 #[component(at(Right = 0, Top = 0), enabled)]
 pub struct ArrayList {
     /// The mode of a module next to its name.
     #[config(default = true)]
     pub show_tags: bool,
-    #[config(default = Side::Right)]
-    pub item_alignment: Side,
-    #[config(default = Order::Descending)]
-    pub order: Order,
 }
 
 impl Component for ArrayList {
@@ -28,7 +24,8 @@ impl Component for ArrayList {
         const SIZE: f32 = 14.0;
         const WEIGHT: FontWeight = FontWeight::MEDIUM;
         let palette = cx.palette;
-        let is_left = self.item_alignment == Side::Left;
+        let is_left = cx.placement.is_left();
+        let longest_last = cx.placement.is_bottom();
         let listed = || cx.modules.iter().filter(|module| !module.hidden);
         // Something to arrange.
         let is_preview = cx.is_editing && !listed().any(|module| module.enabled);
@@ -49,10 +46,7 @@ impl Component for ArrayList {
             .collect();
         modules.sort_by(|(a, one, ..), (b, other, ..)| {
             let order = b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal);
-            let order = match self.order {
-                Order::Descending => order,
-                Order::Ascending => order.reverse(),
-            };
+            let order = if longest_last { order.reverse() } else { order };
             order.then_with(|| one.name.cmp(other.name))
         });
         let rows = modules.into_iter().map(|(width, module, id, tag, shown)| {
@@ -88,18 +82,4 @@ impl Component for ArrayList {
         });
         v_flex().children(rows.collect::<Vec<_>>())
     }
-}
-
-#[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-}
-
-#[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Order {
-    /// The longest at the bottom.
-    Ascending,
-    /// The longest at the top.
-    Descending,
 }

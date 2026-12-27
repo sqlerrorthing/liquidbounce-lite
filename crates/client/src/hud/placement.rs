@@ -121,6 +121,26 @@ impl Placement {
         }
     }
 
+    /// Whether it is on the left side of the screen. The middle is not.
+    pub const fn is_left(&self) -> bool {
+        match self.horizontal {
+            HorizontalAnchor::Left => true,
+            HorizontalAnchor::Right => false,
+            HorizontalAnchor::Center | HorizontalAnchor::CenterTranslated => {
+                self.horizontal_offset < 0
+            }
+        }
+    }
+
+    /// Whether it is in the lower half of the screen. The middle is not.
+    pub const fn is_bottom(&self) -> bool {
+        match self.vertical {
+            VerticalAnchor::Top => false,
+            VerticalAnchor::Bottom => true,
+            VerticalAnchor::Center | VerticalAnchor::CenterTranslated => self.vertical_offset > 0,
+        }
+    }
+
     /// Moves by this many pixels to the right and down.
     pub fn shift(&mut self, (right, down): (i32, i32)) {
         let shifted = |offset: i32, by: i32, is_end: bool| {

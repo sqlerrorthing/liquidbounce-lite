@@ -15,7 +15,7 @@ mod target_hud;
 mod text;
 mod watermark;
 
-pub use array_list::{ArrayList, Order, Side};
+pub use array_list::ArrayList;
 pub use closed_captions::ClosedCaptions;
 pub use effects::Effects;
 pub use hotbar::Hotbar;
