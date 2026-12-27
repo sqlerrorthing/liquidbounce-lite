@@ -76,6 +76,11 @@ pub fn singleton(class: &str, owner: &str, field: &str) -> Ident {
     }
 }
 
+/// Whether only packets use the class, so that it is next to them.
+pub fn is_of_packets(class: &str) -> bool {
+    class.starts_with("net/minecraft/network/protocol/")
+}
+
 /// `entity.allay.hurt` is `ENTITY_ALLAY_HURT`.
 pub fn constant(id: &str) -> Ident {
     let mut name: String = id

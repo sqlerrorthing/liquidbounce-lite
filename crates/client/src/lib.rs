@@ -10,6 +10,7 @@ pub mod blink;
 pub mod clicking;
 pub mod combat;
 pub mod event;
+pub mod game;
 pub mod hotbar;
 pub mod input;
 pub mod inventory;

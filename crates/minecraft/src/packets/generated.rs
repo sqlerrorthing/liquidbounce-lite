@@ -2,8 +2,8 @@
 
 use std::marker::PhantomData;
 
+use client::game::{self, RegistryEntry};
 use client::packet;
-use client::packet::data::{self, RegistryEntry};
 use patchit::jni::objects::{
     JClass, JCollection, JList, JMap, JObject, JObjectArray, JPrimitiveArray, JSet, JString,
 };

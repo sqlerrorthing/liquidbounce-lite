@@ -10,7 +10,7 @@ use crate::blink::{BlinkAction, BlinkEvent};
 use crate::event::{BlockingEvent, GameTickEvent, PacketEvent, WorldChangeEvent};
 use crate::item::Hand;
 use crate::math::chance;
-use crate::packet::data::ServerboundPlayerActionPacketAction;
+use crate::packet::ServerboundPlayerActionPacketAction;
 use crate::packet::{Packet, ServerboundUseItemPacket};
 use crate::rotation::Reachable;
 use crate::world::{Entity, Shapes, World};

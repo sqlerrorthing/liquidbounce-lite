@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 use std::time::{Duration, SystemTime};
 
-use client::packet::data::{BitSet, Either, GameProfile, ProfileProperty, PublicKey};
+use client::game::{BitSet, Either, GameProfile, ProfileProperty, PublicKey};
 use client::{Quat, Vec3};
 use patchit::jni::objects::{
     JCollection, JIterator, JMap, JObject, JObjectArray, JPrimitiveArray, JString,

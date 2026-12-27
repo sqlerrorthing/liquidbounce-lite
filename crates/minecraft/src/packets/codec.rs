@@ -1,11 +1,11 @@
-//! How the game's objects become values of [`client::packet::data`], and back.
+//! How the game's objects become values of [`client::game`], and back.
 
 mod game;
 mod java;
 
 use std::any::type_name;
 
-use client::packet::data::RawObject;
+use client::game::RawObject;
 use patchit::jni::objects::{JClass, JObject};
 use patchit::jni::refs::{Global, LoaderContext, Reference};
 use patchit::{Env, Error, Result};

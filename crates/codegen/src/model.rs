@@ -109,7 +109,7 @@ const MANUAL: &[(&str, &str, &str)] = &[
     (
         "net/minecraft/core/particles/SimpleParticleType",
         "ParticleType",
-        "Entry<data::ParticleType>",
+        "Entry<game::ParticleType>",
     ),
     ("net/minecraft/nbt/CompoundTag", "Nbt", "CompoundTag"),
     ("net/minecraft/nbt/Tag", "Nbt", "AnyTag"),

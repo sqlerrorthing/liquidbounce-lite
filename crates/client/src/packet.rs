@@ -40,7 +40,6 @@
 //! same names and fields. A packet that is not the game's own, but from a mod, is an
 //! [`OtherPacket`], which can still be cancelled, kept, and sent later.
 
-pub mod data;
 mod movement;
 
 use std::fmt;
@@ -52,9 +51,9 @@ use uuid::Uuid;
 
 pub use movement::*;
 
+use crate::game::*;
 use crate::item::Hand;
 use crate::{Client, DVec3, Rotation};
-use data::*;
 
 /// Who sends a packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -73,10 +73,10 @@ impl<'a> Generator<'a> {
                 }
             }
             Ty::Registered(class) => {
-                format!("codec::Entry<data::{}>", names::type_name(class))
+                format!("codec::Entry<game::{}>", names::type_name(class))
             }
             Ty::RegisteredHolder(class) => {
-                format!("codec::EntryHolder<data::{}>", names::type_name(class))
+                format!("codec::EntryHolder<game::{}>", names::type_name(class))
             }
             Ty::HolderSet(element) => {
                 format!("codec::HolderSetOf<{}>", self.codec(element, owner))
@@ -98,9 +98,9 @@ impl<'a> Generator<'a> {
     }
 
     fn module(&self, class: &str) -> &'static str {
-        match self.model.packets.contains(class) {
+        match names::is_of_packets(class) {
             true => "packet",
-            false => "data",
+            false => "game",
         }
     }
 
@@ -436,7 +436,7 @@ impl<'a> Generator<'a> {
         for (class, registry) in &self.model.registries {
             let (name, getter) = (ident(class), self.registry(&registry.field)?);
             code.extend(quote! {
-                impl codec::Registered for data::#name {
+                impl codec::Registered for game::#name {
                     fn registry<'local>(env: &mut Env<'local>) -> Result<JObject<'local>> {
                         Ok(#getter(env)?.into())
                     }
@@ -465,31 +465,31 @@ impl<'a> Generator<'a> {
             let name = names::variant(&component.id);
             let codec = names::tokens(&self.codec(&component.ty, ""));
             reads.push(quote! {
-                #id => data::DataComponent::#name(<#codec as Codec>::read(env, java)?),
+                #id => game::DataComponent::#name(<#codec as Codec>::read(env, java)?),
             });
             writes.push(quote! {
-                data::DataComponent::#name(value) => <#codec as Codec>::write(env, value),
+                game::DataComponent::#name(value) => <#codec as Codec>::write(env, value),
             });
         }
         quote! {
             pub fn read_component<'local>(
                 env: &mut Env<'local>,
-                component: data::DataComponentType,
+                component: game::DataComponentType,
                 java: JObject<'local>,
-            ) -> Result<data::DataComponent> {
+            ) -> Result<game::DataComponent> {
                 Ok(match component.id().as_str() {
                     #(#reads)*
-                    _ => data::DataComponent::Other(component, codec::Raw::read(env, java)?),
+                    _ => game::DataComponent::Other(component, codec::Raw::read(env, java)?),
                 })
             }
 
             pub fn write_component<'local>(
                 env: &mut Env<'local>,
-                component: &data::DataComponent,
+                component: &game::DataComponent,
             ) -> Result<JObject<'local>> {
                 match component {
                     #(#writes)*
-                    data::DataComponent::Other(_, value) => codec::Raw::write(env, value),
+                    game::DataComponent::Other(_, value) => codec::Raw::write(env, value),
                 }
             }
         }
@@ -504,10 +504,10 @@ impl<'a> Generator<'a> {
             let codec = names::tokens(&self.codec(&constant.ty, ""));
             getters.push(quote!(|env| Ok(#getter(env)?.into()),));
             reads.push(quote! {
-                #i => data::EntityData::#name(<#codec as Codec>::read(env, java)?),
+                #i => game::EntityData::#name(<#codec as Codec>::read(env, java)?),
             });
             writes.push(quote! {
-                data::EntityData::#name(value) => (#i, <#codec as Codec>::write(env, value)?),
+                game::EntityData::#name(value) => (#i, <#codec as Codec>::write(env, value)?),
             });
         }
         Ok(quote! {
@@ -519,7 +519,7 @@ impl<'a> Generator<'a> {
                 env: &mut Env<'local>,
                 serializer: usize,
                 java: JObject<'local>,
-            ) -> Result<data::EntityData> {
+            ) -> Result<game::EntityData> {
                 Ok(match serializer {
                     #(#reads)*
                     _ => return Err(patchit::Error::msg("unknown data of an entity")),
@@ -529,7 +529,7 @@ impl<'a> Generator<'a> {
             /// The number of the serializer, and the value.
             pub fn write_entity_data<'local>(
                 env: &mut Env<'local>,
-                data: &data::EntityData,
+                data: &game::EntityData,
             ) -> Result<(usize, JObject<'local>)> {
                 Ok(match data { #(#writes)* })
             }

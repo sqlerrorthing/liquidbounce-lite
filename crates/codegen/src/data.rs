@@ -6,22 +6,22 @@ use quote::{format_ident, quote};
 use crate::model::{Model, Shape, Ty, Variants};
 use crate::names;
 
-/// The packets, and the macro call that makes one enum of them.
+/// The packets and their own types, and the macro call that makes one enum of them.
 pub fn packets(model: &Model) -> TokenStream {
-    let structs = model.packets.iter().map(|class| item(model, class));
+    let types = model.types.keys().filter(|c| names::is_of_packets(c));
+    let types = types.map(|class| item(model, class));
     let names = model.packets.iter().map(|class| ident(class));
     let names = names.chain(Model::manual_packets().map(ident));
     quote! {
-        #(#structs)*
+        #(#types)*
 
         packets! { #(#names,)* }
     }
 }
 
 /// Everything else.
-pub fn data(model: &Model) -> TokenStream {
-    let is_packet = |class: &String| model.packets.contains(class);
-    let types = model.types.keys().filter(|class| !is_packet(class));
+pub fn game(model: &Model) -> TokenStream {
+    let types = model.types.keys().filter(|c| !names::is_of_packets(c));
     let types = types.map(|class| item(model, class));
     let registries = model.registries.iter().map(|(class, registry)| {
         let (name, doc) = (ident(class), doc(class));

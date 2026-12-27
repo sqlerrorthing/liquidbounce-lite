@@ -1,6 +1,6 @@
 //! Packets of which the game has several classes, for each combination of what they have.
 
-use super::data::VecDelta;
+use super::VecDelta;
 use crate::{DVec3, Rotation};
 
 /// Moves the player.

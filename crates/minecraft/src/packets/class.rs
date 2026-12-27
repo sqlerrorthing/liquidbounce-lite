@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
-use client::packet::data::{RawObject, VecDelta};
-use client::packet::{self, OtherPacket};
+use client::game::RawObject;
+use client::packet::{self, OtherPacket, VecDelta};
 use client::{DVec3, Rotation};
 use patchit::jni::objects::JObject;
 use patchit::{Env, Error, Result};

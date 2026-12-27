@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 
-use client::item::Hand;
-use client::packet::data::{
+use client::game::{
     self, Block, BlockState, Component, DataComponent, DataComponentPatch, DataComponentType,
     EntityDataValue, Holder, HolderSet, Identifier, Item, ItemStack, MerchantOffer, Nbt,
     RegistryEntry, ResourceKey, Stat, StatType, TagKey, TranslationArgument,
 };
+use client::item::Hand;
 use client::packet::{self as packets};
 use client::{DVec3, Rotation};
 use patchit::jni::objects::{JCollection, JList, JObject, JString};
@@ -242,8 +242,8 @@ impl<C: Codec> Codec for HolderSetOf<C> {
         let java = env.cast_local::<core::HolderSet>(not_null(java)?)?;
         let either = java.unwrap(env)?;
         Ok(match EitherOf::<Tag, ListOf<C>>::read(env, either)? {
-            data::Either::Left(tag) => HolderSet::Tag(tag),
-            data::Either::Right(holders) => HolderSet::Direct(holders),
+            game::Either::Left(tag) => HolderSet::Tag(tag),
+            game::Either::Right(holders) => HolderSet::Direct(holders),
         })
     }
 
@@ -638,23 +638,23 @@ impl Codec for ChatComponent {
         let siblings = java.get_siblings(env)?;
         let style = match style.is_empty(env)? {
             true => None,
-            false => Some(Box::new(data::Style::read(env, style.into())?)),
+            false => Some(Box::new(game::Style::read(env, style.into())?)),
         };
         Ok(Component {
-            contents: Box::new(data::ComponentContents::read(env, contents.into())?),
+            contents: Box::new(game::ComponentContents::read(env, contents.into())?),
             style,
             siblings: ListOf::<Self>::read(env, siblings.into())?,
         })
     }
 
     fn write<'local>(env: &mut Env<'local>, value: &Component) -> Result<JObject<'local>> {
-        let contents = data::ComponentContents::write(env, &value.contents)?;
+        let contents = game::ComponentContents::write(env, &value.contents)?;
         let contents = env.cast_local::<chat::ComponentContents>(contents)?;
         let siblings = ListOf::<Self>::write(env, &value.siblings)?;
         let siblings = env.cast_local::<JList>(siblings)?;
         let style = match &value.style {
             Some(style) => {
-                let style = data::Style::write(env, style)?;
+                let style = game::Style::write(env, style)?;
                 env.cast_local::<chat::Style>(style)?
             }
             None => chat::Style::empty(env)?,
@@ -821,12 +821,12 @@ int_vectors! {
 pub struct PositionAndRotation;
 
 impl Codec for PositionAndRotation {
-    type Rust = data::PositionAndRotation;
+    type Rust = game::PositionAndRotation;
 
     fn read<'local>(env: &mut Env<'local>, java: JObject<'local>) -> Result<Self::Rust> {
         let java = env.cast_local::<core::PositionAndRotation>(not_null(java)?)?;
         let position = java.position(env)?;
-        Ok(data::PositionAndRotation {
+        Ok(game::PositionAndRotation {
             position: dvec3(env, &position)?,
             rotation: Rotation::new(java.y_rot(env)?, java.x_rot(env)?),
         })
@@ -844,25 +844,25 @@ impl Codec for PositionAndRotation {
 pub struct BlockHit;
 
 impl Codec for BlockHit {
-    type Rust = data::BlockHit;
+    type Rust = game::BlockHit;
 
-    fn read<'local>(env: &mut Env<'local>, java: JObject<'local>) -> Result<data::BlockHit> {
+    fn read<'local>(env: &mut Env<'local>, java: JObject<'local>) -> Result<game::BlockHit> {
         let java = env.cast_local::<phys::BlockHitResult>(not_null(java)?)?;
         let (block, side) = (java.get_block_pos(env)?, java.get_direction(env)?);
         let location = AsRef::<HitResult>::as_ref(&java).get_location(env)?;
-        Ok(data::BlockHit {
+        Ok(game::BlockHit {
             block: BlockPosition::read(env, block.into())?,
-            side: data::Direction::read(env, side.into())?,
+            side: game::Direction::read(env, side.into())?,
             location: dvec3(env, &location)?,
             inside: java.is_inside(env)?,
             world_border: java.is_world_border_hit(env)?,
         })
     }
 
-    fn write<'local>(env: &mut Env<'local>, value: &data::BlockHit) -> Result<JObject<'local>> {
+    fn write<'local>(env: &mut Env<'local>, value: &game::BlockHit) -> Result<JObject<'local>> {
         let (location, side) = (
             vec3(env, value.location)?,
-            data::Direction::write(env, &value.side)?,
+            game::Direction::write(env, &value.side)?,
         );
         let side = env.cast_local::<core::Direction>(side)?;
         let block = BlockPosition::write(env, &value.block)?;
