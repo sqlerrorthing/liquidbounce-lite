@@ -41,7 +41,7 @@ thread_local! {
 
 /// The local player, `None` outside of a world.
 pub fn local_player<'local>(env: &mut Env<'local>) -> Result<Option<LocalPlayer<'local>>> {
-    let player = Minecraft::get_instance(env)?.player(env)?;
+    let player = java!(env, Minecraft::get_instance().player());
     Ok((!player.is_null()).then_some(player))
 }
 

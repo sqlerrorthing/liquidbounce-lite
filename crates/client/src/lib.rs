@@ -29,6 +29,8 @@ pub mod target;
 pub mod timer;
 pub mod weapon;
 pub mod world;
+pub mod multiplayer;
+pub mod chronometer;
 
 use std::sync::OnceLock;
 

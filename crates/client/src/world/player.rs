@@ -16,6 +16,7 @@ use bindings::net::minecraft::world::level::CollisionGetter;
 use bindings::net::minecraft::world::level::block::WebBlock;
 use bindings::net::minecraft::world::level::block::state::BlockBehaviour_BlockStateBase;
 use bindings::net::minecraft::world::phys::BlockHitResult;
+use bindings::net::minecraft::world::entity::LivingEntity;
 use bindings::{Env, Error, FromJava, IntoJava, JavaObject, Result, java_object};
 
 use super::sidebar::sidebar;
@@ -78,6 +79,18 @@ impl LocalPlayer {
             .options()
             .get_camera_type()
             .is_first_person()
+    }
+
+    pub fn is_swimming(&self) -> bool {
+        self.is_swimming()
+    }
+
+    pub fn is_under_water(&self) -> bool {
+        self.is_under_water()
+    }
+
+    pub fn jump_from_ground(&self) {
+        self.to::<LivingEntity>().jump_from_ground()
     }
 
     pub fn is_dead(&self) -> bool {

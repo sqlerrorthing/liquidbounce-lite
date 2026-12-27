@@ -6,3 +6,4 @@ pub mod movement;
 pub mod player;
 pub mod render;
 pub mod world;
+pub mod exploit;
