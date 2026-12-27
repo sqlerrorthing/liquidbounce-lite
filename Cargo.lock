@@ -549,6 +549,7 @@ dependencies = [
  "bindings",
  "codegen",
  "configuration",
+ "erased-serde",
  "events",
  "fastnbt",
  "fastrand",
@@ -556,6 +557,7 @@ dependencies = [
  "module",
  "parking_lot",
  "patchit",
+ "serde",
  "serde_json",
  "smol_str",
  "uuid",
@@ -1750,6 +1752,7 @@ name = "gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "client",
  "configuration",
  "cosmic-text",
  "etagere",
@@ -1759,6 +1762,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "log",
+ "macros",
  "module",
  "parking_lot",
  "raw-window-handle",

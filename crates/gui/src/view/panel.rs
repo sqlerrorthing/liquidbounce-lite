@@ -8,8 +8,8 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use module::Category;
 
-use super::theme::{category_icon, mix};
 use super::{ClickGui, Drag};
+use crate::theme::{category_icon, mix};
 
 pub(super) const WIDTH: f32 = 232.0;
 const HEADER_HEIGHT: f32 = 42.0;

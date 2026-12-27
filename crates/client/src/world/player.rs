@@ -1,8 +1,11 @@
 //! [`LocalPlayer`].
 
+use std::cell::Cell;
+
 use bindings::java::java;
 use bindings::net::minecraft::client::Minecraft;
 use bindings::net::minecraft::client::gui::screens::inventory::{ContainerScreen, InventoryScreen};
+use bindings::net::minecraft::client::multiplayer::PlayerInfo;
 use bindings::net::minecraft::client::player as game;
 use bindings::net::minecraft::core::BlockPos;
 use bindings::net::minecraft::world::effect::MobEffects;
@@ -15,13 +18,22 @@ use bindings::net::minecraft::world::level::block::state::BlockBehaviour_BlockSt
 use bindings::net::minecraft::world::phys::BlockHitResult;
 use bindings::{Env, Error, FromJava, IntoJava, JavaObject, Result, java_object};
 
-use super::{Entity, HeldItem, Shapes, clip, is_miss, simulation};
+use super::sidebar::sidebar;
+use super::{Entity, HeldItem, Level, Shapes, Sidebar, clip, is_miss, simulation};
 use crate::input::is_held;
 use crate::item::Hand;
 use crate::{Aabb, DVec3, PlayerView, Rotation};
 
 /// A weapon that attacks this often has no cooldown.
 pub const NO_COOLDOWN_SPEED: f64 = 20.0;
+
+/// For how many ticks an enemy that was attacked is the [target](LocalPlayer::target).
+const TARGET_TICKS: u32 = 20;
+
+thread_local! {
+    /// The id of who was attacked last, and the age of the player then.
+    static TARGET: Cell<Option<(i32, u32)>> = const { Cell::new(None) };
+}
 
 /// How close to the eyes of the player an attack has to hit.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -103,6 +115,67 @@ impl LocalPlayer {
     /// The item in the main hand.
     pub fn held_item(&self) -> Option<HeldItem> {
         self.get_main_hand_item()
+    }
+
+    /// The item in the other hand, if there is one.
+    pub fn off_hand_item(&self, env: &mut Env) -> Result<Option<HeldItem>> {
+        let stack = self.java().get_offhand_item(env)?;
+        if stack.is_empty(env)? {
+            return Ok(None);
+        }
+        HeldItem::new(env, &stack).map(Some)
+    }
+
+    /// All items it has, the armor and the other hand too.
+    pub fn items(&self, env: &mut Env) -> Result<Vec<HeldItem>> {
+        let inventory = self.java().get_inventory(env)?;
+        let mut items = Vec::new();
+        for slot in 0..inventory.get_container_size(env)? {
+            items.extend(env.with_local_frame(4, |env| {
+                let stack = inventory.get_item(env, slot)?;
+                Ok::<_, Error>(match stack.is_empty(env)? {
+                    true => None,
+                    false => Some(HeldItem::new(env, &stack)?),
+                })
+            })?);
+        }
+        Ok(items)
+    }
+
+    /// 20 if it is not hungry.
+    pub fn food(&self) -> u32 {
+        self.get_food_data().get_food_level()
+    }
+
+    pub fn experience_level(&self) -> u32 {
+        self.experience_level()
+    }
+
+    /// Towards the next level, from 0 to 1.
+    pub fn experience_progress(&self) -> f32 {
+        self.experience_progress()
+    }
+
+    /// `survival`, `creative`, ...
+    pub fn game_mode(&self) -> String {
+        Minecraft::get_instance()
+            .game_mode()
+            .get_player_mode()
+            .get_name()
+    }
+
+    /// In milliseconds. 0 for a moment after joining.
+    pub fn ping(&self) -> u32 {
+        Minecraft::get_instance()
+            .get_connection()
+            .get_player_info_string(&self.get_scoreboard_name())
+            .try_to::<PlayerInfo>()
+            .get_latency()
+    }
+
+    /// The scoreboard that it sees at the side of the screen.
+    pub fn sidebar(&self, env: &mut Env) -> Result<Option<Sidebar>> {
+        sidebar(env, self.java())
     }
 
     /// Whether the survival inventory is on the screen.
@@ -281,6 +354,23 @@ impl LocalPlayer {
 }
 
 impl LocalPlayer {
+    /// The enemy that it attacked within the last second.
+    pub fn target(&self) -> Option<Entity> {
+        let (id, attacked) = TARGET.get()?;
+        // In another world the player is a new one.
+        let ticks = self.age().checked_sub(attacked)?;
+        if ticks >= TARGET_TICKS {
+            return None;
+        }
+        let target = Level::get()?.entity(id)?;
+        (target.is_living() && target.is_alive()).then_some(target)
+    }
+
+    /// It attacks an enemy.
+    pub fn set_target(&self, target: &Entity) {
+        TARGET.set(Some((target.id(), self.age())));
+    }
+
     /// Whether attacks have a cooldown at all.
     pub fn has_cooldown(&self) -> bool {
         self.attack_speed() < NO_COOLDOWN_SPEED

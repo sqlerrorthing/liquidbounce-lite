@@ -6,6 +6,7 @@ use module::{Bind, Module, keys, module};
     category = Render,
     name = "ClickGUI",
     bind = Bind::key(keys::RIGHT_SHIFT),
+    hidden,
     disable_on_quit
 )]
 #[derive(Debug)]

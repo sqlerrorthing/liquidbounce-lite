@@ -13,8 +13,8 @@ use module::Category;
 use super::ClickGui;
 use super::hint::hint;
 use super::panel::{GAP, TOP};
-use super::theme::{category_icon, mix};
 use crate::model::{ModuleState, title};
+use crate::theme::{category_icon, mix};
 
 const WIDTH: f32 = 620.0;
 /// With less room than this the sections are below each other.
@@ -26,10 +26,12 @@ pub(super) enum Tab {
     #[default]
     Modules,
     Client,
+    /// The editor of the HUD.
+    Hud,
 }
 
 impl Tab {
-    const ALL: [Self; 2] = [Self::Modules, Self::Client];
+    const ALL: [Self; 3] = [Self::Modules, Self::Client, Self::Hud];
 
     /// Where a module is.
     pub(super) fn of(category: Category) -> Self {
@@ -43,6 +45,7 @@ impl Tab {
         match self {
             Self::Modules => "Modules",
             Self::Client => "Client",
+            Self::Hud => "HUD",
         }
     }
 
@@ -50,6 +53,7 @@ impl Tab {
         match self {
             Self::Modules => "icons/layout-grid.svg",
             Self::Client => category_icon(Category::Client),
+            Self::Hud => "icons/layout-dashboard.svg",
         }
     }
 
@@ -60,6 +64,13 @@ impl Tab {
 }
 
 impl ClickGui {
+    /// Without a HUD there is nothing to edit.
+    pub(super) fn available_tabs(&self) -> impl Iterator<Item = Tab> + use<> {
+        let has_hud = self.hud_module().is_some();
+        let tabs = Tab::ALL.into_iter();
+        tabs.filter(move |tab| *tab != Tab::Hud || has_hud)
+    }
+
     /// The choice of a tab.
     pub(super) fn tabs(
         &self,
@@ -68,7 +79,7 @@ impl ClickGui {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let palette = self.palette;
-        let tabs = Tab::ALL.map(|tab| {
+        let tabs = self.available_tabs().map(|tab| {
             let on = self.motion.switch(&tab.motion(), self.tab == tab, window);
             let id = format!("choose-{}", tab.name());
             let hovered = self.motion.hover(&id, window);
@@ -108,15 +119,21 @@ impl ClickGui {
             .children(tabs)
     }
 
-    fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab == tab {
             return;
         }
+        if self.tab == Tab::Hud {
+            self.close_hud_editor(cx);
+        }
         self.tab = tab;
         self.close_dropdown(cx);
+        if tab == Tab::Hud {
+            self.open_hud_editor(window, cx);
+        }
         self.typing = None;
         let placeholder = match tab {
-            Tab::Modules => super::SEARCH_MODULES,
+            Tab::Modules | Tab::Hud => super::SEARCH_MODULES,
             Tab::Client => "Search settings",
         };
         self.search.update(cx, |search, cx| {
@@ -137,10 +154,15 @@ impl ClickGui {
                 let content = (shown > 0.0).then(|| match tab {
                     Tab::Modules => self.panels(window, cx),
                     Tab::Client => self.client(window, cx).into_iter().collect(),
+                    // Its frames would get clicks that are for another tab.
+                    Tab::Hud if self.tab != tab => Vec::new(),
+                    Tab::Hud => vec![self.hud_editor(window, cx)],
                 })?;
+                // The frames stay around the elements.
+                let slide = if tab == Tab::Hud { 0.0 } else { 10.0 };
                 let layer = div()
                     .absolute()
-                    .top(px(10.0) * (1.0 - shown))
+                    .top(px(slide) * (1.0 - shown))
                     .left_0()
                     .size_full()
                     .opacity(shown)

@@ -7,7 +7,7 @@ use serde::ser::SerializeStruct;
 use serde::{Deserializer, Serializer};
 
 use crate::seed::InPlace;
-use crate::{Field, FieldMut, FieldRef, Node, NodeValue, SetError, SetErrorReason, Value};
+use crate::{Field, FieldMut, FieldRef, Kind, Node, NodeValue, SetError, SetErrorReason, Value};
 
 /// A set of named values; LiquidBounce's `ValueGroup`.
 ///
@@ -109,12 +109,27 @@ pub fn change<R>(
         let meta = field.field();
         let out = match rest {
             None => f(field),
-            Some(rest) => change(field.into_group()?, rest, f)?,
+            Some(rest) => match descend(field, rest)? {
+                (field, None) => f(field),
+                (field, Some(rest)) => change(field.into_group()?, rest, f)?,
+            },
         };
         (meta, out)
     };
     group.changed(meta);
     Some(out)
+}
+
+/// Goes on to an item of a list, if `field` is one and `path` starts with an index.
+/// Returns what is left of the path, too.
+fn descend<'a, 'p>(field: FieldMut<'a>, path: &'p str) -> Option<(FieldMut<'a>, Option<&'p str>)> {
+    if field.kind() != Kind::List {
+        return Some((field, Some(path)));
+    }
+    let (index, rest) = split(path);
+    let meta = field.field();
+    let item = field.into_value().item_mut(index.parse().ok()?)?;
+    Some((FieldMut::new(meta, item), rest))
 }
 
 impl fmt::Debug for dyn Group + '_ {
@@ -131,7 +146,8 @@ fn split(path: &str) -> (&str, Option<&str>) {
 }
 
 /// Looks a value up by a dotted path of field names, e.g. `"mode.speed"`. A mode's
-/// fields are reached through the mode itself (`mode.speed` is `speed` of the active mode).
+/// fields are reached through the mode itself (`mode.speed` is `speed` of the active mode),
+/// and the items of a list through their index (`texts.0.size`).
 pub fn find<'a>(group: &'a dyn Group, path: &str) -> Option<FieldRef<'a>> {
     let (head, rest) = split(path);
     let field = group
@@ -140,6 +156,14 @@ pub fn find<'a>(group: &'a dyn Group, path: &str) -> Option<FieldRef<'a>> {
         .find(|f| f.field().matches(head))?;
     match rest {
         None => Some(field),
+        Some(rest) if field.kind() == Kind::List => {
+            let (index, rest) = split(rest);
+            let item = field.value().item(index.parse().ok()?)?;
+            match rest {
+                None => Some(FieldRef::new(field.field(), item)),
+                Some(rest) => find(item.as_group()?, rest),
+            }
+        }
         Some(rest) => find(field.as_group()?, rest),
     }
 }
@@ -153,7 +177,10 @@ pub fn find_mut<'a>(group: &'a mut dyn Group, path: &str) -> Option<FieldMut<'a>
         .find(|f| f.field().matches(head))?;
     match rest {
         None => Some(field),
-        Some(rest) => find_mut(field.into_group()?, rest),
+        Some(rest) => match descend(field, rest)? {
+            (field, None) => Some(field),
+            (field, Some(rest)) => find_mut(field.into_group()?, rest),
+        },
     }
 }
 

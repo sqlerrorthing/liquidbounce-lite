@@ -250,8 +250,12 @@ pub fn may_attack(env: &mut Env, entity: &Entity) -> Result<bool> {
     if event.cancelled {
         return Ok(false);
     }
-    if is_enemy(&world::Entity::new(env, entity)?) {
+    let entity = world::Entity::new(env, entity)?;
+    if is_enemy(&entity) {
         Client::get().combat().attacked();
+        if let Some(player) = world::LocalPlayer::get() {
+            player.set_target(&entity);
+        }
     }
     Ok(true)
 }

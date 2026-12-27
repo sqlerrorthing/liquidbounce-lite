@@ -64,7 +64,7 @@ impl MinecraftMixin {
             actions::run(env, self, &player)?;
             inventory::update(env, self, &player)?;
         }
-        Ok(())
+        click_gui::with(|overlay| overlay.tick_hud(env, self))
     }
 
     /// Screens of the game keep the player from hitting something. Modules may do so while the

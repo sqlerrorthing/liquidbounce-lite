@@ -1,0 +1,107 @@
+//! What the HUD shows; LiquidBounce's `HudComponentManager` and its theme's components.
+//!
+//! A component is a struct with settings that can draw itself. The `gui` crate has them, and
+//! `#[component]` tells this crate about each with a [`ComponentInfo`]. The
+//! [`Hud`](crate::modules::render::Hud) module has their [`Elements`]: the settings and
+//! [`Placement`]s, without knowing the components.
+//!
+//! What components show of the game they read themselves, from [`crate::world`].
+
+pub mod captions;
+mod elements;
+mod notifications;
+mod placement;
+mod rich_text;
+mod tab_gui;
+
+use module::{Bind, Category, ModuleManager};
+
+pub use captions::{Caption, CaptionDirection};
+pub use elements::{ComponentInfo, Element, Elements, Settings, Shown};
+pub use notifications::{Notification, Notifications, Severity};
+pub use placement::{Grab, HorizontalAnchor, Moved, OFFSET_LIMIT, Placement, Rect, VerticalAnchor};
+pub use rich_text::{RichText, Span};
+pub use tab_gui::TabGuiState;
+
+use crate::item::ArmorSlot;
+use crate::modules::render::Hud;
+
+/// Something only the game can draw, as it has the models and textures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picture {
+    /// What is in a slot of the player's inventory, the hotbar first.
+    Inventory(u8),
+    /// The player's armor.
+    Armor(ArmorSlot),
+    OffHand,
+    /// The player's crafting grid.
+    Crafting(u8),
+    /// The ender chest as it was when the player looked into it last.
+    EnderChest(u8),
+    /// The armor of the entity with an id.
+    EntityArmor(i32, ArmorSlot),
+    /// The face of the player with an id.
+    Face(i32),
+    /// So many of an item.
+    Item {
+        id: String,
+        count: u32,
+    },
+    /// The icon of a status effect.
+    Effect(String),
+}
+
+/// A module, as far as the HUD is concerned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HudModule {
+    pub name: &'static str,
+    pub category: Category,
+    pub enabled: bool,
+    /// Whether it is left out of the array list.
+    pub hidden: bool,
+    pub tag: Option<String>,
+    pub bind: Bind,
+}
+
+/// The HUD, and what it shows of the client.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HudState {
+    /// The size, 1 for a normal one.
+    pub scale: f32,
+    pub elements: Elements,
+    pub modules: Vec<HudModule>,
+    pub notifications: Vec<Notification>,
+    pub tab_gui: TabGuiState,
+}
+
+impl HudState {
+    /// `None` while the HUD is off.
+    pub fn read(modules: &ModuleManager) -> Option<Self> {
+        let hud = modules.get::<Hud>()?;
+        if !hud.is_running() {
+            return None;
+        }
+        let (scale, elements, tab_gui) = {
+            let hud = hud.read()?;
+            (hud.scale, hud.elements.clone(), hud.tab_gui().clone())
+        };
+        Some(Self {
+            scale,
+            elements,
+            tab_gui,
+            modules: modules
+                .iter()
+                .filter(|module| !module.info().not_activatable)
+                .map(|module| HudModule {
+                    name: module.name(),
+                    category: module.info().category,
+                    enabled: module.is_enabled(),
+                    hidden: module.is_hidden(),
+                    tag: module.tag(),
+                    bind: module.bind(),
+                })
+                .collect(),
+            notifications: modules.bus().shared::<Notifications>().current(),
+        })
+    }
+}

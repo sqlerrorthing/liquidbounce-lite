@@ -7,6 +7,7 @@
 //! GUI in order. Their formulas follow GPUI's shaders.
 
 mod atlas;
+mod posed;
 
 use gpui::{
     Background, BorderStyle, Bounds, Corners, Edges, Hsla, MonochromeSprite, PathPaint, PathTile,
@@ -16,6 +17,7 @@ use gpui::{
 
 pub(crate) use atlas::Atlas;
 pub use atlas::Upload;
+pub(crate) use posed::{Posed, mark};
 
 /// Makes two triangles of each [`Instance`]: six vertices without attributes of their own.
 pub const VERTEX_SHADER: &str = include_str!("scene/gui.vsh");
@@ -200,9 +202,14 @@ impl Instance {
 }
 
 /// The instances of everything in `scene` that shows, from the bottom to the top, and the
-/// curves of its paths.
+/// curves of its paths. `poses` are those that the scene has [marks](mark) for.
 #[allow(clippy::cast_precision_loss)]
-pub(crate) fn instances(scene: &Scene, width: u32, height: u32) -> (Vec<Instance>, Vec<PathCurve>) {
+pub(crate) fn instances(
+    scene: &Scene,
+    width: u32,
+    height: u32,
+    poses: &[Posed],
+) -> (Vec<Instance>, Vec<PathCurve>) {
     let screen = Rect::new(0, 0, width, height);
     let mut instances = Vec::new();
     let mut curves = Vec::new();
@@ -217,37 +224,66 @@ pub(crate) fn instances(scene: &Scene, width: u32, height: u32) -> (Vec<Instance
             instances.push(instance);
         }
     };
+    let mut posed: Option<&Posed> = None;
     for batch in scene.batches() {
         match batch {
             PrimitiveBatch::Shadows(range) => {
                 for it in &scene.shadows[range] {
-                    add(shadow(it), &it.content_mask.bounds);
+                    let mut it = *it;
+                    if let Some(posed) = posed {
+                        posed.shadow(&mut it);
+                    }
+                    add(shadow(&it), &it.content_mask.bounds);
                 }
             }
             PrimitiveBatch::Quads(range) => {
                 for it in &scene.quads[range] {
-                    add(quad(it), &it.content_mask.bounds);
+                    if let Some(pose) = posed::marked(it) {
+                        posed = pose.and_then(|index| poses.get(index));
+                        continue;
+                    }
+                    let mut it = *it;
+                    if let Some(posed) = posed {
+                        posed.quad(&mut it);
+                    }
+                    add(quad(&it), &it.content_mask.bounds);
                 }
             }
             PrimitiveBatch::Underlines(range) => {
                 for it in &scene.underlines[range] {
-                    add(underline(it), &it.content_mask.bounds);
+                    let mut it = *it;
+                    if let Some(posed) = posed {
+                        posed.underline(&mut it);
+                    }
+                    add(underline(&it), &it.content_mask.bounds);
                 }
             }
             PrimitiveBatch::MonochromeSprites { range, .. } => {
                 for it in &scene.monochrome_sprites[range] {
-                    add(monochrome_sprite(it), &it.content_mask.bounds);
+                    let mut it = *it;
+                    if let Some(posed) = posed {
+                        posed.monochrome_sprite(&mut it);
+                    }
+                    add(monochrome_sprite(&it), &it.content_mask.bounds);
                 }
             }
             PrimitiveBatch::PolychromeSprites { range, .. } => {
                 for it in &scene.polychrome_sprites[range] {
-                    add(polychrome_sprite(it), &it.content_mask.bounds);
+                    let mut it = *it;
+                    if let Some(posed) = posed {
+                        posed.polychrome_sprite(&mut it);
+                    }
+                    add(polychrome_sprite(&it), &it.content_mask.bounds);
                 }
             }
             PrimitiveBatch::Paths(range) => {
                 for it in &scene.paths[range] {
                     let (mut paints, mut tiles) = (Vec::new(), Vec::new());
+                    let start = curves.len();
                     it.append_to(&mut paints, &mut curves, &mut tiles);
+                    if let Some(posed) = posed {
+                        posed.path(&mut paints, &mut curves[start..], &mut tiles);
+                    }
                     for paint in &paints {
                         for tile in &tiles {
                             add(path(tile, paint), &paint.content_mask.bounds);

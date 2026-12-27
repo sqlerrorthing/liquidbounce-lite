@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow = "1"
+client.workspace = true
 configuration.workspace = true
 cosmic-text = "0.19"
 etagere = "0.2"
@@ -19,6 +20,7 @@ gpui-component = "1.1"
 gpui-kit-assets = { version = "1.1", features = ["bundled"] }
 swash = "0.2"
 log.workspace = true
+macros.workspace = true
 module.workspace = true
 parking_lot.workspace = true
 raw-window-handle = "0.6"

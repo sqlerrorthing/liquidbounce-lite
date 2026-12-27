@@ -11,8 +11,8 @@ use gpui::{
 
 use super::MARGIN;
 use super::state::{Aim, Area, CurveState};
+use crate::theme::{Palette, mix};
 use crate::view::ClickGui;
-use crate::view::theme::{Palette, mix};
 
 const LINE_WIDTH: f32 = 2.0;
 /// Of a point that the mouse is not at.

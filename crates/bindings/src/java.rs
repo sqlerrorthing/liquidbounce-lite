@@ -290,6 +290,47 @@ patchit::java_class! {
     },
 }
 
+impl<'local> JavaOptional<'local> {
+    /// What is in it.
+    pub fn get<'env>(&self, env: &mut Env<'env>) -> Result<Option<JObject<'env>>> {
+        let value = self.or_else(env, JObject::null())?;
+        Ok((!value.is_null()).then_some(value))
+    }
+}
+
+/// Whether `f` is true for one of the elements of an `Iterable`.
+pub fn any<'local>(
+    env: &mut Env<'local>,
+    iterable: impl Into<JObject<'local>>,
+    mut f: impl for<'frame> FnMut(&mut Env<'frame>, JObject<'frame>) -> Result<bool>,
+) -> Result<bool> {
+    let iterable = iterable.into();
+    let iterator = env.cast_local::<JavaIterable>(iterable)?.iterator(env)?;
+    while iterator.has_next(env)? {
+        let found = env.with_local_frame(16, |env| match iterator.next(env)? {
+            Some(element) => f(env, element),
+            None => Ok(false),
+        })?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Calls `f` with all elements of an `Iterable`.
+pub fn for_each<'local>(
+    env: &mut Env<'local>,
+    iterable: impl Into<JObject<'local>>,
+    mut f: impl for<'frame> FnMut(&mut Env<'frame>, JObject<'frame>) -> Result<()>,
+) -> Result<()> {
+    any(env, iterable, |env, element| {
+        f(env, element)?;
+        Ok(false)
+    })?;
+    Ok(())
+}
+
 patchit::java_class! {
     pub Matrix3x2fStack => org.joml.Matrix3x2fStack,
     methods {
@@ -324,24 +365,4 @@ pub fn define_class<'local>(
     let minecraft = Minecraft::get_instance(env)?;
     let loader = env.get_object_class(&minecraft)?.get_class_loader(env)?;
     Ok(env.define_class(Some(name), &loader, bytes)?)
-}
-
-/// Whether `f` is true for one of the elements of an `Iterable`.
-pub fn any<'local>(
-    env: &mut Env<'local>,
-    iterable: impl Into<JObject<'local>>,
-    f: impl for<'frame> Fn(&mut Env<'frame>, JObject<'frame>) -> Result<bool>,
-) -> Result<bool> {
-    let iterable = iterable.into();
-    let iterator = env.cast_local::<JavaIterable>(iterable)?.iterator(env)?;
-    while iterator.has_next(env)? {
-        let found = env.with_local_frame(16, |env| match iterator.next(env)? {
-            Some(element) => f(env, element),
-            None => Ok(false),
-        })?;
-        if found {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

@@ -14,8 +14,8 @@ use module::{Bind, BindAction, keys};
 
 use super::ClickGui;
 use super::hint::hint;
-use super::theme::mix;
 use crate::model::ModuleState;
+use crate::theme::mix;
 
 /// The name of the fold with the settings of a module.
 pub(super) fn fold(module: &str) -> String {

@@ -3,6 +3,8 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use client::hud::{Element, HorizontalAnchor, HudState, Placement, VerticalAnchor};
+use client::modules::render::Hud;
 use configuration::{Axis, Color, Config, Curve, MultiChoice, Toggleable};
 use gui::{CursorStyle, Gui, Instance, Kind, Look};
 use module::events::EventBus;
@@ -189,6 +191,9 @@ const SEARCH: (f64, f64) = (862.0, 42.0);
 const SEARCH_FIELD: (f64, f64) = (980.0, 42.0);
 const MODULES_TAB: (f64, f64) = (929.0, 42.0);
 const CLIENT_TAB: (f64, f64) = (1027.0, 42.0);
+/// With a HUD there is a third tab, and more room for them.
+const HUD_TAB: (f64, f64) = (1077.0, 42.0);
+const ADD_ELEMENT: (f64, f64) = (1200.0, 42.0);
 const COMBAT: (f64, f64) = (700.0, 105.0);
 const KILL_AURA: (f64, f64) = (680.0, 148.0);
 const FLY: (f64, f64) = (920.0, 148.0);
@@ -495,6 +500,69 @@ fn settings_are_changed() {
     game.settle();
     let thumb = game.pixel(624.0, 246.0);
     assert!(thumb[0] > 0.8, "the slider followed: {thumb:?}");
+}
+
+fn watermark(hud: &ModuleHandle<Hud>) -> Element {
+    let mut hud = hud.write().unwrap();
+    hud.elements.element_mut("watermark").unwrap().clone()
+}
+
+#[test]
+fn the_hud_is_arranged() {
+    let mut game = Game::new();
+    let hud = game.modules.register(Hud::default());
+    let send = |game: &Game| {
+        game.gui.tick_hud(HudState::read(&game.modules));
+        game.gui.hud_frame(WIDTH, HEIGHT);
+    };
+    let placement = || watermark(&hud).placement;
+    send(&game);
+    game.settle();
+
+    game.left(HUD_TAB);
+    assert!(game.gui.is_editing());
+    // Here the tabs are further to the left.
+    game.left((978.0, 42.0));
+    assert!(!game.gui.is_editing());
+    game.left(HUD_TAB);
+    assert!(game.gui.is_editing());
+    send(&game);
+    game.settle();
+
+    // By its middle, into the lower right part of the screen.
+    let press = |game: &Game, action| game.gui.button(Input::mouse(keys::MOUSE_LEFT, action), 0);
+    game.gui.mouse_move(60.0, 33.0);
+    press(&game, InputAction::Press);
+    game.gui.mouse_move(1500.0, 903.0);
+    game.settle();
+    press(&game, InputAction::Release);
+    game.settle();
+    let moved = placement();
+    assert_eq!(moved.horizontal, HorizontalAnchor::Right);
+    assert_eq!(moved.vertical, VerticalAnchor::Bottom);
+    assert_eq!(
+        (moved.horizontal_offset % 10, moved.vertical_offset % 10),
+        (0, 0)
+    );
+
+    // It is still selected.
+    send(&game);
+    game.key(keys::LEFT);
+    let expected = Placement {
+        horizontal_offset: moved.horizontal_offset + 1,
+        ..moved
+    };
+    assert_eq!(placement(), expected);
+    game.key(keys::DELETE);
+    assert!(!watermark(&hud).enabled);
+
+    // One Escape closes the list of elements, the next one leaves the menu.
+    game.left(ADD_ELEMENT);
+    assert!(game.gui.wants_text());
+    game.key(keys::ESCAPE);
+    assert!(game.own.as_dyn().is_enabled());
+    game.key(keys::ESCAPE);
+    assert!(!game.own.as_dyn().is_enabled());
 }
 
 #[test]

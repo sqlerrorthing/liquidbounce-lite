@@ -9,7 +9,7 @@ use gpui_component::{Icon, h_flex};
 
 use super::ClickGui;
 use super::hint::hint;
-use super::theme::mix;
+use crate::theme::mix;
 
 impl ClickGui {
     /// An icon with a tooltip that tells what it `does`. It is dim while there is nothing to
