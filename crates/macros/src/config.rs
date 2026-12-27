@@ -336,7 +336,7 @@ fn derive_struct(
     let listen = &opts.listen;
     let custom = &opts.subscribe;
     let running = match &opts.running {
-        Some(path) => quote!(#path(self)),
+        Some(path) => quote!(#path(self, bus)),
         None => quote!(true),
     };
     let common = common_impls(c, ident, opts, quote!(Self { #(#defaults),* }));
@@ -412,7 +412,7 @@ fn derive_struct(
 
             #[automatically_derived]
             impl #ev::EventListener for #ident {
-                fn running(&self) -> bool {
+                fn running(&self, bus: &#ev::EventBus) -> bool {
                     #running
                 }
 

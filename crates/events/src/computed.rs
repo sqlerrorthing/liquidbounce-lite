@@ -16,7 +16,7 @@ use crate::{Event, EventListener, Priority, Subscriber};
 ///
 /// impl EventListener for Timer {
 ///     fn subscribe(sub: &mut Subscriber<'_, Self>) {
-///         sub.child(|t| Some(&mut t.ticks), |_| true, ComputedOn::subscribe);
+///         sub.child(|t| Some(&mut t.ticks), |_, _| true, ComputedOn::subscribe);
 ///     }
 /// }
 ///

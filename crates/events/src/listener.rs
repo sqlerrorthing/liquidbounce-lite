@@ -1,4 +1,4 @@
-use crate::Subscriber;
+use crate::{EventBus, Subscriber};
 
 /// Something that owns event handlers.
 ///
@@ -19,7 +19,11 @@ pub trait EventListener: Send + Sync + 'static {
     ///
     /// LiquidBounce's `running`: a module returns whether it is enabled, a toggleable
     /// group whether its `enabled` value is set.
-    fn running(&self) -> bool {
+    ///
+    /// `bus` is there for its [shared](EventBus::shared) values. This is asked for every
+    /// event, while the listener is locked, so it has to be quick.
+    fn running(&self, bus: &EventBus) -> bool {
+        let _ = bus;
         true
     }
 

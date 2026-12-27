@@ -99,7 +99,7 @@ impl<T: Send + 'static> Seq<T> {
     pub fn with<R>(&self, f: impl FnOnce(&mut T, &mut Ctx<'_, T>) -> R) -> Option<R> {
         let mut f = Some(f);
         let mut out = None;
-        self.access.with(&mut |this| {
+        self.access.with(&self.bus, &mut |this| {
             if let Some(f) = f.take() {
                 let mut cx = Ctx {
                     bus: &self.bus,
@@ -161,8 +161,8 @@ impl<T: Send + 'static> Seq<T> {
         Some(
             self.bus
                 .insert::<E>(self.owner.id, Priority::NORMAL, self.transient, move |_| {
-                    Box::new(move |event: &mut E, _: &EventBus| {
-                        match access.with(&mut |_| {}) {
+                    Box::new(move |event: &mut E, bus: &EventBus| {
+                        match access.with(bus, &mut |_| {}) {
                             Reach::Dead => return Flow::Remove,
                             Reach::Skipped => return Flow::Continue,
                             Reach::Called => {}
