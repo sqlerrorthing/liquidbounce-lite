@@ -108,7 +108,7 @@ const TARGETS: &[(&str, usize)] = &[
         "net.minecraft.client.renderer.fog.environment.WaterFogEnvironment",
         1,
     ),
-    ("net.minecraft.network.Connection", 3),
+    ("net.minecraft.network.Connection", 2),
     ("net.minecraft.world.entity.Entity", 1),
     ("net.minecraft.world.entity.EntityFluidInteraction", 1),
     ("net.minecraft.world.entity.LivingEntity", 5),

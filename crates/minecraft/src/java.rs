@@ -49,7 +49,32 @@ patchit::java_class! {
 
 patchit::java_class! {
     pub JavaOptional => java.util.Optional,
-    methods { fn or_else(other: JObject) -> JObject },
+    methods {
+        static fn of_nullable { sig = (value: JObject) -> JavaOptional, name = "ofNullable" },
+        fn or_else(other: JObject) -> JObject,
+    },
+}
+
+patchit::java_class! {
+    pub JavaEnum => java.lang.Enum,
+    methods { fn name() -> JString },
+}
+
+patchit::java_class! {
+    pub JavaIterable => java.lang.Iterable,
+    methods { fn iterator { sig = () -> "java.util.Iterator" } },
+}
+
+patchit::java_class! {
+    pub JavaArrayList => java.util.ArrayList,
+    constructors { fn new() },
+    methods { fn add { sig = (element: JObject) -> bool, name = "add" } },
+}
+
+// Of the library that the game uses for collections of numbers.
+patchit::java_class! {
+    pub JavaIntList => it.unimi.dsi.fastutil.ints.IntList,
+    methods { fn to_int_array { sig = () -> jint[], name = "toIntArray" } },
 }
 
 patchit::java_class! {

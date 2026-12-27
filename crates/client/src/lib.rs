@@ -17,6 +17,7 @@ pub mod item;
 mod math;
 pub mod modules;
 mod movement;
+pub mod packet;
 pub mod registry;
 pub mod render;
 pub mod request;
