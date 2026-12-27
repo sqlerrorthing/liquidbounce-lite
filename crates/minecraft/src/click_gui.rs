@@ -160,8 +160,15 @@ impl Overlay {
     }
 
     fn closed(&self) {
+        let mut pop = self.pop.get();
+        if self.gui.is_editing() {
+            // The outlines have to stay around the elements of the HUD.
+            pop.fade_out(Instant::now());
+        } else {
+            pop.set_open(false, Instant::now());
+        }
+        self.pop.set(pop);
         self.gui.close();
-        self.pop_to(false);
         self.typing.set(false);
         *self.screen.borrow_mut() = None;
     }
@@ -171,6 +178,13 @@ impl Overlay {
         const SECONDS: f32 = 0.15;
         let now = Instant::now();
         let (shown, last) = self.editing.get();
+        if !self.is_open() {
+            // It stays as it was until the picture is gone.
+            let is_visible = self.pop.get().pose(now).is_some();
+            self.editing
+                .set((if is_visible { shown } else { 0.0 }, None));
+            return;
+        }
         let target = if self.gui.is_editing() { 1.0 } else { 0.0 };
         let step = last.map_or(0.0, |last| (now - last).as_secs_f32() / SECONDS);
         let shown = if shown < target {
@@ -179,12 +193,6 @@ impl Overlay {
             (shown - step).max(target)
         };
         self.editing.set((shown, Some(now)));
-    }
-
-    fn pop_to(&self, is_open: bool) {
-        let mut pop = self.pop.get();
-        pop.set_open(is_open, Instant::now());
-        self.pop.set(pop);
     }
 
     fn is_shown(&self, env: &mut Env, screen: &Screen) -> Result<bool> {
@@ -312,7 +320,9 @@ impl Overlay {
             let has_picture = renderer.draw(env, &frame)?;
             // Not before there is something to see, or the start would be missing.
             if has_picture && self.is_open() {
-                self.pop_to(true);
+                let mut pop = self.pop.get();
+                pop.set_open(true, Instant::now());
+                self.pop.set(pop);
             }
         }
         match self.pop.get().pose(Instant::now()) {

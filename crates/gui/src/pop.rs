@@ -38,6 +38,7 @@ pub struct Pop {
     is_open: bool,
     since: Instant,
     from: Pose,
+    to: Pose,
 }
 
 impl Default for Pop {
@@ -46,6 +47,7 @@ impl Default for Pop {
             is_open: false,
             since: Instant::now(),
             from: Pose::HIDDEN,
+            to: Pose::HIDDEN,
         }
     }
 }
@@ -58,11 +60,27 @@ impl Pop {
 
     /// Shows or hides it, from how it looks at `now`.
     pub fn set_open(&mut self, is_open: bool, now: Instant) {
+        let to = if is_open { Pose::SHOWN } else { Pose::HIDDEN };
+        self.go(is_open, to, now);
+    }
+
+    /// Hides it too, but it keeps its size: for what lies on something that stays.
+    pub fn fade_out(&mut self, now: Instant) {
+        let scale = self.pose(now).unwrap_or(Pose::SHOWN).scale;
+        let to = Pose {
+            scale,
+            ..Pose::HIDDEN
+        };
+        self.go(false, to, now);
+    }
+
+    fn go(&mut self, is_open: bool, to: Pose, now: Instant) {
         if self.is_open != is_open {
             *self = Self {
                 is_open,
                 since: now,
                 from: self.pose(now).unwrap_or(Pose::HIDDEN),
+                to,
             };
         }
     }
@@ -74,11 +92,8 @@ impl Pop {
             return None;
         }
         let time = now.saturating_duration_since(self.since).as_secs_f32();
-        let (to, length) = if self.is_open {
-            (Pose::SHOWN, IN)
-        } else {
-            (Pose::HIDDEN, OUT)
-        };
+        let to = self.to;
+        let length = if self.is_open { IN } else { OUT };
         let time = time / length.as_secs_f32();
         if time >= 1.0 {
             return self.is_open.then_some(to);
@@ -135,6 +150,18 @@ mod tests {
         assert!(pop.pose(at(start, 40)).unwrap().scale > 1.0);
         let late = pop.pose(at(start, 170)).unwrap();
         assert!(late.scale < 0.9 && late.opacity < 0.2, "{late:?}");
+        assert_eq!(pop.pose(at(start, 180)), None);
+    }
+
+    #[test]
+    fn it_fades_out_in_its_size() {
+        let start = Instant::now();
+        let mut pop = Pop::default();
+        pop.set_open(true, start);
+        let start = at(start, 1000);
+        pop.fade_out(start);
+        let pose = pop.pose(at(start, 120)).unwrap();
+        assert!(pose.scale == 1.0 && pose.opacity < 0.7, "{pose:?}");
         assert_eq!(pop.pose(at(start, 180)), None);
     }
 

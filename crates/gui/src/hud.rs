@@ -261,6 +261,8 @@ impl Widgets {
 pub(crate) struct HudContext<'a> {
     pub(crate) modules: &'a [HudModule],
     pub(crate) tab_gui: &'a TabGuiState,
+    /// Where the element is.
+    pub(crate) placement: Placement,
     notifications: &'a [(Notification, bool)],
     pub(crate) palette: Palette,
     pictures: &'a Pictures,
@@ -337,6 +339,7 @@ impl Render for HudView {
         let mut context = HudContext {
             modules: &self.state.modules,
             tab_gui: &self.state.tab_gui,
+            placement: Placement::default(),
             notifications: &self.notifications,
             palette,
             pictures: &self.pictures,
@@ -348,7 +351,13 @@ impl Render for HudView {
         let widgets = self.widgets.0.iter();
         let elements: Vec<_> = widgets
             .filter_map(|(widget, pose)| {
-                let Element { info, settings, .. } = &widget.element;
+                let Element {
+                    info,
+                    placement,
+                    settings,
+                    ..
+                } = &widget.element;
+                context.placement = *placement;
                 let content = match &widget.data {
                     Some(data) => component::render(&**settings, data, &mut context)?,
                     None => context.placeholder(info.name),
