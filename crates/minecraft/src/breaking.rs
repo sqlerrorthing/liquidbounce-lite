@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use client::event::BlockBreakingEvent;
 use client::item::Tool;
 use client::modules::world::AutoTool;
+use client::world::{enchantment_level, player_view};
 use client::{Client, DVec3};
 use patchit::classfile::{AccessFlags, ClassBuilder, Hierarchy};
 use patchit::jni::{jni_sig, jni_str};
@@ -25,8 +26,8 @@ use crate::net::minecraft::world::level::block::state::{
 };
 use crate::net::minecraft::world::level::chunk::ChunkAccess;
 use crate::net::minecraft::world::level::{Level, LevelHeightAccessor};
-use crate::player::{player_view, selected_slot};
-use crate::status::{enchantment_level, unsigned};
+use crate::player::selected_slot;
+use crate::status::unsigned;
 
 patchit::java_class! {
     JavaPredicate => java.util.function.Predicate,

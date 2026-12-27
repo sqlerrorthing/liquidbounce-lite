@@ -4,7 +4,7 @@ use module::handlers;
 use super::scene::Scene;
 use crate::event::{AutoJumpEvent, SprintEvent, SprintSource};
 use crate::math::wrap_degrees;
-use crate::world::{Entity, Shapes, World};
+use crate::world::{Entity, Level, Shapes};
 use crate::{DVec3, MovementKeys, Rotation};
 
 /// How close to its goal the bot stops.
@@ -87,9 +87,9 @@ impl FightBot {
         } = self.target_filter;
         let player = &scene.player;
         enemies.iter().copied().find(|enemy| {
-            let world = &scene.world;
-            player.hitbox.distance_squared(enemy.eyes) <= range * range
-                && (!visible_only || world.is_free(player.view.eyes, enemy.eyes, Shapes::Collider))
+            let (own_eyes, eyes) = (player.eyes(), enemy.eyes());
+            player.hitbox().distance_squared(eyes) <= range * range
+                && (!visible_only || player.is_free(own_eyes, eyes, Shapes::Collider))
                 && (!not_when_void || has_ground(enemy, scene))
         })
     }
@@ -102,18 +102,17 @@ impl FightBot {
             return;
         };
         let player = &scene.player;
-        let way = goal - player.position;
+        let position = player.position();
+        let way = goal - position;
         if way.x.hypot(way.z) > GOAL_RADIUS {
-            let yaw = Rotation::looking_at(goal, player.position).yaw;
-            keys.input = keys
-                .input
-                .towards(wrap_degrees(yaw - player.view.rotation.yaw));
+            let yaw = Rotation::looking_at(goal, position).yaw;
+            keys.input = keys.input.towards(wrap_degrees(yaw - player.yaw()));
         }
 
         let does = |action| self.auto.contains(action);
         let runs_at_target = opponent.is_some_and(|it| it.is_far && !it.looks_away);
-        if does(AutoMove::Swim) && player.in_water
-            || does(AutoMove::Jump) && player.collides_horizontally
+        if does(AutoMove::Swim) && player.is_in_water()
+            || does(AutoMove::Jump) && player.collides_horizontally()
             || runs_at_target
             || self.leader.enabled && way.length() > self.leader.radius
         {
@@ -122,10 +121,10 @@ impl FightBot {
     }
 
     fn opponent<'a>(&self, entity: &'a Entity, scene: &Scene) -> Opponent<'a> {
-        let position = scene.player.position;
-        let distance = position.distance(entity.position);
-        let yaw_to_player = Rotation::looking_at(position, entity.eyes).yaw;
-        let turn = wrap_degrees(yaw_to_player - entity.rotation.yaw);
+        let position = scene.player.position();
+        let distance = position.distance(entity.position());
+        let yaw_to_player = Rotation::looking_at(position, entity.eyes()).yaw;
+        let turn = wrap_degrees(yaw_to_player - entity.yaw());
         Opponent {
             entity,
             range: scene.reach.range.min(distance),
@@ -136,10 +135,10 @@ impl FightBot {
     }
 
     fn goal(&self, opponent: Option<&Opponent>, will_click: bool, scene: &Scene) -> Option<DVec3> {
-        let position = scene.player.position;
+        let position = scene.player.position();
         if self.leader.enabled
             && !self.leader.username.is_empty()
-            && let Some(leader) = scene.world.find_player(&self.leader.username)
+            && let Some(leader) = find_player(&self.leader.username)
         {
             return nearest(circle(leader, self.leader.radius, 45), position);
         }
@@ -149,19 +148,16 @@ impl FightBot {
             let away = Rotation::new(opponent.yaw_to_player, 0.0).direction_vector();
             return Some(position + away * opponent.range);
         }
-        let Entity {
-            position: center,
-            rotation,
-            ..
-        } = *opponent.entity;
+        let (center, looks_to) = (opponent.entity.position(), opponent.entity.yaw());
+        let hitbox = scene.player.hitbox();
         let spots = circle(center, opponent.range, 10).filter(|spot| {
             let yaw = Rotation::looking_at(*spot, center).yaw;
-            let is_dangerous = wrap_degrees(rotation.yaw - yaw).abs() <= self.dangerous_yaw;
-            let hitbox = scene.player.hitbox.translated(spot - position);
-            !is_dangerous && !scene.world.collides(&hitbox)
+            let is_dangerous = wrap_degrees(looks_to - yaw).abs() <= self.dangerous_yaw;
+            let hitbox = hitbox.translated(spot - position);
+            !is_dangerous && !scene.player.collides_in(hitbox)
         });
         nearest(spots, position).or_else(|| {
-            let view = Rotation::new(rotation.yaw, 0.0).direction_vector();
+            let view = Rotation::new(looks_to, 0.0).direction_vector();
             Some(center + view * opponent.range)
         })
     }
@@ -182,13 +178,20 @@ fn nearest(points: impl Iterator<Item = DVec3>, to: DVec3) -> Option<DVec3> {
     })
 }
 
+/// Where the player with this name is.
+fn find_player(name: &str) -> Option<DVec3> {
+    let players = Level::get()?.players();
+    let player = players.iter().find(|player| player.name() == name)?;
+    Some(player.position())
+}
+
 fn has_ground(entity: &Entity, scene: &Scene) -> bool {
-    let mut below = entity.hitbox;
+    let mut below = entity.hitbox();
     if below.min.y < VOID {
         return false;
     }
     below.min.y = VOID;
-    scene.world.collides(&below)
+    scene.player.collides_in(below)
 }
 
 #[handlers]

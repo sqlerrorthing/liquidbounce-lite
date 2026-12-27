@@ -5,7 +5,8 @@ use std::cmp::Ordering;
 use configuration::{Config, OrderedChoice, Toggleable};
 use module::ModuleManager;
 
-use super::{CombatTargets, EntityStatus, TargetCategory};
+use super::{CombatTargets, TargetCategory};
+use crate::PlayerView;
 use crate::modules::client::Targets;
 use crate::world::{Entity, LocalPlayer};
 
@@ -32,18 +33,18 @@ impl TargetPriority {
         let compare =
             |key: fn(&LocalPlayer, &Entity) -> f64| key(player, a).total_cmp(&key(player, b));
         match self {
-            Self::Type => rank(&a.status).cmp(&rank(&b.status)),
-            Self::Health => a.health.total_cmp(&b.health),
+            Self::Type => rank(a).cmp(&rank(b)),
+            Self::Health => a.health().total_cmp(&b.health()),
             Self::Distance => compare(distance_squared),
             Self::Direction => compare(crosshair_cos).reverse(),
-            Self::HurtTime => a.hurt_time.cmp(&b.hurt_time),
-            Self::Age => b.age.cmp(&a.age),
+            Self::HurtTime => a.hurt_time().cmp(&b.hurt_time()),
+            Self::Age => b.age().cmp(&a.age()),
         }
     }
 }
 
-fn rank(status: &EntityStatus) -> u8 {
-    match status.category {
+fn rank(entity: &Entity) -> u8 {
+    match entity.category() {
         Some(TargetCategory::Players) => 0,
         Some(TargetCategory::Hostile) => 1,
         _ => 2,
@@ -52,13 +53,13 @@ fn rank(status: &EntityStatus) -> u8 {
 
 /// The square of the distance from the eyes of the player to the hitbox.
 pub fn distance_squared(player: &LocalPlayer, entity: &Entity) -> f64 {
-    entity.hitbox.distance_squared(player.view.eyes)
+    entity.hitbox().distance_squared(player.eyes())
 }
 
 /// The cosine of the angle between the hitbox and what the user looks at.
 fn crosshair_cos(player: &LocalPlayer, entity: &Entity) -> f64 {
-    let view = player.view.rotation.direction_vector();
-    entity.hitbox.cos_to(player.view.eyes, view)
+    let PlayerView { eyes, rotation } = player.view();
+    entity.hitbox().cos_to(eyes, rotation.direction_vector())
 }
 
 /// Which of the entities to fight, and in what order; LiquidBounce's `TargetSelector`. Make
@@ -82,7 +83,7 @@ pub struct TargetSelector {
 
 impl TargetSelector {
     /// Whether the user wants to fight such an entity.
-    pub fn fights(&self, entity: &EntityStatus, modules: &ModuleManager) -> bool {
+    pub fn fights(&self, entity: &Entity, modules: &ModuleManager) -> bool {
         if self.custom_targets.enabled {
             return self.custom_targets.inner.contains(entity);
         }
@@ -93,15 +94,15 @@ impl TargetSelector {
     pub fn select<'a>(
         &self,
         player: &LocalPlayer,
-        entities: &'a [Entity],
+        entities: impl IntoIterator<Item = &'a Entity>,
         modules: &ModuleManager,
     ) -> Vec<&'a Entity> {
         let min_cos = f64::from(self.fov).to_radians().cos();
         let mut targets: Vec<_> = entities
-            .iter()
+            .into_iter()
             .filter(|entity| {
-                entity.hurt_time <= self.hurt_time
-                    && self.fights(&entity.status, modules)
+                entity.hurt_time() <= self.hurt_time
+                    && self.fights(entity, modules)
                     && (self.fov >= 180.0 || min_cos <= crosshair_cos(player, entity))
             })
             .collect();

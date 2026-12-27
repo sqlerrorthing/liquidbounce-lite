@@ -1,5 +1,6 @@
 use client::Client;
 use client::event::MouseRotationEvent;
+use client::input::button_changed;
 use module::keys::MOUSE_MIDDLE;
 use module::{Input, InputAction};
 use patchit::Result;
@@ -25,7 +26,7 @@ impl MouseHandlerMixin {
     ) -> Result<()> {
         let minecraft = self.minecraft(env)?;
         let (code, is_down) = (button.button(env)?, action != 0);
-        keys::button_changed(code, is_down);
+        button_changed(code, is_down);
         if is_down {
             keys::button_pressed(env, &minecraft, code)?;
         }

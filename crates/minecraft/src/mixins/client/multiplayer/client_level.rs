@@ -15,7 +15,7 @@ use crate::net::minecraft::world::level::block::state::{
 use crate::net::minecraft::world::level::block::{Block, Blocks};
 use crate::net::minecraft::world::phys::AABB;
 use crate::player::prevents_push;
-use crate::simulation;
+use client::world::simulation;
 
 #[mixin(target = ClientLevel)]
 pub struct ClientLevelMixin;

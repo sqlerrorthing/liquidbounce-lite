@@ -7,7 +7,7 @@ use configuration::Config;
 use super::scene::Scene;
 use crate::clicking::{ClickPlan, ClickRate, ClickTechnique};
 use crate::math::random;
-use crate::world::World;
+use crate::world::Entity;
 
 /// How long to wait for the attack cooldown.
 #[derive(Config, Debug)]
@@ -39,7 +39,7 @@ impl ItemCooldown {
         let next = *self.next.get_or_insert_with(|| random(&self.minimum));
         let breaks_shield = || {
             let target = scene.target();
-            scene.breaks_shields && target.is_some_and(|t| scene.world.blocks_hits(t.id))
+            scene.breaks_shields && target.is_some_and(Entity::blocks_hits)
         };
         let loses_target = || u32::try_from(ticks).is_ok_and(|t| scene.loses_target_in(t + 1));
         scene.cooldown_progress(ticks) >= next
@@ -99,7 +99,7 @@ impl Clicker {
     /// Whether the cooldown is over in exactly so many ticks: there is always a click then.
     fn fills_up_in(&mut self, ticks: u32, scene: &Scene) -> bool {
         let ticks = ticks.cast_signed();
-        scene.player.has_cooldown
+        scene.player.has_cooldown()
             && self.item_cooldown.is_over_in(ticks, scene)
             && !self.item_cooldown.is_over_in(ticks - 1, scene)
     }
@@ -110,8 +110,7 @@ impl Clicker {
 
     /// Whether nothing speaks against a click now, if there is one.
     fn is_ready(&mut self, scene: &Scene) -> bool {
-        (!self.miss_cooldown || scene.player.miss_time == 0)
-            && self.item_cooldown.is_over_in(0, scene)
+        (!self.miss_cooldown || scene.miss_time == 0) && self.item_cooldown.is_over_in(0, scene)
     }
 
     /// Whether there is a click now that hits.

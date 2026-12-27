@@ -122,20 +122,21 @@ impl Hearts {
         let now = Instant::now();
         let last = self.last_frame.replace(now).unwrap_or(now);
         let mut seconds = (now - last).as_secs_f32().min(0.25);
-        if self.target.replace(target.id) != Some(target.id) {
+        let (id, hurt_time) = (target.id(), target.hurt_time());
+        if self.target.replace(id) != Some(id) {
             self.flash = 0.0;
             self.squeeze = 0.0;
             self.scatter();
             seconds = 0.0;
         }
-        self.flash = if (8..=10).contains(&target.hurt_time) {
+        self.flash = if (8..=10).contains(&hurt_time) {
             1.0
         } else {
             (self.flash - seconds * 3.5).max(0.0)
         };
         let step = seconds * self.orbit.squeeze_strength * 5.0;
         let speed = self.orbit.squeeze_speed;
-        self.squeeze = match target.hurt_time {
+        self.squeeze = match hurt_time {
             time if (5 + speed..=10).contains(&time) => self.squeeze + step,
             time if (1 + speed..=4 + speed).contains(&time) => (self.squeeze - step).max(0.0),
             _ => 0.0,
@@ -145,12 +146,12 @@ impl Hearts {
     #[allow(clippy::cast_precision_loss)]
     fn of(&self, target: &Entity) -> Vec<Heart> {
         let health = if self.dynamic_count {
-            target.health
+            target.health()
         } else {
             self.heart_count as f32 * 2.0
         };
         hearts(health, false)
-            .chain(hearts(target.absorption, true))
+            .chain(hearts(target.absorption(), true))
             .collect()
     }
 
@@ -162,6 +163,7 @@ impl Hearts {
         self.animate(target);
         self.find_places(hearts.len());
 
+        let height = target.height();
         let feet = target.position_at(event.partial_ticks);
         let turned = clock().as_secs_f64() * f64::from(self.orbit.speed);
         let radius = self.orbit.radius;
@@ -169,7 +171,7 @@ impl Hearts {
         let alpha = self.color.a;
         for (heart, place) in hearts.into_iter().zip(&self.places) {
             let (sin, cos) = (f64::from(place.angle) + turned).to_radians().sin_cos();
-            let height = f64::from(self.y_offset) + target.height() * f64::from(place.height);
+            let height = f64::from(self.y_offset) + height * f64::from(place.height);
             let center = feet + DVec3::new(cos * distance, height, sin * distance);
             let color = if heart.absorption {
                 ABSORPTION.with_alpha(alpha)

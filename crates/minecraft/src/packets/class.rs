@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
+use bindings::IntoJava;
 use client::game::RawObject;
 use client::packet::{self, OtherPacket, VecDelta};
 use client::{DVec3, Rotation};
@@ -14,7 +15,6 @@ use super::generated;
 use crate::net::minecraft::network::Connection;
 use crate::net::minecraft::network::protocol::Packet;
 use crate::net::minecraft::network::protocol::game::{self, *};
-use crate::player::vec3;
 
 /// Enough for the objects of most packets.
 const OBJECTS: usize = 32;
@@ -118,7 +118,7 @@ fn write_movement<'local>(
             ServerboundMovePlayerPacket_StatusOnly::new(env, on_ground, collides)?.into()
         }
         (Some(position), None) => {
-            let position = vec3(env, position)?;
+            let position = position.into_java(env)?;
             ServerboundMovePlayerPacket_Pos::new_vec3_bool_bool(
                 env, &position, on_ground, collides,
             )?
@@ -128,7 +128,7 @@ fn write_movement<'local>(
             ServerboundMovePlayerPacket_Rot::new(env, yaw, pitch, on_ground, collides)?.into()
         }
         (Some(position), Some(Rotation { yaw, pitch })) => {
-            let position = vec3(env, position)?;
+            let position = position.into_java(env)?;
             ServerboundMovePlayerPacket_PosRot::new_vec3_float_float_bool_bool(
                 env, &position, yaw, pitch, on_ground, collides,
             )?

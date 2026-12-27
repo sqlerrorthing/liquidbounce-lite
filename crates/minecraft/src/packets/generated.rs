@@ -11,4 +11,4 @@ use patchit::{Env, Result};
 
 use super::codec::{self, Codec};
 
-include!(concat!(env!("OUT_DIR"), "/conversion.rs"));
+include!(env!("PACKET_CONVERSION"));

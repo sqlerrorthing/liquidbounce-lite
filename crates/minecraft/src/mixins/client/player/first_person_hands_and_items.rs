@@ -1,9 +1,9 @@
 use client::Client;
 use client::modules::render::silent_hotbar::SilentHotbar;
-use macros::java;
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::java::java;
 use crate::net::minecraft::client::player::{FirstPersonHandsAndItems, LocalPlayer};
 use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::item::ItemStack;

@@ -2,11 +2,12 @@
 
 use std::cell::Cell;
 
+use bindings::FromJava;
 use client::event::ServerRotationEvent;
 use client::modules::movement::{NoPush, PushBy};
 use client::rotation::{MovementCorrection, PlayerLook};
-use client::world::Shapes;
-use client::{Client, DVec3, DirectionalInput, MovementKeys, PlayerState, PlayerView, Rotation};
+use client::world::{Shapes, clip, player_view};
+use client::{Client, DVec3, DirectionalInput, MovementKeys, PlayerState, Rotation};
 use patchit::jni::refs::Reference;
 use patchit::prelude::*;
 use patchit::{Env, Result};
@@ -18,13 +19,10 @@ use crate::net::minecraft::client::gui::screens::inventory::{
 };
 use crate::net::minecraft::client::player::LocalPlayer;
 use crate::net::minecraft::client::{Minecraft, Options};
-use crate::net::minecraft::world::entity::player::{Input, Player};
+use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::entity::projectile::ProjectileUtil;
 use crate::net::minecraft::world::entity::{Entity, EntitySelector};
-use crate::net::minecraft::world::level::{
-    BlockGetter, ClipContext, ClipContext_Block, ClipContext_Fluid,
-};
-use crate::net::minecraft::world::phys::{BlockHitResult, EntityHitResult, HitResult, Vec3};
+use crate::net::minecraft::world::phys::{EntityHitResult, HitResult, Vec3};
 
 // What the game's number options are.
 patchit::java_class! {
@@ -69,36 +67,18 @@ pub fn is_local_player<'object>(
     })
 }
 
-pub fn directional_input(env: &mut Env, input: &Input) -> Result<DirectionalInput> {
-    Ok(DirectionalInput {
-        forwards: input.forward(env)?,
-        backwards: input.backward(env)?,
-        left: input.left(env)?,
-        right: input.right(env)?,
-    })
-}
-
 pub fn player_state(env: &mut Env, player: &LocalPlayer) -> Result<PlayerState> {
     let input = match HELD_INPUT.get() {
         Some(input) => input,
         None => {
             let input = player.input(env)?.key_presses(env)?;
-            directional_input(env, &input)?
+            DirectionalInput::from_java(env, &input)?
         }
     };
     Ok(PlayerState {
         input,
         sneaking: player.is_shift_key_down(env)?,
         slowed_by_item: player.is_slow_due_to_using_item(env)?,
-    })
-}
-
-pub fn player_view(env: &mut Env, player: &LocalPlayer) -> Result<PlayerView> {
-    let player: &Entity = player.as_ref();
-    let eyes = player.get_eye_position(env)?;
-    Ok(PlayerView {
-        eyes: dvec3(env, &eyes)?,
-        rotation: Rotation::new(player.get_y_rot(env)?, player.get_x_rot(env)?),
     })
 }
 
@@ -114,15 +94,6 @@ pub fn movement_keys(env: &mut Env, options: &Options) -> Result<MovementKeys> {
         jump: options.key_jump(env)?.is_down(env)?,
         sneak: options.key_shift(env)?.is_down(env)?,
     })
-}
-
-pub fn vec3<'local>(env: &mut Env<'local>, vector: DVec3) -> Result<Vec3<'local>> {
-    let DVec3 { x, y, z } = vector;
-    Ok(Vec3::new_double_double_double(env, x, y, z)?)
-}
-
-pub fn dvec3(env: &mut Env, vector: &Vec3) -> Result<DVec3> {
-    Ok(DVec3::new(vector.x(env)?, vector.y(env)?, vector.z(env)?))
 }
 
 /// Lets the rotation manager turn, in a world.
@@ -146,7 +117,7 @@ fn player_look(env: &mut Env, minecraft: &Minecraft, player: &LocalPlayer) -> Re
         None
     } else {
         let at = hit.get_location(env)?;
-        Some(dvec3(env, &at)?)
+        Some(DVec3::from_java(env, &at)?)
     };
     let sensitivity = minecraft.options(env)?.sensitivity(env)?.get2(env)?;
     let container_open = is_container_open(env, minecraft)?;
@@ -308,26 +279,6 @@ pub fn pick_block<'local>(
     let from = entity.get_eye_position_float(env, partial_ticks)?;
     let to = rotation_end(env, &from, rotation, range)?;
     Ok(clip(env, entity, &from, &to, Shapes::Outline)?.into())
-}
-
-/// The first block between two points, whatever fluids are there too. Some blocks have
-/// another shape for some entities.
-pub fn clip<'local>(
-    env: &mut Env<'local>,
-    entity: &Entity,
-    from: &Vec3,
-    to: &Vec3,
-    shapes: Shapes,
-) -> Result<BlockHitResult<'local>> {
-    let shapes = match shapes {
-        Shapes::Outline => ClipContext_Block::outline(env)?,
-        Shapes::Collider => ClipContext_Block::collider(env)?,
-    };
-    let fluids = ClipContext_Fluid::none(env)?;
-    let context =
-        ClipContext::new_vec3_vec3_block_fluid_entity(env, from, to, &shapes, &fluids, entity)?;
-    let level = entity.level(env)?;
-    Ok(AsRef::<BlockGetter>::as_ref(&level).clip(env, &context)?)
 }
 
 /// The entity that `rotation` looks at, whatever is in front of it; `null` without one.

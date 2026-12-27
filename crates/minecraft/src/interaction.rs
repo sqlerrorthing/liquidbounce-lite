@@ -1,10 +1,13 @@
 //! Attacks and uses things for modules, the way the game does it when the user clicks.
 
+use bindings::{IntoJava, JavaObject};
 use client::action::{Block, Interact};
 use client::event::{AttackEntityEvent, BlockingEvent};
 use client::item::Hand;
-use client::world::World;
+use client::target::is_enemy;
+use client::world::{self, is_miss};
 use client::{Client, Rotation};
+use patchit::jni::refs::Reference;
 use patchit::{Env, Result};
 
 use crate::actions::send;
@@ -26,9 +29,7 @@ use crate::net::minecraft::world::phys::{BlockHitResult, EntityHitResult};
 use crate::net::minecraft::world::{
     InteractionHand, InteractionResult, InteractionResult_Success, InteractionResult_SwingSource,
 };
-use crate::player::{pick_block, vec3, with_use_rotation};
-use crate::target::{is, is_enemy};
-use crate::world::{GameWorld, interaction_hand, is_miss};
+use crate::player::{pick_block, with_use_rotation};
 
 /// For how many ticks the game does not attack after a click on nothing.
 const MISS_TICKS: i32 = 10;
@@ -93,7 +94,7 @@ pub fn use_item(
     hand: Hand,
     rotation: Option<Rotation>,
 ) -> Result<bool> {
-    let hand = interaction_hand(env, hand)?;
+    let hand = hand.into_java(env)?;
     let game_mode = minecraft.game_mode(env)?;
     let result = with_use_rotation(rotation, || game_mode.use_item(env, player, &hand))?;
     let click = finish(env, player, &hand, result)?;
@@ -111,7 +112,7 @@ fn click(
     target: &Target,
     hand: Hand,
 ) -> Result<Click> {
-    let hand = interaction_hand(env, hand)?;
+    let hand = hand.into_java(env)?;
     let game_mode = minecraft.game_mode(env)?;
     match target {
         Target::Entity(entity, hit) => {
@@ -173,7 +174,7 @@ fn find_target<'local>(
             if !border.is_within_bounds_block_pos(env, &position)? {
                 return Ok(None);
             }
-            let point = vec3(env, point)?;
+            let point = point.into_java(env)?;
             let hit = EntityHitResult::new_entity_vec3(env, &entity, &point)?;
             Ok(Some(Target::Entity(entity, hit)))
         }
@@ -241,7 +242,7 @@ fn block_in_air(
 
 /// Lets modules know what the player is about to attack. `false` if one of them is against
 /// it.
-pub fn may_attack(env: &mut Env, player: &LocalPlayer, entity: &Entity) -> Result<bool> {
+pub fn may_attack(env: &mut Env, entity: &Entity) -> Result<bool> {
     let event = Client::get().bus().post(AttackEntityEvent {
         entity: entity.get_id(env)?,
         cancelled: false,
@@ -249,7 +250,7 @@ pub fn may_attack(env: &mut Env, player: &LocalPlayer, entity: &Entity) -> Resul
     if event.cancelled {
         return Ok(false);
     }
-    if is_enemy(env, entity, player)? {
+    if is_enemy(&world::Entity::new(env, entity)?) {
         Client::get().combat().attacked();
     }
     Ok(true)
@@ -280,7 +281,7 @@ pub fn attack(
         game_mode.piercing_attack(env, &animation, &weapon)?;
         return Ok(());
     }
-    if !is_attackable(env, &entity, player)? || !may_attack(env, player, &entity)? {
+    if !is_attackable(env, &entity, player)? || !may_attack(env, &entity)? {
         return Ok(());
     }
     // The cooldown starts again with the packet.
@@ -299,16 +300,21 @@ pub fn attack(
 
 /// The server kicks players that attack anything else.
 fn is_attackable(env: &mut Env, entity: &Entity, player: &LocalPlayer) -> Result<bool> {
-    Ok(!is::<ItemEntity>(env, entity)?
-        && !is::<ExperienceOrb>(env, entity)?
+    Ok(!is::<ItemEntity>(env, entity)
+        && !is::<ExperienceOrb>(env, entity)
         && !env.is_same_object(entity, player)?
-        && (!is::<AbstractArrow>(env, entity)? || entity.is_attackable(env)?))
+        && (!is::<AbstractArrow>(env, entity) || entity.is_attackable(env)?))
+}
+
+/// Whether an entity is a `T`.
+fn is<T: Reference>(env: &mut Env, entity: &Entity) -> bool {
+    env.as_cast::<T>(entity).is_ok()
 }
 
 /// Whether a hit now is a critical one, if the player does not sprint.
 fn is_critical() -> bool {
     let client = Client::get();
-    GameWorld.player().is_some_and(|player| {
+    world::LocalPlayer::get().is_some_and(|player| {
         client
             .combat()
             .is_critical(&client.timer(), &client.server(), &player)

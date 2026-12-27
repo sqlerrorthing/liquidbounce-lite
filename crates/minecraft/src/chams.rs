@@ -10,10 +10,11 @@ mod renderer;
 
 use std::cell::{Cell, RefCell};
 
+use bindings::JavaObject;
 use client::Client;
 use client::modules::client::Targets;
 use client::modules::render::Chams;
-use client::target::EntityStatus;
+use client::world;
 use patchit::prelude::*;
 use patchit::{Error, Result};
 
@@ -30,8 +31,6 @@ use crate::net::minecraft::client::renderer::texture::UvMapping;
 use crate::net::minecraft::client::resources::model::geometry::ItemQuads;
 use crate::net::minecraft::world::entity::Entity;
 use crate::net::minecraft::world::item::ItemDisplayContext;
-use crate::player::local_player;
-use crate::target::entity_status;
 use renderer::Renderer;
 
 thread_local! {
@@ -110,11 +109,7 @@ pub fn track_entity<'local>(
     if !is_running() {
         return Ok(());
     }
-    let Some(player) = local_player(env)? else {
-        return Ok(());
-    };
-    let status = entity_status(env, entity, &player)?;
-    if shows(&status) {
+    if shows(&world::Entity::new(env, entity)?) {
         set_chams_target(env, state)?;
     }
     Ok(())
@@ -124,7 +119,7 @@ fn is_running() -> bool {
     Client::get().modules().is_running_and(|_: &Chams| true)
 }
 
-fn shows(entity: &EntityStatus) -> bool {
+fn shows(entity: &world::Entity) -> bool {
     let modules = Client::get().modules();
     let mut custom = None;
     modules.is_running_and(|chams: &Chams| {

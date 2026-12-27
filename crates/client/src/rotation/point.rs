@@ -232,7 +232,7 @@ impl PointTracker {
     /// The point for someone at `eyes`. `player_speed` is how far the player moves in a
     /// tick, not counting up and down.
     pub fn find(&mut self, eyes: DVec3, entity: &Entity, player_speed: f64) -> AimPoint {
-        let hitbox = entity.hitbox;
+        let hitbox = entity.hitbox();
         let points = visible_points(eyes, &hitbox, 128).unwrap_or_default();
         let nearest = |points: &mut dyn Iterator<Item = DVec3>| {
             points.min_by(|a, b| {
@@ -258,7 +258,7 @@ impl PointTracker {
         }
         if self.gaussian.enabled {
             let gaussian = &mut self.gaussian.inner;
-            point = gaussian.process(point, entity.hurt_time, player_speed);
+            point = gaussian.process(point, entity.hurt_time(), player_speed);
         }
         point
     }

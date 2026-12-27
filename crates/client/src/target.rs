@@ -5,7 +5,10 @@ mod selector;
 
 use configuration::{Config, MultiChoice};
 
-use crate::registry;
+use crate::modules::client::Targets;
+use crate::modules::render::{FreeCam, FreeLook};
+use crate::world::{Entity, LocalPlayer};
+use crate::{Client, registry};
 
 pub use renderer::TargetRenderer;
 pub use selector::{TargetPriority, TargetSelector, distance_squared};
@@ -40,25 +43,6 @@ pub enum CombatAllow {
     Sleeping,
 }
 
-/// What decides whether an entity is a target.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct EntityStatus {
-    /// The identifier of its type, like `minecraft:cow`.
-    pub kind: String,
-    /// `None` for what is no target of its own accord.
-    pub category: Option<TargetCategory>,
-    /// Whether this is the local player, or what the player rides on.
-    pub own: bool,
-    /// Whether the user sees the own body: not in first person.
-    pub own_visible: bool,
-    pub living: bool,
-    pub alive: bool,
-    pub invisible: bool,
-    pub sleeping: bool,
-    /// Whether the game lets players attack it, where it is.
-    pub attackable: bool,
-}
-
 /// The entities that modules show.
 #[derive(Config, Debug, Clone, PartialEq, Eq)]
 pub struct VisualTargets {
@@ -89,38 +73,56 @@ fn default_categories() -> MultiChoice<TargetCategory> {
 }
 
 impl VisualTargets {
-    pub fn contains(&self, entity: &EntityStatus) -> bool {
-        if entity.own {
-            return self.allow.contains(VisualAllow::Own) && entity.own_visible;
-        }
+    pub fn contains(&self, entity: &Entity) -> bool {
         let allows = |option| self.allow.contains(option);
-        entity.living
-            && (entity.alive || allows(VisualAllow::Dead))
-            && (!entity.invisible || allows(VisualAllow::Invisible))
-            && (!entity.sleeping || allows(VisualAllow::Sleeping))
+        if entity.is_own() {
+            return allows(VisualAllow::Own) && sees_own_body();
+        }
+        entity.is_living()
+            && (allows(VisualAllow::Dead) || entity.is_alive())
+            && (allows(VisualAllow::Invisible) || !entity.is_invisible())
+            && (allows(VisualAllow::Sleeping) || !is_sleeping_player(entity))
             && is_listed(entity, &self.entities, &self.entity_types)
     }
 }
 
 impl CombatTargets {
-    pub fn contains(&self, entity: &EntityStatus) -> bool {
+    pub fn contains(&self, entity: &Entity) -> bool {
         let allows = |option| self.allow.contains(option);
-        !entity.own
-            && entity.living
-            && entity.attackable
-            && (entity.alive || allows(CombatAllow::Dead))
-            && (!entity.invisible || allows(CombatAllow::Invisible))
-            && (!entity.sleeping || allows(CombatAllow::Sleeping))
+        !entity.is_own()
+            && entity.is_living()
+            && (allows(CombatAllow::Dead) || entity.is_alive())
+            && (allows(CombatAllow::Invisible) || !entity.is_invisible())
+            && (allows(CombatAllow::Sleeping) || !is_sleeping_player(entity))
             && is_listed(entity, &self.entities, &self.entity_types)
+            && entity.is_attackable()
     }
 }
 
-fn is_listed(
-    entity: &EntityStatus,
-    categories: &MultiChoice<TargetCategory>,
-    types: &[String],
-) -> bool {
-    let category = entity.category;
+/// Whether modules that fight would fight this entity.
+pub fn is_enemy(entity: &Entity) -> bool {
+    let modules = Client::get().modules();
+    modules.is_running_and(|targets: &Targets| targets.combat.contains(entity))
+}
+
+fn is_sleeping_player(entity: &Entity) -> bool {
+    entity.is_player() && entity.is_sleeping()
+}
+
+/// Whether the user sees the own body: not in first person, unless the camera is elsewhere.
+fn sees_own_body() -> bool {
+    let modules = Client::get().modules();
+    let looks_freely = || {
+        let free_look = modules.get::<FreeLook>()?;
+        free_look.read()?.rotation()
+    };
+    LocalPlayer::get().is_some_and(|player| !player.is_in_first_person())
+        || modules.is_running_and(|free_cam: &FreeCam| free_cam.camera().is_some())
+        || looks_freely().is_some()
+}
+
+fn is_listed(entity: &Entity, categories: &MultiChoice<TargetCategory>, types: &[String]) -> bool {
+    let category = entity.category();
     category.is_some_and(|category| categories.contains(category))
-        || registry::lists(types, &entity.kind)
+        || !types.is_empty() && registry::lists(types, &entity.kind())
 }

@@ -1,6 +1,7 @@
 use client::Client;
 use client::modules::combat::AutoWeapon;
 use client::modules::movement::{Ignore, Sprint};
+use client::world::{LocalPlayer, NO_COOLDOWN_SPEED};
 use patchit::Result;
 use patchit::prelude::*;
 
@@ -8,7 +9,6 @@ use crate::net::minecraft::world::entity::player::Player;
 use crate::net::minecraft::world::phys::Vec3;
 use crate::player::{corrected, is_local_player, view_vector};
 use crate::reach;
-use crate::world::{GameWorld, NO_COOLDOWN_SPEED};
 
 #[mixin(target = Player)]
 pub struct PlayerMixin;
@@ -54,9 +54,10 @@ impl PlayerMixin {
         {
             return Ok(original);
         }
+        let player = LocalPlayer::get();
         let mut speed = None;
         modules.is_running_and(|auto_weapon: &AutoWeapon| {
-            speed = auto_weapon.attack_speed(&GameWorld);
+            speed = player.as_ref().and_then(|it| auto_weapon.attack_speed(it));
             true
         });
         Ok(speed.unwrap_or(original))

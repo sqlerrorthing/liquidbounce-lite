@@ -1,4 +1,4 @@
-//! Proc macros behind the `events`, `configuration`, `module` and `minecraft` crates. Use them
+//! Proc macros behind the `events`, `configuration`, `module` and `bindings` crates. Use them
 //! through those crates' re-exports.
 
 use proc_macro::TokenStream;
@@ -9,6 +9,7 @@ mod config;
 mod event;
 mod handlers;
 mod java;
+mod java_object;
 mod module;
 
 /// See `events::Event`.
@@ -69,10 +70,18 @@ pub fn module_handlers(attr: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
-/// See `minecraft`'s `java::java`.
+/// See `bindings`' `java::java`.
 #[proc_macro]
 pub fn java(input: TokenStream) -> TokenStream {
-    java::expand(input.into(), syn::parse_quote!(crate::java::cast))
+    java::expand(input.into(), java::cast_path())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// See `bindings::java_object`.
+#[proc_macro_attribute]
+pub fn java_object(attr: TokenStream, item: TokenStream) -> TokenStream {
+    java_object::expand(attr.into(), item.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

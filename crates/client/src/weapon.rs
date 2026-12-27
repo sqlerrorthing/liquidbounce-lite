@@ -1,22 +1,54 @@
 //! Items as something to attack with; what LiquidBounce's `WeaponItemFacet` knows.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 
-use crate::world::WeaponKind;
+use bindings::java::any;
+use bindings::net::minecraft::core::Holder;
+use bindings::net::minecraft::core::component::{
+    DataComponentGetter, DataComponentHolder, DataComponents,
+};
+use bindings::net::minecraft::world::InteractionHand;
+use bindings::net::minecraft::world::entity::ai::attributes::{Attribute, Attributes};
+use bindings::net::minecraft::world::entity::{EquipmentSlot, LivingEntity};
+use bindings::net::minecraft::world::item::ItemStack;
+use bindings::net::minecraft::world::item::component::ItemAttributeModifiers;
+use bindings::net::minecraft::world::item::enchantment::Enchantable;
+use bindings::{Env, FromJava, JavaObject, Result, java_object};
 
-/// The levels of the enchantments that matter for a weapon, 0 without them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct WeaponEnchantments {
-    pub sharpness: u32,
-    pub smite: u32,
-    pub bane_of_arthropods: u32,
-    pub knockback: u32,
-    pub fire_aspect: u32,
-    pub sweeping_edge: u32,
-    pub looting: u32,
-    pub unbreaking: u32,
-    pub mending: u32,
-    pub vanishing_curse: u32,
+use crate::world::{HeldItem, LocalPlayer, WeaponKind};
+
+/// Makes the struct, and reads the enchantments that it has from the game.
+macro_rules! enchantments {
+    ($($name:ident),* $(,)?) => {
+        /// The levels of the enchantments that matter for a weapon, 0 without them.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+        pub struct WeaponEnchantments {
+            $(pub $name: u32,)*
+        }
+
+        impl WeaponEnchantments {
+            fn set(&mut self, id: &str, level: u32) {
+                match id.strip_prefix("minecraft:") {
+                    $(Some(stringify!($name)) => self.$name = level,)*
+                    _ => {}
+                }
+            }
+        }
+    };
+}
+
+enchantments! {
+    sharpness,
+    smite,
+    bane_of_arthropods,
+    knockback,
+    fire_aspect,
+    sweeping_edge,
+    looting,
+    unbreaking,
+    mending,
+    vanishing_curse,
 }
 
 /// An item in the hotbar.
@@ -102,4 +134,139 @@ impl Weapons {
     pub fn is_useful(&self, item: &WeaponItem) -> bool {
         item.estimated_damage() > self.hand.estimated_damage()
     }
+}
+
+#[java_object]
+impl LocalPlayer {
+    /// What it could attack with.
+    pub fn weapons(&self, env: &mut Env) -> Result<Weapons> {
+        let player = self.java();
+        let damage = BaseAttribute::read(env, player, Attributes::attack_damage)?;
+        let speed = BaseAttribute::read(env, player, Attributes::attack_speed)?;
+        let inventory = player.get_inventory(env)?;
+        let mut hotbar = [None; 9];
+        for (slot, item) in (0..).zip(&mut hotbar) {
+            *item = env.with_local_frame(64, |env| {
+                let stack = inventory.get_item(env, slot)?;
+                read_item(env, &stack, &damage, &speed)
+            })?;
+        }
+        Ok(Weapons {
+            hotbar,
+            hand: WeaponItem {
+                base_damage: damage.sanitize(env, damage.base)?,
+                attack_speed: speed.sanitize(env, speed.base)?,
+                ..WeaponItem::default()
+            },
+            can_smash: self.can_smash(),
+            consumes_main_hand: consumes_main_hand(env, player)?,
+        })
+    }
+}
+
+/// An attribute of the player, without the item in the hand and without effects.
+struct BaseAttribute<'local> {
+    holder: Holder<'local>,
+    attribute: Attribute<'local>,
+    base: f64,
+}
+
+impl<'local> BaseAttribute<'local> {
+    fn read<E>(
+        env: &mut Env<'local>,
+        player: &LivingEntity,
+        get: impl FnOnce(&mut Env<'local>) -> std::result::Result<Holder<'local>, E>,
+    ) -> Result<Self>
+    where
+        bindings::Error: From<E>,
+    {
+        let holder = get(env)?;
+        let attribute = holder.value(env)?;
+        Ok(Self {
+            attribute: env.cast_local::<Attribute>(attribute)?,
+            base: player.get_attribute_base_value(env, &holder)?,
+            holder,
+        })
+    }
+
+    fn sanitize(&self, env: &mut Env, value: f64) -> Result<f64> {
+        Ok(self.attribute.sanitize_value(env, value)?)
+    }
+
+    /// What it is with an item in the main hand.
+    fn with(&self, env: &mut Env, modifiers: &ItemAttributeModifiers) -> Result<f64> {
+        let slot = EquipmentSlot::mainhand(env)?;
+        let value = modifiers.compute(env, &self.holder, self.base, &slot)?;
+        self.sanitize(env, value)
+    }
+}
+
+fn read_item(
+    env: &mut Env,
+    stack: &ItemStack,
+    damage: &BaseAttribute,
+    speed: &BaseAttribute,
+) -> Result<Option<WeaponItem>> {
+    if stack.is_empty(env)? {
+        return Ok(None);
+    }
+    let components: &DataComponentGetter = stack.as_ref();
+    let modifiers = DataComponents::attribute_modifiers(env)?;
+    let modifiers = components.get2(env, &modifiers)?;
+    let (base_damage, attack_speed) = if modifiers.is_null() {
+        (
+            damage.sanitize(env, damage.base)?,
+            speed.sanitize(env, speed.base)?,
+        )
+    } else {
+        let modifiers = env.cast_local::<ItemAttributeModifiers>(modifiers)?;
+        (damage.with(env, &modifiers)?, speed.with(env, &modifiers)?)
+    };
+    let enchantable = DataComponents::enchantable(env)?;
+    let enchantable = components.get2(env, &enchantable)?;
+    let enchantability = if enchantable.is_null() {
+        0
+    } else {
+        env.cast_local::<Enchantable>(enchantable)?.value(env)?
+    };
+    let (max_damage, taken) = (stack.get_max_damage(env)?, stack.get_damage_value(env)?);
+    Ok(Some(WeaponItem {
+        kind: HeldItem::new(env, stack)?.weapon_kind(),
+        base_damage,
+        attack_speed,
+        enchantments: read_enchantments(env, stack)?,
+        durability: u32::from_java(env, max_damage - taken)?,
+        enchantability: u32::from_java(env, enchantability)?,
+    }))
+}
+
+fn read_enchantments(env: &mut Env, stack: &ItemStack) -> Result<WeaponEnchantments> {
+    let enchantments = stack.get_enchantments(env)?;
+    let levels = Cell::new(WeaponEnchantments::default());
+    let kinds = enchantments.key_set(env)?;
+    any(env, kinds, |env, enchantment| {
+        let enchantment = env.cast_local::<Holder>(enchantment)?;
+        let level = enchantments.get_level(env, &enchantment)?;
+        let id = enchantment.get_registered_name(env)?.to_string();
+        let mut read = levels.get();
+        read.set(&id, u32::from_java(env, level)?);
+        levels.set(read);
+        Ok(false)
+    })?;
+    Ok(levels.get())
+}
+
+/// Whether the player eats or drinks what is in the main hand.
+fn consumes_main_hand(env: &mut Env, player: &LivingEntity) -> Result<bool> {
+    if !player.is_using_item(env)? {
+        return Ok(false);
+    }
+    let (hand, main_hand) = (
+        player.get_used_item_hand(env)?,
+        InteractionHand::main_hand(env)?,
+    );
+    let stack = player.get_use_item(env)?;
+    let consumable = DataComponents::consumable(env)?;
+    let components: &DataComponentHolder = stack.as_ref();
+    Ok(env.is_same_object(&hand, &main_hand)? && components.has(env, &consumable)?)
 }

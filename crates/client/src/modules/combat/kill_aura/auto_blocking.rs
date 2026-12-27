@@ -13,7 +13,7 @@ use crate::math::chance;
 use crate::packet::ServerboundPlayerActionPacketAction;
 use crate::packet::{Packet, ServerboundUseItemPacket};
 use crate::rotation::Reachable;
-use crate::world::{Entity, Shapes, World};
+use crate::world::{Entity, Shapes};
 
 /// How to block.
 #[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,17 +53,18 @@ pub struct OnlyWhenInDanger {
 impl OnlyWhenInDanger {
     fn is_threatened_by(&self, target: &Entity, scene: &Scene) -> bool {
         let Reachable { range, walls_range } = scene.reach;
-        let eyes = target.eyes;
-        if scene.player.hitbox.distance_squared(eyes) > range * range {
+        let eyes = target.eyes();
+        let own = scene.player.hitbox();
+        if own.distance_squared(eyes) > range * range {
             return false;
         }
-        let end = eyes + target.rotation.direction_vector() * range;
-        let hitbox = scene.player.hitbox.inflated(self.tolerance);
+        let end = eyes + target.rotation().direction_vector() * range;
+        let hitbox = own.inflated(self.tolerance);
         hitbox.first_hit(eyes, end).is_some_and(|point| {
             let distance = eyes.distance(point);
             self.force_active_range.contains(&distance)
                 || distance <= walls_range
-                || distance <= range && scene.world.is_free(eyes, point, Shapes::Collider)
+                || distance <= range && scene.player.is_free(eyes, point, Shapes::Collider)
         })
     }
 }
@@ -149,7 +150,10 @@ impl AutoBlocking {
 
     /// Looks at what the player has in its hand, and at its enemies.
     pub(super) fn look_around(&mut self, enemies: &[&Entity], scene: &Scene) {
-        self.main_hand_blocks = scene.player.weapon.blocks;
+        self.main_hand_blocks = scene
+            .player
+            .held_item()
+            .is_some_and(|item| item.blocks_hits());
         let danger = &self.only_when_in_danger;
         self.is_in_danger = enemies
             .iter()
@@ -167,12 +171,12 @@ impl AutoBlocking {
     /// Whether to block before the next attack.
     pub(super) fn comes_first(&mut self, scene: &Scene) -> bool {
         // Or there would never be an attack again: nobody blocks twice at once.
-        if scene.player.uses_item {
+        if scene.uses_item {
             self.has_blocked_since_attack = true;
         }
         self.prioritize_blocking
             && self.block_mode != BlockMode::Fake
-            && scene.player.blocking_hand.is_some()
+            && scene.player.blocking_hand().is_some()
             && !self.has_blocked_since_attack
             && (!self.only_when_in_danger.enabled || self.is_in_danger)
     }
@@ -188,14 +192,14 @@ impl AutoBlocking {
             self.stop(false, scene, cx);
             return;
         }
-        if scene.player.uses_item {
+        if scene.uses_item {
             self.has_blocked_since_attack = true;
             return;
         }
         if !chance(self.chance) {
             return;
         }
-        let Some(hand) = scene.player.blocking_hand else {
+        let Some(hand) = scene.player.blocking_hand() else {
             return;
         };
         self.poses = true;
@@ -223,12 +227,12 @@ impl AutoBlocking {
         if !for_attack {
             self.poses = false;
             // Then it is the user who blocks.
-            if scene.player.use_key {
+            if scene.player.holds_use_key() {
                 return false;
             }
         }
         // Not what the user does with other items, like eating.
-        if self.hand.is_none() && !scene.player.blocking {
+        if self.hand.is_none() && !scene.blocking {
             return false;
         }
         self.roll_pause();
@@ -250,8 +254,8 @@ impl AutoBlocking {
             UnblockMode::StopUsingItem | UnblockMode::None => {}
         }
         cx.act(PlayerAction::StopUsingItem);
-        scene.player.uses_item = false;
-        scene.player.blocking = false;
+        scene.uses_item = false;
+        scene.blocking = false;
         self.hand = None;
         true
     }

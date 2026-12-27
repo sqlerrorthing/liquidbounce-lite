@@ -1,11 +1,12 @@
+use bindings::FromJava;
 use client::event::{MovementInputEvent, SprintEvent, SprintSource};
-use client::{Client, MovementKeys, PlayerState};
+use client::{Client, DirectionalInput, MovementKeys, PlayerState};
 use patchit::Result;
 use patchit::prelude::*;
 
 use crate::net::minecraft::client::player::KeyboardInput;
 use crate::net::minecraft::world::entity::player::Input;
-use crate::player::{correct_input, directional_input, local_player, player_state};
+use crate::player::{correct_input, local_player, player_state};
 
 #[mixin(target = KeyboardInput)]
 pub struct KeyboardInputMixin;
@@ -22,7 +23,7 @@ impl KeyboardInputMixin {
             None => PlayerState::default(),
         };
         let keys = MovementKeys {
-            input: directional_input(env, &original)?,
+            input: DirectionalInput::from_java(env, &original)?,
             jump: original.jump(env)?,
             sneak: original.shift(env)?,
         };
