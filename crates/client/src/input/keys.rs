@@ -5,6 +5,7 @@ use std::cell::Cell;
 use bindings::com::mojang::blaze3d::platform::{InputConstants, InputConstants_Type};
 use bindings::net::minecraft::client::KeyMapping;
 use bindings::{Env, Result};
+use module::{InputDevice, Key};
 
 thread_local! {
     /// The buttons of the mouse that are down, a bit for each: the game only knows some.
@@ -42,11 +43,17 @@ pub fn mapped_button(env: &mut Env, mapping: &KeyMapping) -> Result<Option<i32>>
 
 /// Whether the user holds a key or button down, also while a screen is open.
 pub fn is_held(env: &mut Env, mapping: &KeyMapping) -> Result<bool> {
-    Ok(match mapped_button(env, mapping)? {
-        Some(button) => BUTTONS.get() & button_bit(button) != 0,
-        None => {
-            let key = mapping.key(env)?.get_value(env)?;
-            InputConstants::is_key_down(env, key)?
-        }
+    let key = match mapped_button(env, mapping)? {
+        Some(button) => Key::mouse(button),
+        None => Key::keyboard(mapping.key(env)?.get_value(env)?),
+    };
+    is_key_held(env, key)
+}
+
+/// The same for a key of a setting.
+pub fn is_key_held(env: &mut Env, key: Key) -> Result<bool> {
+    Ok(match key.device {
+        InputDevice::Mouse => BUTTONS.get() & button_bit(key.code) != 0,
+        InputDevice::Keyboard => InputConstants::is_key_down(env, key.code)?,
     })
 }

@@ -2,7 +2,8 @@
 //!
 //! * `#[derive(Config)]` on a struct with named fields makes a **group**; every field is
 //!   a value: `bool`, numbers (sliders with a `range`), `RangeInclusive` of numbers
-//!   (`intRange`/`floatRange`), `String`, [`Color`], [`Curve`], `Vec<T>`, nested configs,
+//!   (`intRange`/`floatRange`), `String`, [`Color`], [`Curve`],
+//!   `Option<Key>` (a [`Key`] or none), `Vec<T>`, nested configs,
 //!   choice/mode enums, [`MultiChoice<E>`] (`multiEnumChoice`), [`Modes<E>`] (a mode
 //!   group that keeps every mode's settings), [`Toggleable<T>`], or a type of your own
 //!   (implement [`Value`] and [`Setting`]; export it as [`NodeValue::Custom`]). Field settings go in `#[config(...)]`, descriptions come from
@@ -97,6 +98,8 @@ mod curve;
 mod error;
 mod field;
 pub mod group;
+mod key;
+pub mod keys;
 mod modes;
 mod multi;
 pub mod options;
@@ -111,6 +114,7 @@ pub use curve::{Axis, Curve, CurveOptions};
 pub use error::{Error, SetError, SetErrorReason};
 pub use field::{Field, FieldMut, FieldRef};
 pub use group::{Group, Identifier, change, find, find_mut, visit, visit_mut};
+pub use key::{InputDevice, Key, ParseKeyError};
 pub use modes::Modes;
 pub use multi::{MultiChoice, MultiChoiceOptions, OrderedChoice};
 pub use options::{NumberOptions, Setting, TextOptions};

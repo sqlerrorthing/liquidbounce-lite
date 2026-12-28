@@ -1,4 +1,4 @@
-//! Key and mouse button codes of [`Bind`](crate::Bind)s: SDL's, as in Minecraft since
+//! Key and mouse button codes of [`Key`](crate::Key)s and binds: SDL's, as in Minecraft since
 //! 26.3. A key's code is its scancode, so it names a place on the keyboard and does not
 //! depend on the layout.
 
@@ -14,6 +14,13 @@ macro_rules! keys {
         const fn key_name(code: i32) -> Option<&'static str> {
             Some(match code {
                 $($code => $name,)*
+                _ => return None,
+            })
+        }
+
+        fn key_code(name: &str) -> Option<i32> {
+            Some(match name {
+                $($name => $code,)*
                 _ => return None,
             })
         }
@@ -135,7 +142,7 @@ pub const MOUSE_RIGHT: i32 = 3;
 /// What to call a key or button in a GUI.
 ///
 /// ```
-/// use module::{InputDevice, keys};
+/// use configuration::{InputDevice, keys};
 ///
 /// assert_eq!(keys::name(InputDevice::Keyboard, keys::RIGHT_SHIFT), "Right Shift");
 /// assert_eq!(keys::name(InputDevice::Mouse, 4), "Mouse 4");
@@ -151,5 +158,21 @@ pub fn name(device: InputDevice, code: i32) -> String {
             MOUSE_RIGHT => "Right Mouse".to_owned(),
             _ => format!("Mouse {code}"),
         },
+    }
+}
+
+/// The key or button that [`name`] gives this name.
+pub(crate) fn parse(name: &str) -> Option<(InputDevice, i32)> {
+    let keyboard = |code| (InputDevice::Keyboard, code);
+    let mouse = |code| (InputDevice::Mouse, code);
+    let numbered = |prefix: &str| name.strip_prefix(prefix)?.parse().ok();
+    match name {
+        "Left Mouse" => Some(mouse(MOUSE_LEFT)),
+        "Middle Mouse" => Some(mouse(MOUSE_MIDDLE)),
+        "Right Mouse" => Some(mouse(MOUSE_RIGHT)),
+        _ => key_code(name)
+            .or_else(|| numbered("Key "))
+            .map(keyboard)
+            .or_else(|| numbered("Mouse ").map(mouse)),
     }
 }

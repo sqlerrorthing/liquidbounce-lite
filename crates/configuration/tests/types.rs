@@ -4,8 +4,8 @@ use std::ops::RangeInclusive;
 
 use configuration::events::{Ctx, Event, EventBus};
 use configuration::{
-    Axis, Color, Config, Curve, Group, Kind, Modes, MultiChoice, NodeValue, OrderedChoice,
-    Toggleable, handlers,
+    Axis, Color, Config, Curve, Group, Key, Kind, Modes, MultiChoice, Node, NodeValue,
+    OrderedChoice, Toggleable, handlers, keys,
 };
 use serde_json::json;
 
@@ -386,4 +386,42 @@ fn flattened_groups_and_ordered_choices() {
     assert!(schema.find("walls").unwrap().visible);
     reach.set("increase", 1.0f32).unwrap();
     assert!(!reach.export_schema("Reach").find("walls").unwrap().visible);
+}
+
+#[derive(Config, Debug, PartialEq)]
+struct Keys {
+    #[config(default = Some(Key::keyboard(keys::LEFT_CONTROL)))]
+    hold: Option<Key>,
+    pick: Option<Key>,
+}
+
+#[test]
+fn a_key_is_there_or_not() {
+    let mut config = Keys::default();
+    assert_eq!(
+        serde_json::to_value(&config).unwrap(),
+        json!({ "hold": "Left Ctrl", "pick": null })
+    );
+    config
+        .update(json!({ "hold": null, "pick": "Mouse 4" }))
+        .unwrap();
+    assert_eq!((config.hold, config.pick), (None, Some(Key::mouse(4))));
+
+    let node = config.export_schema("Keys");
+    let node: Node = serde_json::from_value(serde_json::to_value(node).unwrap()).unwrap();
+    let (mut imported, mut loaded) = (Keys::default(), Keys::default());
+    imported.import_schema(&node).unwrap();
+    loaded.load_bytes(&config.to_bytes().unwrap()).unwrap();
+    assert_eq!((&imported, &loaded), (&config, &config));
+
+    assert!(config.update(json!({ "hold": "Ctrl+K" })).is_err());
+}
+
+#[test]
+fn every_key_has_a_name_of_its_own() {
+    for code in 0..300 {
+        for key in [Key::keyboard(code), Key::mouse(code)] {
+            assert_eq!(key.to_string().parse(), Ok(key));
+        }
+    }
 }

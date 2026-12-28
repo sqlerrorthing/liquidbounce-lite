@@ -24,6 +24,8 @@ pub enum Kind {
     Color,
     /// A [`Curve`](crate::Curve).
     Curve,
+    /// A [`Key`](crate::Key), or none (LiquidBounce's `key`).
+    Key,
     /// Any number of options of a choice ([`MultiChoice`](crate::MultiChoice),
     /// LiquidBounce's `multiEnumChoice`).
     MultiChoice,
@@ -48,7 +50,7 @@ pub enum Kind {
 /// deserialize *in place*, so loading a partial document keeps every value it does not
 /// mention.
 ///
-/// Implemented for `bool`, integers, floats, `String`, `Vec<T>`,
+/// Implemented for `bool`, integers, floats, `String`, `Option<Key>`, `Vec<T>`,
 /// [`Toggleable<T>`](crate::Toggleable), and by `#[derive(Config)]`. Implement it (and
 /// [`Setting`]) by hand for custom value types.
 pub trait Value: EventListener + erased_serde::Serialize + Any {

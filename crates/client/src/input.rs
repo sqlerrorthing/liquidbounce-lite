@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-pub use keys::{button_changed, is_held, mapped_button};
+pub use keys::{button_changed, is_held, is_key_held, mapped_button};
 
 #[derive(Debug, Default)]
 struct State {

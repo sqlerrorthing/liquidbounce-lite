@@ -132,6 +132,10 @@ impl ClickGui {
                 window,
                 cx,
             ),
+            NodeValue::Key { value } => {
+                let button = self.key_setting(module, path, *value, window, cx);
+                self.row(&id, &label, description, button)
+            }
             NodeValue::Text { .. } | NodeValue::Color { .. } | NodeValue::Curve { .. } => {
                 self.editor((module, path), &label, description, None, window, cx)
             }

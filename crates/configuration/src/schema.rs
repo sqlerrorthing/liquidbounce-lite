@@ -2,7 +2,7 @@ use glam::Vec2;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::Kind;
+use crate::{Key, Kind};
 
 /// A named value in an exported schema.
 ///
@@ -110,6 +110,9 @@ pub enum NodeValue {
         y: AxisNode,
         tension: f32,
     },
+    Key {
+        value: Option<Key>,
+    },
     MultiChoice {
         value: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -150,7 +153,7 @@ pub enum NodeValue {
         #[serde(default)]
         items: Vec<NodeValue>,
     },
-    /// A value type of your own (a block, an item, a key...): `kind` names it for the
+    /// A value type of your own (a block, an item...): `kind` names it for the
     /// GUI, `value` is its serde form, `meta` anything else the GUI needs.
     Custom {
         kind: String,
@@ -180,6 +183,7 @@ impl NodeValue {
             Self::FloatRange { .. } => Kind::FloatRange,
             Self::Color { .. } => Kind::Color,
             Self::Curve { .. } => Kind::Curve,
+            Self::Key { .. } => Kind::Key,
             Self::MultiChoice { .. } => Kind::MultiChoice,
             Self::Text { .. } => Kind::Text,
             Self::Choice { .. } => Kind::Choice,
@@ -251,6 +255,7 @@ impl Serialize for Values<'_> {
             NodeValue::IntRange { value, .. } => (value[0]..=value[1]).serialize(serializer),
             NodeValue::FloatRange { value, .. } => (value[0]..=value[1]).serialize(serializer),
             NodeValue::Curve { value, .. } => value.serialize(serializer),
+            NodeValue::Key { value } => value.serialize(serializer),
             NodeValue::MultiChoice { value, .. } => value.serialize(serializer),
             NodeValue::Custom { value, .. } => value.serialize(serializer),
             NodeValue::Mode { value, fields, .. } => {
