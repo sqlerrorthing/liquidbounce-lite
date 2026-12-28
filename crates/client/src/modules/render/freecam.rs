@@ -1,11 +1,11 @@
 use configuration::{Config, MultiChoice, Toggleable};
 use events::{Ctx, Priority};
-use module::{Key, Module, ModuleCtx, handlers, module};
+use module::{Key, Module, ModuleCtx, handlers, keys, module};
 
 use crate::event::{
-    GameTickEvent, HealthUpdateEvent, KeyboardKeyEvent, MouseButtonEvent, MouseRotationEvent,
-    MovementInputEvent, Perspective, PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent,
-    PlayerTickEvent, RotationUpdateEvent, WorldChangeEvent,
+    GameTickEvent, HealthUpdateEvent, MouseButtonEvent, MouseRotationEvent, MovementInputEvent,
+    Perspective, PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent, PlayerTickEvent,
+    RotationUpdateEvent, WorldChangeEvent,
 };
 use crate::rotation::{RequestPriority, RotationConfig, RotationCtx};
 use crate::world::{LocalPlayer, Shapes};
@@ -72,8 +72,8 @@ pub struct FreeCam {
     #[config(default = Toggleable::enabled(CameraInteract::default()))]
     pub allow_camera_interact: Toggleable<CameraInteract>,
     pub cancel_on: MultiChoice<CancelOn>,
-    /// Moves the camera to what it looks at. A button of the mouse works, too.
-    pub teleport_key: Option<Key>,
+    /// A middle click moves the camera to what it looks at.
+    pub mid_click_camera_teleport: bool,
     pub keep_sneaking: bool,
     /// How the body turns with `look_at`.
     pub rotations: RotationConfig,
@@ -116,15 +116,9 @@ impl FreeCam {
     }
 
     #[on]
-    fn key(&mut self, event: &KeyboardKeyEvent) {
-        if event.presses(self.teleport_key) {
-            self.teleport_to_crosshair();
-        }
-    }
-
-    #[on]
-    fn button(&mut self, event: &MouseButtonEvent) {
-        if event.presses(self.teleport_key) {
+    fn mid_click(&mut self, event: &MouseButtonEvent) {
+        let is_mid_click = event.presses(Some(Key::mouse(keys::MOUSE_MIDDLE)));
+        if self.mid_click_camera_teleport && is_mid_click {
             self.teleport_to_crosshair();
         }
     }
