@@ -153,6 +153,27 @@ macro_rules! key_events {
 
 key_events!(KeyboardKeyEvent, MouseButtonEvent);
 
+/// The user turns the wheel of the mouse; LiquidBounce's `MouseScrollEvent`. When cancelled,
+/// the game does not get to know.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct MouseScrollEvent {
+    pub horizontal: f64,
+    /// Above 0 if it turns away from the user.
+    pub vertical: f64,
+    /// Whether a screen is open that the wheel may be for.
+    pub screen_open: bool,
+    #[event(cancel)]
+    pub cancelled: bool,
+}
+
+/// The wheel of the mouse is about to select another hotbar slot, or to do what it does for
+/// a spectator; LiquidBounce's `MouseScrollInHotbarEvent`. Follows [`MouseScrollEvent`].
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MouseScrollInHotbarEvent {
+    #[event(cancel)]
+    pub cancelled: bool,
+}
+
 /// The local player ticks.
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerTickEvent {
@@ -270,11 +291,33 @@ pub enum Perspective {
     ThirdPersonFront,
 }
 
-/// Decides the perspective for the next tick; handlers change
-/// [`perspective`](Self::perspective).
-#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+/// Decides where the camera is in the next tick; handlers change it.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
 pub struct PerspectiveEvent {
     pub perspective: Perspective,
+    /// How far the camera is from the player in third person. Only counts with
+    /// [`no_clip`](Self::no_clip).
+    pub distance: f32,
+    /// Whether the camera goes through walls.
+    pub no_clip: bool,
+    /// What the last tick showed.
+    pub last_perspective: Perspective,
+    /// Where the camera starts to move to [`distance`](Self::distance): there it was in the
+    /// last tick, unless a handler changes it.
+    pub last_distance: f32,
+}
+
+impl PerspectiveEvent {
+    /// What the game does on its own, and did in the last tick.
+    pub const fn new(perspective: Perspective, distance: f32) -> Self {
+        Self {
+            perspective,
+            distance,
+            no_clip: false,
+            last_perspective: perspective,
+            last_distance: distance,
+        }
+    }
 }
 
 /// Asks for rotations, at the start of every tick in a world and before the

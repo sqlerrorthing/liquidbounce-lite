@@ -1,6 +1,7 @@
 //! Modules that show something.
 
 mod anti_blind;
+mod camera_clip;
 pub mod chams;
 mod clickgui;
 mod free_look;
@@ -12,6 +13,7 @@ pub mod silent_hotbar;
 mod true_sight;
 
 pub use anti_blind::{AntiBlind, DoRender};
+pub use camera_clip::{Animation, CameraClip, ScrollAdjust};
 pub use chams::Chams;
 pub use clickgui::ClickGui;
 pub use free_look::{FreeLook, LookFrom};

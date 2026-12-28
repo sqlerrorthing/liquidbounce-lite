@@ -149,7 +149,7 @@ fn shows_the_first_person() {
         let perspective = Perspective::ThirdPersonBack;
         client
             .bus()
-            .post(PerspectiveEvent { perspective })
+            .post(PerspectiveEvent::new(perspective, 4.0))
             .perspective
     };
     assert_eq!(perspective(), Perspective::FirstPerson);

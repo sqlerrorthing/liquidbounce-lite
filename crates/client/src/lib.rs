@@ -9,6 +9,7 @@ pub mod action;
 pub mod blink;
 pub mod clicking;
 pub mod combat;
+mod easing;
 pub mod event;
 pub mod game;
 pub mod hotbar;
@@ -45,6 +46,7 @@ use inventory::InventoryManager;
 use module::ModuleManager;
 
 pub use aabb::Aabb;
+pub use easing::Easing;
 pub use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
 pub use math::Rotation;
 pub use movement::{

@@ -58,7 +58,7 @@ fn shows_the_third_person_even_with_free_cam() {
         let perspective = Perspective::FirstPerson;
         client
             .bus()
-            .post(PerspectiveEvent { perspective })
+            .post(PerspectiveEvent::new(perspective, 4.0))
             .perspective
     };
     assert_eq!(perspective(), Perspective::ThirdPersonBack);
