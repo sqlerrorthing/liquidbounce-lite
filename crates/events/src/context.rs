@@ -7,11 +7,11 @@ use parking_lot::{Mutex, RwLock};
 
 use crate::access::{Access, ChildAccess, Reach};
 use crate::bus::{Flow, HookFn};
-use crate::guard::{ReadGuard, WriteGuard};
+use crate::guard::{Exclusive, ReadGuard, WriteGuard};
 use crate::handler::TraitHandler;
 use crate::{
     Event, EventBus, EventHandler, EventListener, FnHandler, Handler, HookId, ListenerId, Once,
-    Priority, Repeated, Until, reentry,
+    Priority, Repeated, ScopeId, Until, reentry,
 };
 
 /// What hooks know about the root listener they belong to.
@@ -34,6 +34,7 @@ fn add_hook<T, E, H>(
     owner: &Arc<Owner>,
     access: &Arc<dyn Access<T>>,
     transient: bool,
+    scope: Option<ScopeId>,
     handler: H,
 ) -> HookId
 where
@@ -45,28 +46,35 @@ where
     let owner = owner.clone();
     let access = access.clone();
     let handler = Mutex::new(handler);
-    bus.insert::<E>(owner.id, priority, transient, move |hook_id| -> HookFn<E> {
-        Box::new(move |event: &mut E, bus: &EventBus| {
-            let mut remove = false;
-            let reach = access.with(bus, &mut |this: &mut T| {
-                let mut cx = Ctx {
-                    bus,
-                    owner: &owner,
-                    access: &access,
-                    current: Some(hook_id),
-                    remove_current: false,
-                    transient: true,
-                };
-                handler.lock().handle(this, event, &mut cx);
-                remove = cx.remove_current;
-            });
-            if remove || reach == Reach::Dead {
-                Flow::Remove
-            } else {
-                Flow::Continue
-            }
-        })
-    })
+    bus.insert::<E>(
+        owner.id,
+        priority,
+        transient,
+        scope,
+        move |hook_id| -> HookFn<E> {
+            Box::new(move |event: &mut E, bus: &EventBus| {
+                let mut remove = false;
+                let reach = access.with(bus, &mut |this: &mut T, scope| {
+                    let mut cx = Ctx {
+                        bus,
+                        owner: &owner,
+                        access: &access,
+                        current: Some(hook_id),
+                        remove_current: false,
+                        transient: true,
+                        scope,
+                    };
+                    handler.lock().handle(this, event, &mut cx);
+                    remove = cx.remove_current;
+                });
+                if remove || reach == Reach::Dead {
+                    Flow::Remove
+                } else {
+                    Flow::Continue
+                }
+            })
+        },
+    )
 }
 
 /// Closure sugar shared by [`Subscriber`] and [`Ctx`].
@@ -212,7 +220,7 @@ impl<'a, T: Send + 'static> Subscriber<'a, T> {
 
     /// Subscribes any [`EventHandler`].
     pub fn hook<E: Event, H: EventHandler<T, E>>(&self, handler: H) -> HookId {
-        add_hook::<T, E, H>(self.bus, self.owner, &self.access, false, handler)
+        add_hook::<T, E, H>(self.bus, self.owner, &self.access, false, None, handler)
     }
 
     hook_sugar!();
@@ -222,13 +230,27 @@ impl<'a, T: Send + 'static> Subscriber<'a, T> {
     pub fn child<C: Send + 'static>(
         &mut self,
         project: fn(&mut T) -> Option<&mut C>,
-        running: fn(&C, &EventBus) -> bool,
+        running: fn(&C) -> bool,
+        subscribe: impl FnOnce(&mut Subscriber<'_, C>),
+    ) {
+        self.child_in_scope(project, running, |_| None, subscribe);
+    }
+
+    /// [`child`](Self::child) that is put in the scope that `scope` returns at the time:
+    /// the hooks it adds through its [`Ctx`] can be removed on their own, with
+    /// [`EventBus::remove_scope`].
+    pub fn child_in_scope<C: Send + 'static>(
+        &mut self,
+        project: fn(&mut T) -> Option<&mut C>,
+        running: fn(&C) -> bool,
+        scope: fn(&T) -> Option<ScopeId>,
         subscribe: impl FnOnce(&mut Subscriber<'_, C>),
     ) {
         let access: Arc<dyn Access<C>> = Arc::new(ChildAccess {
             parent: self.access.clone(),
             project,
             running,
+            scope,
         });
         if let Some(this) = project(self.this) {
             subscribe(&mut Subscriber {
@@ -245,13 +267,14 @@ impl<'a, T: Send + 'static> Subscriber<'a, T> {
     pub fn child_or_default<C: Default + Send + 'static>(
         &mut self,
         project: fn(&mut T) -> Option<&mut C>,
-        running: fn(&C, &EventBus) -> bool,
+        running: fn(&C) -> bool,
         subscribe: impl FnOnce(&mut Subscriber<'_, C>),
     ) {
         let access: Arc<dyn Access<C>> = Arc::new(ChildAccess {
             parent: self.access.clone(),
             project,
             running,
+            scope: |_| None,
         });
         let mut placeholder;
         let this = match project(self.this) {
@@ -290,6 +313,8 @@ pub struct Ctx<'a, T> {
     pub(crate) current: Option<HookId>,
     pub(crate) remove_current: bool,
     pub(crate) transient: bool,
+    /// What the hooks added here belong to, see [`EventBus::remove_scope`].
+    pub(crate) scope: Option<ScopeId>,
 }
 
 impl<T: 'static> Ctx<'_, T> {
@@ -334,7 +359,14 @@ impl<T: 'static> Ctx<'_, T> {
 
     /// Subscribes any [`EventHandler`].
     pub fn hook<E: Event, H: EventHandler<T, E>>(&self, handler: H) -> HookId {
-        add_hook::<T, E, H>(self.bus, self.owner, self.access, self.transient, handler)
+        add_hook::<T, E, H>(
+            self.bus,
+            self.owner,
+            self.access,
+            self.transient,
+            self.scope,
+            handler,
+        )
     }
 
     hook_sugar!();
@@ -389,9 +421,9 @@ impl<T> fmt::Debug for Ctx<'_, T> {
 /// A cloneable path to a registered listener (or to a child of one): makes [`Ctx`]s
 /// outside of handlers.
 pub struct Handle<T> {
-    bus: EventBus,
-    owner: Arc<Owner>,
-    access: Arc<dyn Access<T>>,
+    pub(crate) bus: EventBus,
+    pub(crate) owner: Arc<Owner>,
+    pub(crate) access: Arc<dyn Access<T>>,
 }
 
 impl<T> Clone for Handle<T> {
@@ -423,6 +455,15 @@ impl<T: Send + 'static> Handle<T> {
             current: None,
             remove_current: false,
             transient: true,
+            scope: None,
+        }
+    }
+
+    /// [`ctx`](Self::ctx) whose hooks belong to `scope`, too.
+    pub fn ctx_in_scope(&self, scope: ScopeId) -> Ctx<'_, T> {
+        Ctx {
+            scope: Some(scope),
+            ..self.ctx()
         }
     }
 
@@ -430,7 +471,17 @@ impl<T: Send + 'static> Handle<T> {
     pub fn child<C: Send + 'static>(
         &self,
         project: fn(&mut T) -> Option<&mut C>,
-        running: fn(&C, &EventBus) -> bool,
+        running: fn(&C) -> bool,
+    ) -> Handle<C> {
+        self.child_in_scope(project, running, |_| None)
+    }
+
+    /// A handle to a child, like [`Subscriber::child_in_scope`].
+    pub fn child_in_scope<C: Send + 'static>(
+        &self,
+        project: fn(&mut T) -> Option<&mut C>,
+        running: fn(&C) -> bool,
+        scope: fn(&T) -> Option<ScopeId>,
     ) -> Handle<C> {
         Handle {
             bus: self.bus.clone(),
@@ -439,6 +490,7 @@ impl<T: Send + 'static> Handle<T> {
                 parent: self.access.clone(),
                 project,
                 running,
+                scope,
             }),
         }
     }
@@ -517,14 +569,17 @@ impl<L: EventListener> Registration<L> {
     /// ```
     pub fn write(&self) -> Option<WriteGuard<'_, L>> {
         let entered = reentry::enter(self.id())?;
-        Some(WriteGuard::new(self.cell.write(), entered))
+        Some(WriteGuard::new(
+            Exclusive::new(&self.cell, &self.handle),
+            entered,
+        ))
     }
 
     /// Exclusive access for `f`, with a context for adding (transient) hooks.
     /// `None` like [`read`](Self::read).
     pub fn with<R>(&self, f: impl FnOnce(&mut L, &mut Ctx<'_, L>) -> R) -> Option<R> {
         let _entered = reentry::enter(self.id())?;
-        let mut listener = self.cell.write();
+        let mut listener = Exclusive::new(&self.cell, &self.handle);
         let mut cx = self.handle.ctx();
         Some(f(&mut listener, &mut cx))
     }

@@ -120,7 +120,7 @@ pub use multi::{MultiChoice, MultiChoiceOptions, OrderedChoice};
 pub use options::{NumberOptions, Setting, TextOptions};
 pub use schema::{AxisNode, Node, NodeValue, Values};
 pub use seed::InPlace;
-pub use toggleable::Toggleable;
+pub use toggleable::{ToggleHooks, Toggleable};
 pub use value::{Kind, Value};
 
 /// Helpers used by the code `#[derive(Config)]` generates for enums.
@@ -133,7 +133,7 @@ pub mod choices {
 /// Container attributes (`#[config(...)]` on the type):
 /// * `listen(EventA, EventB)`: subscribe the struct's `Handler<EventA>`... impls
 /// * `subscribe = path`: call `path(&mut Subscriber<Self>)` to add closure hooks
-/// * `running = path`: `fn(&Self, &EventBus) -> bool`, an extra condition for the struct's
+/// * `running = path`: `fn(&Self) -> bool`, an extra condition for the struct's
 ///   hooks (see [`EventListener::running`](events::EventListener::running))
 /// * `on_changed = path`: `fn(&mut Self, &'static Field)`, called after any field
 ///   changed (see [`Group::changed`])
@@ -175,6 +175,8 @@ pub mod __private {
     pub use erased_serde;
     pub use events;
     pub use serde;
+
+    pub use crate::toggleable::probe::{ToggleProbe, ViaNothing, ViaToggleHooks};
 }
 
 /// Runs `deserialize` on `deserializer` wrapped with [`serde_path_to_error`], so a

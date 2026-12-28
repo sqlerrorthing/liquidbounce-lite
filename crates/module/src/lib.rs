@@ -56,7 +56,7 @@ pub use configuration::{self, Key, keys};
 use configuration::{Config, Error, Group, Node, NodeValue};
 pub use events;
 
-use events::{Ctx, Event, EventBus, ListenerId, ReadGuard, WriteGuard};
+use events::{Ctx, Event, ListenerId, ReadGuard, WriteGuard};
 /// [`events::handlers`] with this crate's path to `events`: `#[on]` methods of a module
 /// become its hooks, subscribed by [`#[module]`](macro@module) without further setup.
 pub use macros::module_handlers as handlers;
@@ -276,8 +276,7 @@ pub trait Module: ModuleMeta + Config + Default + Send + Sync + 'static {
 
     /// An extra condition for the handlers to run, like LiquidBounce's `inGame`. Asked for
     /// every event, see [`EventListener::running`](events::EventListener::running).
-    fn should_run(&self, bus: &EventBus) -> bool {
-        let _ = bus;
+    fn should_run(&self) -> bool {
         true
     }
 

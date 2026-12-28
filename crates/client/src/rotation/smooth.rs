@@ -286,6 +286,7 @@ impl Acceleration {
             Toggleable {
                 enabled: true,
                 inner,
+                ..
             } => sigmoid(left.length(), inner.steepness, inner.midpoint),
             _ => 1.0,
         };

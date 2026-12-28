@@ -4,7 +4,7 @@
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
-use events::{EventListener, Subscriber};
+use events::{EventListener, Handle, Subscriber};
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
@@ -197,6 +197,15 @@ impl<E> Setting for Modes<E> {
 impl<E: Value> EventListener for Modes<E> {
     fn subscribe(sub: &mut Subscriber<'_, Self>) {
         sub.child(|modes| Some(&mut modes.active), E::running, E::subscribe);
+    }
+
+    /// The groups in a mode that is not selected anymore get disabled.
+    fn update_state(&mut self, parent_enabled: bool, path: &dyn Fn() -> Handle<Self>) {
+        let path = || path().child(|modes| Some(&mut modes.active), E::running);
+        for mode in self.stash.iter_mut().flatten() {
+            mode.update_state(false, &path);
+        }
+        self.active.update_state(parent_enabled, &path);
     }
 }
 

@@ -28,13 +28,21 @@ struct ModuleCell<M> {
 }
 
 impl<M: Module> EventListener for ModuleCell<M> {
-    fn running(&self, bus: &EventBus) -> bool {
-        (self.enabled || M::INFO.not_activatable) && self.module.should_run(bus)
+    fn running(&self) -> bool {
+        (self.enabled || M::INFO.not_activatable) && self.module.should_run()
     }
 
     /// The module is the only child; its own `running` (and its fields') gate the rest.
     fn subscribe(sub: &mut Subscriber<'_, Self>) {
         sub.child(|cell| Some(&mut cell.module), M::running, M::subscribe);
+    }
+
+    /// A module that is not activatable always counts as enabled, as its handlers run.
+    fn update_state(&mut self, parent_enabled: bool, path: &dyn Fn() -> Handle<Self>) {
+        let enabled = parent_enabled && (self.enabled || M::INFO.not_activatable);
+        self.module.update_state(enabled, &|| {
+            path().child(|cell| Some(&mut cell.module), M::running)
+        });
     }
 }
 
@@ -196,9 +204,7 @@ impl<M: Module> DynModule for ModuleInner<M> {
 
     fn is_running(&self) -> bool {
         // Locked by its own handler on this thread: it is running right now.
-        self.reg
-            .read()
-            .is_none_or(|cell| cell.running(self.reg.bus()))
+        self.reg.read().is_none_or(|cell| cell.running())
     }
 
     fn set_enabled(&self, enabled: bool) {
@@ -244,9 +250,11 @@ impl<M: Module> DynModule for ModuleInner<M> {
 
     fn settings_mut(&self) -> Option<WriteGuard<'_, dyn Group>> {
         let guard = self.reg.write()?;
-        Some(WriteGuard::map(guard, |cell| {
-            &mut cell.module as &mut dyn Group
-        }))
+        Some(WriteGuard::map(
+            guard,
+            |cell| &cell.module as &dyn Group,
+            |cell| &mut cell.module as &mut dyn Group,
+        ))
     }
 
     fn default_value(&self, path: &str) -> Option<NodeValue> {
@@ -347,7 +355,11 @@ impl<M: Module> ModuleHandle<M> {
     /// `fly.write()?.speed = 2.0`. `None` like [`read`](Self::read).
     pub fn write(&self) -> Option<WriteGuard<'_, M>> {
         let guard = self.0.reg.write()?;
-        Some(WriteGuard::map(guard, |cell| &mut cell.module))
+        Some(WriteGuard::map(
+            guard,
+            |cell| &cell.module,
+            |cell| &mut cell.module,
+        ))
     }
 
     /// Exclusive access for `f`. `None` like [`read`](Self::read).

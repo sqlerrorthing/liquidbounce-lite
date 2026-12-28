@@ -1,4 +1,4 @@
-use crate::{EventBus, Subscriber};
+use crate::{Handle, Subscriber};
 
 /// Something that owns event handlers.
 ///
@@ -20,10 +20,8 @@ pub trait EventListener: Send + Sync + 'static {
     /// LiquidBounce's `running`: a module returns whether it is enabled, a toggleable
     /// group whether its `enabled` value is set.
     ///
-    /// `bus` is there for its [shared](EventBus::shared) values. This is asked for every
-    /// event, while the listener is locked, so it has to be quick.
-    fn running(&self, bus: &EventBus) -> bool {
-        let _ = bus;
+    /// This is asked for every event, while the listener is locked, so it has to be quick.
+    fn running(&self) -> bool {
         true
     }
 
@@ -33,6 +31,21 @@ pub trait EventListener: Send + Sync + 'static {
         Self: Sized,
     {
         let _ = sub;
+    }
+
+    /// Passes on whether the parents of this listener are enabled, so that the switched
+    /// groups in it can tell when they get enabled or disabled; LiquidBounce's
+    /// `updateChildState`.
+    ///
+    /// Called on the root, with `true`, whenever something had exclusive access to it: after
+    /// each handler and when a [`WriteGuard`](crate::WriteGuard) is dropped, before it is
+    /// unlocked. A listener with children calls it on them, like it subscribes them; `path`
+    /// makes the [`Handle`] of this listener, which costs more than most calls need.
+    fn update_state(&mut self, parent_enabled: bool, path: &dyn Fn() -> Handle<Self>)
+    where
+        Self: Sized,
+    {
+        let _ = (parent_enabled, path);
     }
 }
 

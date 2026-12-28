@@ -174,6 +174,18 @@ impl Idents {
     }
 }
 
+/// `Value::toggled`: calls the type's `ToggleHooks`, if it has them.
+fn toggled(c: &Path) -> TokenStream {
+    let ev = quote!(#c::__private::events);
+    quote! {
+        fn toggled(&mut self, enabled: bool, cx: &mut #ev::Ctx<'_, Self>) {
+            #[allow(unused_imports)]
+            use #c::__private::{ViaNothing as _, ViaToggleHooks as _};
+            (&#c::__private::ToggleProbe::<Self>(::core::marker::PhantomData)).toggled(self, enabled, cx);
+        }
+    }
+}
+
 fn common_impls(
     c: &Path,
     ident: &Ident,
@@ -235,6 +247,7 @@ fn derive_struct(
     let mut refs = Vec::new();
     let mut muts = Vec::new();
     let mut children = Vec::new();
+    let mut states = Vec::new();
     let mut defaults = Vec::new();
     let mut on_changed = Vec::new();
     let mut visible = Vec::new();
@@ -258,6 +271,14 @@ fn derive_struct(
                 <#ty as #ev::EventListener>::running,
                 <#ty as #ev::EventListener>::subscribe,
             );
+        });
+        states.push(quote! {
+            #ev::EventListener::update_state(&mut self.#field_ident, parent_enabled, &|| {
+                path().child(
+                    |s: &mut Self| ::core::option::Option::Some(&mut s.#field_ident),
+                    <#ty as #ev::EventListener>::running,
+                )
+            });
         });
         if fopts.listener {
             continue;
@@ -336,9 +357,10 @@ fn derive_struct(
     let listen = &opts.listen;
     let custom = &opts.subscribe;
     let running = match &opts.running {
-        Some(path) => quote!(#path(self, bus)),
+        Some(path) => quote!(#path(self)),
         None => quote!(true),
     };
+    let toggled = toggled(c);
     let common = common_impls(c, ident, opts, quote!(Self { #(#defaults),* }));
     let container_changed = opts
         .on_changed
@@ -408,11 +430,13 @@ fn derive_struct(
                 fn as_group_mut(&mut self) -> ::core::option::Option<&mut dyn #c::Group> {
                     ::core::option::Option::Some(self)
                 }
+
+                #toggled
             }
 
             #[automatically_derived]
             impl #ev::EventListener for #ident {
-                fn running(&self, bus: &#ev::EventBus) -> bool {
+                fn running(&self) -> bool {
                     #running
                 }
 
@@ -425,6 +449,14 @@ fn derive_struct(
                     #( let _ = sub.handler::<#listen>(); )*
                     #( #custom(sub); )*
                     #(#children)*
+                }
+
+                fn update_state(
+                    &mut self,
+                    parent_enabled: bool,
+                    path: &dyn ::core::ops::Fn() -> #ev::Handle<Self>,
+                ) {
+                    #(#states)*
                 }
             }
 
@@ -544,6 +576,7 @@ fn derive_enum(
             }
         }
     });
+    let toggled = toggled(c);
     let common = common_impls(
         c,
         ident,
@@ -643,6 +676,8 @@ fn derive_enum(
                 fn as_group_mut(&mut self) -> ::core::option::Option<&mut dyn #c::Group> {
                     #c::Choice::active_mut(self).and_then(#c::Value::as_group_mut)
                 }
+
+                #toggled
             }
 
             /// Every mode is subscribed; its hooks run only while it is selected.
@@ -664,6 +699,29 @@ fn derive_enum(
                             <#mode_types as #ev::EventListener>::subscribe,
                         );
                     )*
+                }
+
+                fn update_state(
+                    &mut self,
+                    parent_enabled: bool,
+                    path: &dyn ::core::ops::Fn() -> #ev::Handle<Self>,
+                ) {
+                    match self {
+                        #(
+                            Self::#mode_idents(inner) => #ev::EventListener::update_state(
+                                inner,
+                                parent_enabled,
+                                &|| path().child(
+                                    |s: &mut Self| match s {
+                                        Self::#mode_idents(inner) => ::core::option::Option::Some(inner),
+                                        _ => ::core::option::Option::None,
+                                    },
+                                    <#mode_types as #ev::EventListener>::running,
+                                ),
+                            ),
+                        )*
+                        _ => {}
+                    }
                 }
             }
 

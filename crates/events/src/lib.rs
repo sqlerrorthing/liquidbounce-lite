@@ -74,7 +74,7 @@ mod priority;
 mod reentry;
 mod sequence;
 
-pub use bus::{EventBus, HookId, ListenerId};
+pub use bus::{EventBus, HookId, ListenerId, ScopeId};
 pub use computed::ComputedOn;
 pub use context::{Ctx, Handle, Registration, Subscriber};
 pub use event::{Cancellable, Event};
