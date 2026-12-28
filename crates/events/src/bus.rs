@@ -9,6 +9,7 @@ use parking_lot::RwLock;
 
 use crate::access::{Access, RootAccess};
 use crate::context::{Owner, Registration, Subscriber};
+use crate::guard::Exclusive;
 use crate::{Event, EventListener, Priority, reentry};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -34,6 +35,20 @@ pub struct HookId {
     id: u64,
 }
 
+/// Groups the hooks that part of a listener adds at runtime, so that
+/// [`EventBus::remove_scope`] can remove just those. A switched group has one for each time
+/// it is enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ScopeId(u64);
+
+impl ScopeId {
+    /// A scope unlike any other.
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self(next_id())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flow {
     Continue,
@@ -48,6 +63,7 @@ pub(crate) struct HookMeta {
     /// Registered at runtime (through a [`Ctx`](crate::Ctx)) rather than while
     /// subscribing; see [`EventBus::remove_transient`].
     pub(crate) transient: bool,
+    pub(crate) scope: Option<ScopeId>,
 }
 
 pub(crate) type HookFn<E> = Box<dyn Fn(&mut E, &EventBus) -> Flow + Send + Sync>;
@@ -175,6 +191,7 @@ impl EventBus {
         owner: ListenerId,
         priority: Priority,
         transient: bool,
+        scope: Option<ScopeId>,
         make: impl FnOnce(HookId) -> HookFn<E>,
     ) -> HookId {
         let meta = HookMeta {
@@ -182,6 +199,7 @@ impl EventBus {
             owner,
             priority,
             transient,
+            scope,
         };
         let hook_id = HookId {
             event: TypeId::of::<E>(),
@@ -285,6 +303,12 @@ impl EventBus {
         self.retain_all(|meta| !(meta.owner == listener && meta.transient));
     }
 
+    /// Removes the hooks that were added at runtime in a scope, see
+    /// [`Subscriber::child_in_scope`].
+    pub fn remove_scope(&self, scope: ScopeId) {
+        self.retain_all(|meta| meta.scope != Some(scope));
+    }
+
     /// Registers a listener and collects its hooks.
     pub fn register<L: EventListener>(&self, listener: L) -> Registration<L> {
         self.register_shared(Arc::new(RwLock::new(listener)))
@@ -296,14 +320,16 @@ impl EventBus {
         let owner = Arc::new(Owner::new(id));
         let access: Arc<dyn Access<L>> = Arc::new(RootAccess {
             cell: Arc::downgrade(&cell),
-            id,
+            owner: owner.clone(),
         });
+        let registration =
+            Registration::new(self.clone(), owner.clone(), access.clone(), cell.clone());
         {
             let _entered = reentry::enter(id);
-            let mut listener = cell.write();
+            let mut listener = Exclusive::new(&cell, registration.handle());
             let mut sub = Subscriber::new(self, &owner, access.clone(), &mut listener);
             L::subscribe(&mut sub);
         }
-        Registration::new(self.clone(), owner, access, cell)
+        registration
     }
 }

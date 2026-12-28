@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use module::configuration::{Config, Group, Toggleable};
+use module::configuration::{Config, Group, Modes, ToggleHooks, Toggleable};
 use module::events::{Ctx, Event, EventBus, EventListener, Handler, Subscriber};
 use module::{Bind, Category, Module, ModuleCtx, ModuleManager, ModuleToggled, module};
 
@@ -304,4 +304,122 @@ fn json_values_and_partial_updates() {
         .update(serde_json::json!({ "Fly": { "settings": { "speed": "fast" } } }))
         .unwrap_err();
     assert_eq!(error.path, "Fly.settings.speed");
+}
+
+/// Logs how it is toggled, and the ticks in between.
+#[derive(Config)]
+struct Part {
+    nested: Toggleable<Nested>,
+    #[config(skip)]
+    log: Vec<&'static str>,
+}
+
+impl ToggleHooks for Part {
+    fn on_enabled(&mut self, cx: &mut Ctx<'_, Self>) {
+        self.log.push("on");
+        cx.on::<Tick>(|this, _, _| this.log.push("tick"));
+    }
+
+    fn on_disabled(&mut self, _: &mut Ctx<'_, Self>) {
+        self.log.push("off");
+    }
+}
+
+#[derive(Config)]
+struct Nested {
+    #[config(skip)]
+    changes: Vec<bool>,
+}
+
+impl ToggleHooks for Nested {
+    fn on_enabled(&mut self, _: &mut Ctx<'_, Self>) {
+        self.changes.push(true);
+    }
+
+    fn on_disabled(&mut self, _: &mut Ctx<'_, Self>) {
+        self.changes.push(false);
+    }
+}
+
+#[derive(Config)]
+struct WithNested {
+    nested: Toggleable<Nested>,
+}
+
+#[derive(Config)]
+enum PartMode {
+    Off,
+    On(WithNested),
+}
+
+// Not a `#[module]`: the other tests count those.
+#[derive(Config)]
+struct Parts {
+    part: Toggleable<Part>,
+    mode: Modes<PartMode>,
+}
+
+impl module::ModuleMeta for Parts {
+    const INFO: module::ModuleInfo = module::ModuleInfo {
+        name: "Parts",
+        category: Category::Misc,
+        description: None,
+        aliases: &[],
+        enabled: false,
+        hidden: false,
+        bind: Bind::NONE,
+        not_activatable: false,
+        disable_on_quit: false,
+    };
+}
+
+impl Module for Parts {}
+
+#[test]
+fn groups_are_told_when_they_are_toggled() {
+    let bus = EventBus::new();
+    let parts = ModuleManager::new(bus.clone()).register(Parts::default());
+    let log = || std::mem::take(&mut parts.write().unwrap().part.log);
+    let set = |path: &str, value: bool| {
+        parts.settings_mut().unwrap().set(path, value).unwrap();
+    };
+
+    set("part.enabled", true);
+    assert!(log().is_empty(), "the module is disabled");
+    parts.enable();
+    bus.emit(&mut Tick);
+    parts.disable();
+    bus.emit(&mut Tick);
+    assert_eq!(log(), ["on", "tick", "off"], "follows the module");
+
+    parts.enable();
+    set("part.nested.enabled", true);
+    set("part.enabled", false);
+    set("part.enabled", false);
+    bus.emit(&mut Tick);
+    set("part.enabled", true);
+    bus.emit(&mut Tick);
+    let expected = ["on", "off", "on", "tick"];
+    assert_eq!(log(), expected, "hooks added while enabled are gone after");
+    let changes = |parts: &Parts| parts.part.nested.changes.clone();
+    assert_eq!(changes(&parts.read().unwrap()), [true, false, true]);
+}
+
+#[test]
+fn groups_in_a_mode_are_told_when_it_is_left() {
+    let parts = ModuleManager::new(EventBus::new()).register(Parts::default());
+    parts.enable();
+    let changes = || match parts.write().unwrap().mode.mode_mut(1) {
+        Some(PartMode::On(on)) => std::mem::take(&mut on.nested.changes),
+        _ => unreachable!(),
+    };
+    parts.with(|parts| {
+        parts.mode.select_name("On");
+        parts.set("mode.nested.enabled", true).unwrap();
+    });
+    assert_eq!(changes(), [true]);
+    parts.write().unwrap().mode.select_name("Off");
+    assert_eq!(changes(), [false]);
+    parts.write().unwrap().mode.select_name("On");
+    assert_eq!(changes(), [true]);
 }

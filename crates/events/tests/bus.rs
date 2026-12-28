@@ -23,7 +23,7 @@ struct Recorder {
 }
 
 impl EventListener for Recorder {
-    fn running(&self, _: &EventBus) -> bool {
+    fn running(&self) -> bool {
         self.enabled
     }
 
@@ -155,19 +155,19 @@ struct Module {
 }
 
 impl EventListener for Module {
-    fn running(&self, _: &EventBus) -> bool {
+    fn running(&self) -> bool {
         self.enabled
     }
 
     fn subscribe(sub: &mut Subscriber<'_, Self>) {
         sub.child(
             |m| Some(&mut m.speed),
-            |s, _| s.enabled,
+            |s| s.enabled,
             |sub| {
                 sub.on::<Tick>(|speed, _, _| speed.ticks += 1);
             },
         );
-        sub.child(|m| Some(&mut m.timer), |_, _| true, ComputedOn::subscribe);
+        sub.child(|m| Some(&mut m.timer), |_| true, ComputedOn::subscribe);
     }
 }
 
@@ -268,7 +268,7 @@ struct Timer {
 }
 
 impl EventListener for Timer {
-    fn running(&self, _: &EventBus) -> bool {
+    fn running(&self) -> bool {
         self.running
     }
 }

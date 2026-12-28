@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::ops::RangeInclusive;
 
-use events::EventListener;
+use events::{Ctx, EventListener};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +101,16 @@ pub trait Value: EventListener + erased_serde::Serialize + Any {
 
     fn as_choice_mut(&mut self) -> Option<&mut dyn Choice> {
         None
+    }
+
+    /// Calls the [`ToggleHooks`](crate::ToggleHooks) of the value, if it has them;
+    /// implemented by `#[derive(Config)]`.
+    #[doc(hidden)]
+    fn toggled(&mut self, enabled: bool, cx: &mut Ctx<'_, Self>)
+    where
+        Self: Sized,
+    {
+        let _ = (enabled, cx);
     }
 }
 

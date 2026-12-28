@@ -7,7 +7,6 @@
 //! ```
 //! use client::world::LocalPlayer;
 //! use module::configuration::{self, Config};
-//! use module::events::EventBus;
 //!
 //! #[derive(Config, Debug)]
 //! #[config(running = Self::can_run)]
@@ -16,7 +15,7 @@
 //! }
 //!
 //! impl Boost {
-//!     fn can_run(&self, _: &EventBus) -> bool {
+//!     fn can_run(&self) -> bool {
 //!         self.while_swimming || LocalPlayer::get().is_some_and(|it| !it.is_swimming())
 //!     }
 //! }

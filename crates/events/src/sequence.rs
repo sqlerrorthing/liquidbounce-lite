@@ -18,7 +18,7 @@ use parking_lot::Mutex;
 use crate::access::{Access, Reach};
 use crate::bus::Flow;
 use crate::context::Owner;
-use crate::{Ctx, Event, EventBus, HookId, Priority, reentry};
+use crate::{Ctx, Event, EventBus, HookId, Priority, ScopeId, reentry};
 
 type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -68,6 +68,7 @@ where
             owner: cx.owner.clone(),
             access: cx.access.clone(),
             transient: cx.transient,
+            scope: cx.scope,
             task: task.clone(),
         };
         Task {
@@ -86,6 +87,7 @@ pub struct Seq<T> {
     owner: Arc<Owner>,
     access: Arc<dyn Access<T>>,
     transient: bool,
+    scope: Option<ScopeId>,
     task: Weak<Task>,
 }
 
@@ -99,7 +101,7 @@ impl<T: Send + 'static> Seq<T> {
     pub fn with<R>(&self, f: impl FnOnce(&mut T, &mut Ctx<'_, T>) -> R) -> Option<R> {
         let mut f = Some(f);
         let mut out = None;
-        self.access.with(&self.bus, &mut |this| {
+        self.access.with(&self.bus, &mut |this, _| {
             if let Some(f) = f.take() {
                 let mut cx = Ctx {
                     bus: &self.bus,
@@ -108,6 +110,7 @@ impl<T: Send + 'static> Seq<T> {
                     current: None,
                     remove_current: false,
                     transient: self.transient,
+                    scope: self.scope,
                 };
                 out = Some(f(this, &mut cx));
             }
@@ -158,24 +161,27 @@ impl<T: Send + 'static> Seq<T> {
         let task = self.task.upgrade()?;
         let access = self.access.clone();
         let f = Mutex::new(f);
-        Some(
-            self.bus
-                .insert::<E>(self.owner.id, Priority::NORMAL, self.transient, move |_| {
-                    Box::new(move |event: &mut E, bus: &EventBus| {
-                        match access.with(bus, &mut |_| {}) {
-                            Reach::Dead => return Flow::Remove,
-                            Reach::Skipped => return Flow::Continue,
-                            Reach::Called => {}
-                        }
-                        let Some(value) = (f.lock())(event) else {
-                            return Flow::Continue;
-                        };
-                        *slot.lock() = Some(value);
-                        task.poll();
-                        Flow::Remove
-                    })
-                }),
-        )
+        Some(self.bus.insert::<E>(
+            self.owner.id,
+            Priority::NORMAL,
+            self.transient,
+            self.scope,
+            move |_| {
+                Box::new(move |event: &mut E, bus: &EventBus| {
+                    match access.with(bus, &mut |_, _| {}) {
+                        Reach::Dead => return Flow::Remove,
+                        Reach::Skipped => return Flow::Continue,
+                        Reach::Called => {}
+                    }
+                    let Some(value) = (f.lock())(event) else {
+                        return Flow::Continue;
+                    };
+                    *slot.lock() = Some(value);
+                    task.poll();
+                    Flow::Remove
+                })
+            },
+        ))
     }
 }
 
