@@ -1,10 +1,13 @@
 use client::Client;
-use client::event::{MouseButtonEvent, MouseRotationEvent};
+use client::event::{
+    MouseButtonEvent, MouseRotationEvent, MouseScrollEvent, MouseScrollInHotbarEvent,
+};
 use client::input::button_changed;
 use module::{Input, InputAction};
 use patchit::Result;
 use patchit::prelude::*;
 
+use crate::java::java;
 use crate::net::minecraft::client::MouseHandler;
 use crate::net::minecraft::client::input::MouseButtonInfo;
 use crate::net::minecraft::client::player::LocalPlayer;
@@ -69,5 +72,44 @@ impl MouseHandlerMixin {
             overlay.scroll(x, y);
             Ok(())
         })
+    }
+
+    #[inject(
+        method = "onScroll",
+        at = invoke("Lnet/minecraft/client/gui/Gui;overlay()Lnet/minecraft/client/gui/screens/Overlay;"),
+        cancellable
+    )]
+    fn wheel_turned(
+        &self,
+        env: &mut Env,
+        _window: i64,
+        horizontal: f64,
+        vertical: f64,
+        ci: &mut CallbackInfo,
+    ) -> Result<()> {
+        let screen = java!(env, self.minecraft().gui().screen());
+        let event = Client::get().bus().post(MouseScrollEvent {
+            horizontal,
+            vertical,
+            screen_open: !screen.is_null(),
+            cancelled: false,
+        });
+        if event.cancelled {
+            ci.cancel(env)?;
+        }
+        Ok(())
+    }
+
+    #[inject(
+        method = "onScroll",
+        at = invoke("Lnet/minecraft/client/player/LocalPlayer;isSpectator()Z"),
+        cancellable
+    )]
+    fn scroll_in_hotbar(env: &mut Env, ci: &mut CallbackInfo) -> Result<()> {
+        let event = MouseScrollInHotbarEvent { cancelled: false };
+        if Client::get().bus().post(event).cancelled {
+            ci.cancel(env)?;
+        }
+        Ok(())
     }
 }

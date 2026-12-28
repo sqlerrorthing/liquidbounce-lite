@@ -12,8 +12,9 @@ pub struct CameraMixin;
 #[mixin_impl]
 impl CameraMixin {
     #[inject(method = "tick", at = head)]
-    fn update_perspective(env: &mut Env) -> Result<()> {
-        camera::update_perspective(env)
+    fn update_perspective(&self, env: &mut Env) -> Result<()> {
+        let entity = self.entity_field(env)?;
+        camera::update_perspective(env, &entity)
     }
 
     #[modify_expression_value(
@@ -107,6 +108,15 @@ impl CameraMixin {
     )]
     fn look_freely_in_minecart(&self, env: &mut Env, _partial_ticks: f32) -> Result<()> {
         camera::look_freely(env, self)
+    }
+
+    /// How far the camera moves back from the player.
+    #[modify_expression_value(
+        method = "alignWithEntity",
+        at = invoke("Lnet/minecraft/client/Camera;getMaxZoom(F)F")
+    )]
+    fn distance(original: f32, partial_ticks: f32) -> f32 {
+        camera::distance(partial_ticks).unwrap_or(original)
     }
 
     /// Shows the player's body.
