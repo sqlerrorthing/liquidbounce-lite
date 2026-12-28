@@ -1,14 +1,18 @@
 use configuration::{Config, MultiChoice, Toggleable};
 use events::{Ctx, Priority};
-use module::{Module, ModuleCtx, handlers, module};
+use module::{Key, Module, ModuleCtx, handlers, module};
 
 use crate::event::{
-    GameTickEvent, HealthUpdateEvent, MouseRotationEvent, MovementInputEvent, Perspective,
-    PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent, PlayerTickEvent, RotationUpdateEvent,
-    WorldChangeEvent,
+    GameTickEvent, HealthUpdateEvent, KeyboardKeyEvent, MouseButtonEvent, MouseRotationEvent,
+    MovementInputEvent, Perspective, PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent,
+    PlayerTickEvent, RotationUpdateEvent, WorldChangeEvent,
 };
 use crate::rotation::{RequestPriority, RotationConfig, RotationCtx};
+use crate::world::{LocalPlayer, Shapes};
 use crate::{DVec3, MovementKeys, PlayerView, Rotation};
+
+/// How far away the block may be that the camera teleports to.
+const TELEPORT_RANGE: f64 = 200.0;
 
 /// What turns the module off.
 #[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,8 +72,8 @@ pub struct FreeCam {
     #[config(default = Toggleable::enabled(CameraInteract::default()))]
     pub allow_camera_interact: Toggleable<CameraInteract>,
     pub cancel_on: MultiChoice<CancelOn>,
-    /// A middle click moves the camera to what it looks at.
-    pub mid_click_camera_teleport: bool,
+    /// Moves the camera to what it looks at. A button of the mouse works, too.
+    pub teleport_key: Option<Key>,
     pub keep_sneaking: bool,
     /// How the body turns with `look_at`.
     pub rotations: RotationConfig,
@@ -108,6 +112,20 @@ impl FreeCam {
             let turn = event.turn();
             camera.rotation = camera.rotation.turned(turn.yaw, turn.pitch);
             event.cancelled = true;
+        }
+    }
+
+    #[on]
+    fn key(&mut self, event: &KeyboardKeyEvent) {
+        if event.presses(self.teleport_key) {
+            self.teleport_to_crosshair();
+        }
+    }
+
+    #[on]
+    fn button(&mut self, event: &MouseButtonEvent) {
+        if event.presses(self.teleport_key) {
+            self.teleport_to_crosshair();
         }
     }
 
@@ -188,6 +206,16 @@ impl FreeCam {
     /// Whether the player interacts with what the camera looks at.
     pub fn interacts(&self) -> bool {
         self.camera.is_some() && self.allow_camera_interact.enabled
+    }
+
+    fn teleport_to_crosshair(&mut self) {
+        let (Some(camera), Some(player)) = (self.camera, LocalPlayer::get()) else {
+            return;
+        };
+        let to = camera.position + camera.rotation.direction_vector() * TELEPORT_RANGE;
+        if let Some(target) = player.end_of_ray(camera.position, to, Shapes::Outline) {
+            self.teleport_camera(target);
+        }
     }
 
     /// Moves the camera to `target`, stopping short of the block there.

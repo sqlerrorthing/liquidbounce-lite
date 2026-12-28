@@ -15,7 +15,7 @@ use bindings::net::minecraft::world::item::MaceItem;
 use bindings::net::minecraft::world::level::CollisionGetter;
 use bindings::net::minecraft::world::level::block::WebBlock;
 use bindings::net::minecraft::world::level::block::state::BlockBehaviour_BlockStateBase;
-use bindings::net::minecraft::world::phys::BlockHitResult;
+use bindings::net::minecraft::world::phys::{BlockHitResult, HitResult};
 use bindings::net::minecraft::world::entity::LivingEntity;
 use bindings::{Env, Error, FromJava, IntoJava, JavaObject, Result, java_object};
 
@@ -330,6 +330,20 @@ impl LocalPlayer {
         } else {
             Crosshair::Block
         })
+    }
+
+    /// Where a ray ends: at the first block, or at `to` if there is none.
+    pub fn end_of_ray(
+        &self,
+        env: &mut Env,
+        from: DVec3,
+        to: DVec3,
+        shapes: Shapes,
+    ) -> Result<Option<DVec3>> {
+        let (from, to) = (from.into_java(env)?, to.into_java(env)?);
+        let hit = clip(env, self.java(), &from, &to, shapes)?;
+        let end = AsRef::<HitResult>::as_ref(&hit).get_location(env)?;
+        DVec3::from_java(env, &end).map(Some)
     }
 
     /// Whether no block is between two points.
