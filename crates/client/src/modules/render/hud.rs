@@ -1,7 +1,7 @@
 use events::Ctx;
 use module::{Module, ModuleCtx, ModuleToggled, handlers, module};
 
-use crate::event::{GameTickEvent, InputEvent};
+use crate::event::{GameTickEvent, KeyboardKeyEvent};
 use crate::hud::{Elements, Notifications, Severity, TabGuiState};
 
 /// Shows information over the game. Its elements are arranged in the tab HUD of the
@@ -56,11 +56,13 @@ impl Hud {
     }
 
     #[on]
-    fn navigate(&mut self, event: &InputEvent, cx: &mut Ctx<'_, Self>) {
-        if self.elements.shows_key(TabGuiState::COMPONENT)
+    fn navigate(&mut self, event: &KeyboardKeyEvent, cx: &mut Ctx<'_, Self>) {
+        if self.in_game
+            && !event.screen_open
+            && self.elements.shows_key(TabGuiState::COMPONENT)
             && let Some(modules) = cx.modules()
         {
-            self.tab_gui.input(event.input, &modules);
+            self.tab_gui.input(event.input(), &modules);
         }
     }
 }

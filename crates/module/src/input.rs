@@ -38,11 +38,11 @@ impl Input {
         }
     }
 
-    /// Whether this is about `key`, the value of a setting.
-    pub fn is(&self, key: Option<Key>) -> bool {
-        key == Some(Key {
+    /// The key or button, as in settings.
+    pub const fn source(&self) -> Key {
+        Key {
             device: self.device,
             code: self.key,
-        })
+        }
     }
 }

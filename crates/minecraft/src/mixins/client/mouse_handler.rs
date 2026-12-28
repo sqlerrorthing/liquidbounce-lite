@@ -1,5 +1,5 @@
 use client::Client;
-use client::event::MouseRotationEvent;
+use client::event::{MouseButtonEvent, MouseRotationEvent};
 use client::input::button_changed;
 use module::keys::MOUSE_MIDDLE;
 use module::{Input, InputAction};
@@ -42,7 +42,10 @@ impl MouseHandlerMixin {
             camera::teleport(env, &minecraft)?;
         }
         let modifiers = button.modifiers(env)?;
-        click_gui::with(|overlay| overlay.input(env, &minecraft, input, modifiers))
+        click_gui::input(env, &minecraft, input, modifiers, |screen_open| {
+            let event = MouseButtonEvent::new(input, modifiers, screen_open);
+            Client::get().bus().post(event);
+        })
     }
 
     /// Handlers may turn something else instead. The game asks for a turn in every frame,

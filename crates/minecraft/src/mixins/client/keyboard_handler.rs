@@ -1,3 +1,5 @@
+use client::Client;
+use client::event::KeyboardKeyEvent;
 use module::{Input, InputAction};
 use patchit::Result;
 use patchit::prelude::*;
@@ -27,7 +29,10 @@ impl KeyboardHandlerMixin {
         }
         let input = Input::key(event.key(env)?, action);
         let modifiers = event.modifiers(env)?;
-        click_gui::with(|overlay| overlay.input(env, &minecraft, input, modifiers))
+        click_gui::input(env, &minecraft, input, modifiers, |screen_open| {
+            let event = KeyboardKeyEvent::new(input, modifiers, screen_open);
+            Client::get().bus().post(event);
+        })
     }
 
     #[inject(method = "textInput", at = head)]

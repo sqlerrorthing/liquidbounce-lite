@@ -37,10 +37,10 @@ use std::sync::OnceLock;
 use action::PlayerActions;
 use combat::CombatManager;
 use event::WorldChangeEvent;
-use events::EventBus;
+use events::{EventBus, Registration};
 use hotbar::SilentHotbar;
 use hud::Notifications;
-use input::InputTracker;
+use input::{Binds, InputTracker};
 use inventory::InventoryManager;
 use module::ModuleManager;
 
@@ -58,6 +58,7 @@ use timer::Timer;
 #[derive(Debug)]
 pub struct Client {
     modules: ModuleManager,
+    _binds: Registration<Binds>,
 }
 
 impl Client {
@@ -69,8 +70,10 @@ impl Client {
 
     /// A client of its own, with every module of this crate.
     pub fn new() -> Self {
+        let modules = ModuleManager::with_registered(EventBus::new());
         Self {
-            modules: ModuleManager::with_registered(EventBus::new()),
+            _binds: modules.bus().register(Binds(modules.clone())),
+            modules,
         }
     }
 

@@ -1,4 +1,4 @@
-use module::{Category, DynModule, Input, InputAction, InputDevice, ModuleManager, keys};
+use module::{Category, DynModule, Input, InputAction, ModuleManager, keys};
 
 /// Where the user is in the component `TabGui`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -23,9 +23,9 @@ impl TabGuiState {
         category != Category::Client
     }
 
-    /// The arrows move, and Enter toggles a module.
+    /// `input` is of the keyboard. The arrows move, and Enter toggles a module.
     pub(crate) fn input(&mut self, input: Input, modules: &ModuleManager) {
-        if input.device != InputDevice::Keyboard || input.action != InputAction::Press {
+        if input.action != InputAction::Press {
             return;
         }
         let listed: Vec<_> = modules.iter().filter(|it| is_listed(&**it)).collect();
