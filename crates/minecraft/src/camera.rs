@@ -2,20 +2,15 @@
 
 use std::cell::Cell;
 
-use bindings::{FromJava, IntoJava};
+use bindings::IntoJava;
 use client::event::{Perspective, PerspectiveEvent};
 use client::modules::render::{Camera, FreeCam, FreeLook};
-use client::world::{Shapes, clip};
-use client::{Client, DVec3, Rotation};
+use client::{Client, Rotation};
 use patchit::{Env, Result};
 
 use crate::net::minecraft::client::{Camera as GameCamera, CameraType, Minecraft};
 use crate::net::minecraft::world::entity::Entity;
-use crate::net::minecraft::world::phys::HitResult;
 use crate::player::is_local_player;
-
-/// How far away the block may be that a middle click moves the camera to.
-const TELEPORT_RANGE: f64 = 200.0;
 
 thread_local! {
     /// The perspective of this tick, if it is not the player's choice.
@@ -165,26 +160,5 @@ fn set_rotation(
     entity.set_x_rot2(env, pitch)?;
     entity.set_y_rot_o(env, last_yaw)?;
     entity.set_x_rot_o(env, last_pitch)?;
-    Ok(())
-}
-
-/// A middle click: moves the camera to the block it looks at.
-pub fn teleport(env: &mut Env, minecraft: &Minecraft) -> Result<()> {
-    let Some(camera) = find_camera(|free_cam| free_cam.mid_click_camera_teleport) else {
-        return Ok(());
-    };
-    let entity = minecraft.get_camera_entity(env)?;
-    if entity.is_null() {
-        return Ok(());
-    }
-    let from = camera.position.into_java(env)?;
-    let to = camera.position + camera.rotation.direction_vector() * TELEPORT_RANGE;
-    let to = to.into_java(env)?;
-    let hit = clip(env, &entity, &from, &to, Shapes::Outline)?;
-    let hit = AsRef::<HitResult>::as_ref(&hit).get_location(env)?;
-    let target = DVec3::from_java(env, &hit)?;
-    Client::get()
-        .modules()
-        .with_mut(|free_cam: &mut FreeCam| free_cam.teleport_camera(target));
     Ok(())
 }

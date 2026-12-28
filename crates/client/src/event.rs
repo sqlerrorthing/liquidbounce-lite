@@ -1,7 +1,7 @@
 //! Events of the game.
 
 use events::Event;
-use module::Input;
+use module::{Input, InputAction, Key};
 
 use crate::item::{Equipment, Hand, Tool};
 use crate::math::mouse_turn;
@@ -101,11 +101,57 @@ pub struct BlockBreakingEvent {
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StopBreakingEvent;
 
-/// The user presses or releases a key or a mouse button in a world, while no screen is open.
+/// The user presses, holds or releases a key, whatever is on the screen; LiquidBounce's
+/// `KeyboardKeyEvent`. The binds of the modules are handlers of it, too.
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InputEvent {
-    pub input: Input,
+pub struct KeyboardKeyEvent {
+    pub key: Key,
+    pub action: InputAction,
+    /// SDL's bit set of the modifiers that are held.
+    pub modifiers: i32,
+    /// Whether a screen is open, such as the chat, that the key may be for.
+    pub screen_open: bool,
 }
+
+/// The same for a button of the mouse; LiquidBounce's `MouseButtonEvent`.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MouseButtonEvent {
+    pub key: Key,
+    pub action: InputAction,
+    /// SDL's bit set of the modifiers that are held.
+    pub modifiers: i32,
+    pub screen_open: bool,
+}
+
+macro_rules! key_events {
+    ($($event:ident),*) => {$(
+        impl $event {
+            pub const fn new(input: Input, modifiers: i32, screen_open: bool) -> Self {
+                Self {
+                    key: input.source(),
+                    action: input.action,
+                    modifiers,
+                    screen_open,
+                }
+            }
+
+            pub const fn input(&self) -> Input {
+                Input {
+                    device: self.key.device,
+                    key: self.key.code,
+                    action: self.action,
+                }
+            }
+
+            /// Whether `key`, the value of a setting, goes down while no screen is open.
+            pub fn presses(&self, key: Option<Key>) -> bool {
+                !self.screen_open && self.action == InputAction::Press && key == Some(self.key)
+            }
+        }
+    )*};
+}
+
+key_events!(KeyboardKeyEvent, MouseButtonEvent);
 
 /// The local player ticks.
 #[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]

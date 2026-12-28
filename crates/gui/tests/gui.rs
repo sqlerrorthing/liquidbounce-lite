@@ -9,7 +9,7 @@ use configuration::{Axis, Color, Config, Curve, MultiChoice, Toggleable};
 use gui::{CursorStyle, Gui, Instance, Kind, Look};
 use module::events::EventBus;
 use module::{
-    Bind, BindAction, Input, InputAction, Module, ModuleHandle, ModuleManager, keys, module,
+    Bind, BindAction, Input, InputAction, Key, Module, ModuleHandle, ModuleManager, keys, module,
 };
 
 const WIDTH: u32 = 1920;
@@ -69,6 +69,8 @@ pub struct Fly {
     speed: f32,
     #[config(y = Axis::new("Height", 0.0..=100.0), default = Curve::new([(1.0, 50.0)]))]
     climb: Curve,
+    #[config(default = Some(Key::keyboard(keys::LEFT_ALT)))]
+    boost: Option<Key>,
 }
 
 impl Module for Fly {}
@@ -199,6 +201,8 @@ const KILL_AURA: (f64, f64) = (680.0, 148.0);
 const FLY: (f64, f64) = (920.0, 148.0);
 const FLY_BIND: (f64, f64) = (985.0, 184.0);
 const FLY_BIND_ACTION: (f64, f64) = (1034.0, 184.0);
+/// Below the chart of the climb.
+const FLY_BOOST: (f64, f64) = (1020.0, 304.0);
 
 // In the settings of KillAura, while everything is folded up.
 const TARGETS: (f64, f64) = (640.0, 405.0);
@@ -466,6 +470,31 @@ fn a_key_is_bound() {
     game.left(FLY_BIND);
     game.key(keys::ESCAPE);
     assert!(!game.fly_bind().is_bound());
+    assert!(game.own.as_dyn().is_enabled());
+}
+
+#[test]
+fn a_setting_gets_a_key() {
+    let mut game = Game::new();
+    let boost = |game: &Game| game.modules.with_mut(|fly: &mut Fly| fly.boost);
+    game.click(keys::MOUSE_RIGHT, FLY.0, FLY.1);
+    // Ctrl is a key, too, and the bind of the module stays.
+    game.left(FLY_BOOST);
+    assert!(game.gui.is_capturing());
+    game.key(keys::LEFT_CONTROL);
+    let control = Some(Key::keyboard(keys::LEFT_CONTROL));
+    assert_eq!(boost(&game), Some(control));
+    assert!(!game.fly_bind().is_bound());
+
+    // A click with the left button changes nothing.
+    game.left(FLY_BOOST);
+    game.left(FLY_BOOST);
+    assert!(!game.gui.is_capturing());
+    assert_eq!(boost(&game), Some(control));
+
+    game.left(FLY_BOOST);
+    game.key(keys::ESCAPE);
+    assert_eq!(boost(&game), Some(None));
     assert!(game.own.as_dyn().is_enabled());
 }
 

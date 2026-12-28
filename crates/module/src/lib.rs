@@ -46,15 +46,13 @@
 
 extern crate self as module;
 
-pub mod keys;
-
 mod input;
 mod manager;
 
 use std::any::Any;
 use std::sync::Arc;
 
-pub use configuration;
+pub use configuration::{self, Key, keys};
 use configuration::{Config, Error, Group, Node, NodeValue};
 pub use events;
 

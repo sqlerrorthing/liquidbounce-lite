@@ -75,7 +75,7 @@ pub(crate) struct Shared {
     pub(crate) editing: AtomicBool,
     /// Whether a text field is focused.
     pub(crate) wants_text: AtomicBool,
-    /// Whether the next key becomes the bind of a module.
+    /// Whether the next key goes to a bind or setting.
     pub(crate) capturing: AtomicBool,
     pub(crate) cursor: Mutex<CursorStyle>,
     pub(crate) clipboard: Mutex<Clipboard>,

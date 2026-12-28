@@ -12,7 +12,6 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::time::Instant;
 
 use client::Client;
-use client::event::InputEvent;
 use client::modules::render::ClickGui;
 use gui::{CursorStyle, Gui, Look, Pop, Pose};
 use module::{Input, InputAction, InputDevice, ModuleHandle, keys};
@@ -50,6 +49,29 @@ pub(crate) fn with(f: impl FnOnce(&Overlay) -> Result<()>) -> Result<()> {
         Some(overlay) => f(overlay),
         None => Ok(()),
     })
+}
+
+/// Tells handlers about a key or mouse button with `post`, which gets whether a screen is
+/// open, and then the GUI, if that is the screen.
+pub(crate) fn input(
+    env: &mut Env,
+    minecraft: &Minecraft,
+    input: Input,
+    modifiers: i32,
+    post: impl FnOnce(bool),
+) -> Result<()> {
+    let screen = minecraft.gui(env)?.screen(env)?;
+    // A handler may open the GUI, which must not get the same key then.
+    let mut is_shown = false;
+    with(|overlay| {
+        is_shown = overlay.is_shown(env, &screen)?;
+        Ok(())
+    })?;
+    post(!screen.is_null());
+    if is_shown {
+        with(|overlay| overlay.input(env, minecraft, input, modifiers))?;
+    }
+    Ok(())
 }
 
 /// Whether the GUI is the screen that shows.
@@ -380,33 +402,20 @@ impl Overlay {
         self.module.read().is_some_and(|module| module.blur)
     }
 
-    /// A key or mouse button went down or up.
-    pub(crate) fn input(
+    /// A key or mouse button went down or up while the GUI was the open screen.
+    fn input(
         &self,
         env: &mut Env,
         minecraft: &Minecraft,
         input: Input,
         modifiers: i32,
     ) -> Result<()> {
-        let modules = Client::get().modules();
-        let game_gui = minecraft.gui(env)?;
-        let screen = game_gui.screen(env)?;
-        if !self.is_shown(env, &screen)? {
-            // Releases always count, or a module could stay enabled that a key holds.
-            if input.action == InputAction::Release || screen.is_null() {
-                modules.handle_input(input);
-            }
-            if screen.is_null() && !minecraft.player(env)?.is_null() {
-                modules.bus().post(InputEvent { input });
-            }
-            return Ok(());
-        }
-
-        // The key that opened the GUI closes it, unless it is needed to type.
+        // The key that opened the GUI closes it, unless it is needed to type. Releases have
+        // reached the binds already.
         let is_own = self.module.as_dyn().bind().matches(&input);
         let is_free = !self.gui.wants_text() && !self.gui.is_capturing();
-        if input.action == InputAction::Release || is_own && is_free {
-            modules.handle_input(input);
+        if input.action != InputAction::Release && is_own && is_free {
+            Client::get().modules().handle_input(input);
         }
         let is_paste = input.device == InputDevice::Keyboard
             && input.key == keys::V

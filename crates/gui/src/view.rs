@@ -8,6 +8,7 @@ mod editor;
 mod hint;
 mod hud_editor;
 mod icon;
+mod key;
 mod module;
 mod number;
 mod panel;
@@ -16,10 +17,9 @@ mod setting;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use ::module::{Bind, Category, DynModule, ModuleManager};
+use ::module::{Category, DynModule, Key, ModuleManager};
 use configuration::{Node, NodeValue};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -41,6 +41,7 @@ use choice::Dropdown;
 use client::Tab;
 use editor::Editor;
 use hud_editor::HudEditor;
+use key::KeyTarget;
 use number::Typing;
 use panel::Panel;
 
@@ -63,9 +64,9 @@ pub(crate) enum Command {
     /// The changes made in the GUI have been applied.
     Applied,
     /// A key was pressed while [`Shared::capturing`].
-    Bind(Bind),
-    /// The same, but the bind stays.
-    KeepBind,
+    Key(Option<Key>),
+    /// The same, but everything stays as it is.
+    KeepKey,
 }
 
 /// The mouse button is down on the title of a panel.
@@ -103,8 +104,8 @@ pub(crate) struct ClickGui {
     dropdown: Option<Dropdown>,
     typing: Option<Typing>,
     motion: Motion,
-    /// The module that gets the next key.
-    capturing: Option<&'static str>,
+    /// What gets the next key.
+    capturing: Option<KeyTarget>,
     search: Entity<InputState>,
     drag: Option<Drag>,
     hud_editor: HudEditor,
@@ -195,19 +196,8 @@ impl ClickGui {
                 self.palette.apply(cx);
             }
             Command::Applied => self.refresh(window, cx),
-            Command::Bind(bind) => {
-                if let Some(state) = self
-                    .states
-                    .iter()
-                    .find(|state| Some(state.module.name()) == self.capturing)
-                {
-                    let module = state.module.clone();
-                    let bind = bind.with_action(state.bind.action);
-                    self.actions.push(move || module.set_bind(bind));
-                }
-                self.capture(None);
-            }
-            Command::KeepBind => self.capture(None),
+            Command::Key(key) => self.captured(key),
+            Command::KeepKey => self.capture(None),
         }
         cx.notify();
     }
@@ -301,14 +291,6 @@ impl ClickGui {
     fn close(&self) {
         let own = self.own.clone();
         self.actions.push(move || own.disable());
-    }
-
-    /// Lets the next key go to `module`'s bind.
-    fn capture(&mut self, module: Option<&'static str>) {
-        self.capturing = module;
-        self.shared
-            .capturing
-            .store(module.is_some(), Ordering::Relaxed);
     }
 
     fn toggle(&self, module: &Arc<dyn DynModule>) {

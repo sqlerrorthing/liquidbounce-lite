@@ -1,11 +1,7 @@
 //! Key and mouse input for module binds.
 
-/// Where a bind's key lives.
-#[derive(configuration::Config, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum InputDevice {
-    Keyboard,
-    Mouse,
-}
+pub use configuration::InputDevice;
+use configuration::Key;
 
 /// What happened to a key or button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,6 +35,14 @@ impl Input {
             device: InputDevice::Mouse,
             key: button,
             action,
+        }
+    }
+
+    /// The key or button, as in settings.
+    pub const fn source(&self) -> Key {
+        Key {
+            device: self.device,
+            code: self.key,
         }
     }
 }

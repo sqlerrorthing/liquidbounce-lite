@@ -1,7 +1,6 @@
 use client::Client;
-use client::event::MouseRotationEvent;
+use client::event::{MouseButtonEvent, MouseRotationEvent};
 use client::input::button_changed;
-use module::keys::MOUSE_MIDDLE;
 use module::{Input, InputAction};
 use patchit::Result;
 use patchit::prelude::*;
@@ -9,7 +8,7 @@ use patchit::prelude::*;
 use crate::net::minecraft::client::MouseHandler;
 use crate::net::minecraft::client::input::MouseButtonInfo;
 use crate::net::minecraft::client::player::LocalPlayer;
-use crate::{camera, click_gui, keys};
+use crate::{click_gui, keys};
 
 #[mixin(target = MouseHandler)]
 pub struct MouseHandlerMixin;
@@ -36,13 +35,11 @@ impl MouseHandlerMixin {
             InputAction::Release
         };
         let input = Input::mouse(code, action);
-        if input == Input::mouse(MOUSE_MIDDLE, InputAction::Press)
-            && minecraft.gui(env)?.screen(env)?.is_null()
-        {
-            camera::teleport(env, &minecraft)?;
-        }
         let modifiers = button.modifiers(env)?;
-        click_gui::with(|overlay| overlay.input(env, &minecraft, input, modifiers))
+        click_gui::input(env, &minecraft, input, modifiers, |screen_open| {
+            let event = MouseButtonEvent::new(input, modifiers, screen_open);
+            Client::get().bus().post(event);
+        })
     }
 
     /// Handlers may turn something else instead. The game asks for a turn in every frame,

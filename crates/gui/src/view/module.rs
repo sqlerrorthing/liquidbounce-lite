@@ -1,19 +1,18 @@
 //! A module: its name and bind, and its settings when unfolded.
 
 use std::f32::consts::PI;
-use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
-    radians,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px, radians,
 };
 use gpui_component::{Icon, h_flex, v_flex};
-use module::{Bind, BindAction, keys};
+use module::{Bind, BindAction, Key, keys};
 
 use super::ClickGui;
 use super::hint::hint;
+use super::key::KeyTarget;
 use crate::model::ModuleState;
 use crate::theme::mix;
 
@@ -82,7 +81,8 @@ impl ClickGui {
             palette.on_accent(),
             on,
         );
-        let hint = if self.capturing == Some(name) {
+        let target = KeyTarget::Bind(state.module.clone());
+        let hint = if self.is_capturing(&target) {
             Some(("Press a key".to_owned(), palette.accent))
         } else {
             let bind = state.bind;
@@ -113,7 +113,7 @@ impl ClickGui {
                 title.on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |gui, _, _, cx| {
-                        gui.capture(Some(name));
+                        gui.capture(Some(target.clone()));
                         cx.notify();
                     }),
                 )
@@ -171,14 +171,11 @@ impl ClickGui {
         let module = state.module.clone();
         let name = module.name();
         let bind = state.bind;
-        let capturing = self.capturing == Some(name);
-        let label = if capturing {
-            "Press a key".into()
-        } else if bind.is_bound() {
-            keys::name(bind.device, bind.key)
-        } else {
-            "None".into()
-        };
+        let target = KeyTarget::Bind(module.clone());
+        let key = bind.is_bound().then_some(Key {
+            device: bind.device,
+            code: bind.key,
+        });
         let (action, next, does) = match bind.action {
             BindAction::Toggle => ("Toggle", BindAction::Hold, "The key toggles the module"),
             BindAction::Hold => ("Hold", BindAction::Smart, "Enabled while the key is held"),
@@ -188,24 +185,8 @@ impl ClickGui {
                 "A tap toggles, holding enables until the key is released",
             ),
         };
-        let waiting = self
-            .motion
-            .switch(&format!("waiting-{name}"), capturing, window);
-        let part = |id: &str| {
-            let id = format!("{id}-{name}");
-            let hovered = self.motion.hover(&id, window);
-            let hover = palette.control_hover;
-            h_flex()
-                .id(SharedString::from(id.clone()))
-                .on_hover(Self::hovering(id, cx))
-                .h_full()
-                .px_2()
-                .gap_1p5()
-                .cursor_pointer()
-                .bg(mix(hover.opacity(0.0), hover, hovered))
-                .active(|part| part.opacity(0.7))
-        };
-        let action = part("bind-action")
+        let action = self
+            .key_part(format!("bind-action-{name}"), window, cx)
             .rounded_r(px(5.0))
             .text_color(palette.accent)
             .font_weight(FontWeight::MEDIUM)
@@ -215,39 +196,9 @@ impl ClickGui {
                     .push(move || module.set_bind(Bind { action, ..bind }));
             }))
             .child(action);
-        let label = div().child(label);
-        let label = if capturing {
-            let breath = Animation::new(Duration::from_millis(1100)).repeat();
-            label
-                .with_animation("waiting", breath, |label, time| {
-                    label.opacity((time * 2.0 * PI).cos().mul_add(0.25, 0.75))
-                })
-                .into_any_element()
-        } else {
-            label.into_any_element()
-        };
-        let control = h_flex()
-            .h(px(24.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(mix(palette.border, palette.accent, waiting))
-            .bg(palette.control)
-            .text_size(px(11.5))
-            .child(
-                part("bind")
-                    .rounded_l(px(5.0))
-                    .text_color(if bind.is_bound() || capturing {
-                        palette.text
-                    } else {
-                        palette.muted
-                    })
-                    .on_click(cx.listener(move |gui, _, _, cx| {
-                        gui.capture((!capturing).then_some(name));
-                        cx.notify();
-                    }))
-                    .child(Icon::empty().path("icons/keyboard.svg").size(px(13.0)))
-                    .child(label),
-            )
+        let control = self
+            .key_frame(&target, window)
+            .child(self.key_button(target, key, window, cx).rounded_l(px(5.0)))
             .child(div().w(px(1.0)).h_full().bg(palette.border))
             .child(hint(action, does, palette));
         self.row(&format!("{name}.bind"), "Bind", None, control)

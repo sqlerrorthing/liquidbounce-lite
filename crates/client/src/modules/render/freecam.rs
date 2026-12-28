@@ -1,14 +1,18 @@
 use configuration::{Config, MultiChoice, Toggleable};
 use events::{Ctx, Priority};
-use module::{Module, ModuleCtx, handlers, module};
+use module::{Key, Module, ModuleCtx, handlers, keys, module};
 
 use crate::event::{
-    GameTickEvent, HealthUpdateEvent, MouseRotationEvent, MovementInputEvent, Perspective,
-    PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent, PlayerTickEvent, RotationUpdateEvent,
-    WorldChangeEvent,
+    GameTickEvent, HealthUpdateEvent, MouseButtonEvent, MouseRotationEvent, MovementInputEvent,
+    Perspective, PerspectiveEvent, PlayerMoveEvent, PlayerTeleportEvent, PlayerTickEvent,
+    RotationUpdateEvent, WorldChangeEvent,
 };
 use crate::rotation::{RequestPriority, RotationConfig, RotationCtx};
+use crate::world::{LocalPlayer, Shapes};
 use crate::{DVec3, MovementKeys, PlayerView, Rotation};
+
+/// How far away the block may be that the camera teleports to.
+const TELEPORT_RANGE: f64 = 200.0;
 
 /// What turns the module off.
 #[derive(Config, Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +116,14 @@ impl FreeCam {
     }
 
     #[on]
+    fn mid_click(&mut self, event: &MouseButtonEvent) {
+        let is_mid_click = event.presses(Some(Key::mouse(keys::MOUSE_MIDDLE)));
+        if self.mid_click_camera_teleport && is_mid_click {
+            self.teleport_to_crosshair();
+        }
+    }
+
+    #[on]
     fn look_at(&mut self, event: &RotationUpdateEvent, cx: &mut Ctx<'_, Self>) {
         if !self.interacts() || !self.allow_camera_interact.look_at {
             return;
@@ -188,6 +200,16 @@ impl FreeCam {
     /// Whether the player interacts with what the camera looks at.
     pub fn interacts(&self) -> bool {
         self.camera.is_some() && self.allow_camera_interact.enabled
+    }
+
+    fn teleport_to_crosshair(&mut self) {
+        let (Some(camera), Some(player)) = (self.camera, LocalPlayer::get()) else {
+            return;
+        };
+        let to = camera.position + camera.rotation.direction_vector() * TELEPORT_RANGE;
+        if let Some(target) = player.end_of_ray(camera.position, to, Shapes::Outline) {
+            self.teleport_camera(target);
+        }
     }
 
     /// Moves the camera to `target`, stopping short of the block there.

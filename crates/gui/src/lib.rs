@@ -45,7 +45,7 @@ use gpui::{
     px, rgba,
 };
 use gpui_component::Root;
-use module::{Bind, DynModule, Input, InputAction, InputDevice, ModuleManager};
+use module::{DynModule, Input, InputAction, InputDevice, Key, ModuleManager};
 
 use hud::{HudContent, HudModel, HudView};
 use model::Actions;
@@ -323,7 +323,7 @@ impl Gui {
         self.shared.wants_text.load(Ordering::Relaxed)
     }
 
-    /// Whether the next key becomes the bind of a module.
+    /// Whether the next key goes to the bind of a module or to a setting.
     #[must_use]
     pub fn is_capturing(&self) -> bool {
         self.shared.capturing.load(Ordering::Relaxed)
@@ -460,21 +460,17 @@ impl Gui {
         count
     }
 
-    /// Makes `input` the bind that was asked for. Escape and Delete remove the bind, and
+    /// Gives `input` to what waits for a key. Escape and Delete leave it without one, and
     /// the left mouse button only stops waiting: it is what the GUI is used with.
     fn capture(&self, input: Input) {
         self.shared.capturing.store(false, Ordering::Relaxed);
         self.command(match (input.device, input.key) {
-            (InputDevice::Mouse, module::keys::MOUSE_LEFT) => Command::KeepBind,
+            (InputDevice::Mouse, module::keys::MOUSE_LEFT) => Command::KeepKey,
             (
                 InputDevice::Keyboard,
                 module::keys::ESCAPE | module::keys::DELETE | module::keys::BACKSPACE,
-            ) => Command::Bind(Bind::NONE),
-            (device, key) => Command::Bind(Bind {
-                device,
-                key,
-                ..Bind::NONE
-            }),
+            ) => Command::Key(None),
+            (device, code) => Command::Key(Some(Key { device, code })),
         });
     }
 
